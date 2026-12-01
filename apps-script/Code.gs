@@ -167,6 +167,7 @@ function jsonApi_(prm) {
     case 'raw': return { ok: true, raw: apiRaw(k, prm.id) };
     case 'rescan': return { ok: true, result: rescanGmail(Number(prm.days) || 30) };
     case 'delete': return { ok: apiDelete(k, prm.id) };
+    case 'update': return { ok: apiUpdate(k, prm.id, JSON.parse(prm.patch)) };
     case 'relink': return { ok: true, result: relinkAll_() };
     case 'private': {
       var pm = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
@@ -711,7 +712,10 @@ function apiUpdate(key, id, patch) {
       sh.getRange(idx + 2, COL['수정됨'] + 1).setValue('Y');
       var merchant = String(patch.merchant || data[idx][COL['가맹점']]).trim();
       // 계좌번호처럼 매번 같은 글자가 아닌 이름은 학습하지 않음
-      if (merchant && merchant !== '(알 수 없음)' && !/\d{3,}-/.test(merchant) && patch.category !== '내부이동') {
+      // 계좌번호·가족 이름(본인 이체)은 매번 의미가 달라서 학습하지 않음
+      var cfg = getConfig_();
+      var ownName = cfg.ownNames.some(function (n) { return merchant.indexOf(n) >= 0; });
+      if (patch.learn !== false && !ownName && merchant && merchant !== '(알 수 없음)' && !/\d{3,}-/.test(merchant) && patch.category !== '내부이동') {
         learnRule_(merchant, patch.category);
         if (patch.applyAll !== false) {
           for (var j = 0; j < data.length; j++) {
