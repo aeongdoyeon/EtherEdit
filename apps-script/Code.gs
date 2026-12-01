@@ -545,7 +545,7 @@ function addTransaction_(t, meta) {
     category = category || autoCategory_(t, getRules_(), c);
 
     var row = [];
-    row[COL['ID']] = Utilities.getUuid().slice(0, 8);
+    row[COL['ID']] = 't' + Utilities.getUuid().replace(/-/g, '').slice(0, 9);   // 숫자로만 된 ID는 시트가 숫자로 바꿔버려서 글자로 시작
     row[COL['일시']] = when;
     row[COL['구분']] = t.type;
     row[COL['금액']] = t.amount;
@@ -598,7 +598,7 @@ function linkTransfer_(sh, rows, idx) {
     if (isSavingsAcct_(inn.r[COL['결제수단']], c)) catIn = '저축/투자';
     else if (inPriv && !outPriv) catOut = '용돈/기타';
     else if (outPriv && !inPriv) catIn = '기타수입';
-    var pair = out.r[COL['ID']] + '↔' + inn.r[COL['ID']];
+    var pair = String(out.r[COL['ID']]) + '↔' + String(inn.r[COL['ID']]);
     [[out, catOut], [inn, catIn]].forEach(function (x) {
       x[0].r[COL['카테고리']] = x[1]; x[0].r[COL['연결']] = pair;
       sh.getRange(x[0].i + 2, COL['카테고리'] + 1).setValue(x[1]);
@@ -684,7 +684,7 @@ function canSee_(viewer, account, c) {
 
 function findRow_(sh, id) {
   var ids = sh.getRange(2, COL['ID'] + 1, sh.getLastRow() - 1, 1).getValues();
-  for (var i = 0; i < ids.length; i++) if (ids[i][0] === id) return i + 2;
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 2;
   return -1;
 }
 
@@ -729,7 +729,7 @@ function apiLoad(key) {
   }).map(function (r) {
     return {
       priv: !!privateOwner_(r[COL['결제수단']], c),
-      id: r[COL['ID']], date: new Date(r[COL['일시']]).toISOString(), type: r[COL['구분']], amount: Number(r[COL['금액']]) || 0,
+      id: String(r[COL['ID']]), date: new Date(r[COL['일시']]).toISOString(), type: r[COL['구분']], amount: Number(r[COL['금액']]) || 0,
       merchant: String(r[COL['가맹점']]), category: String(r[COL['카테고리']]), who: String(r[COL['누구']]),
       account: String(r[COL['결제수단']]), source: String(r[COL['출처']]), memo: String(r[COL['메모']]),
       balance: r[COL['잔액']] === '' ? null : Number(r[COL['잔액']]), counterparty: String(r[COL['상대']] || ''),
@@ -772,7 +772,7 @@ function apiUpdate(key, id, patch) {
     var sh = ss_().getSheetByName(SHEET_TX);
     var data = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues();
     var idx = -1;
-    for (var i = 0; i < data.length; i++) if (data[i][COL['ID']] === id) { idx = i; break; }
+    for (var i = 0; i < data.length; i++) if (String(data[i][COL['ID']]) === String(id)) { idx = i; break; }
     if (idx < 0) throw new Error('거래를 찾을 수 없음');
     assertCanSee_(viewer, sh, idx + 2, getConfig_());
     var map = { category: '카테고리', who: '누구', memo: '메모', merchant: '가맹점', amount: '금액', type: '구분', account: '결제수단' };
