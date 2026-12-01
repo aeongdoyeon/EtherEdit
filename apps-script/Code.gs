@@ -50,7 +50,13 @@ function setup() {
   var ss = null;
   if (p.getProperty('SPREADSHEET_ID')) { try { ss = SpreadsheetApp.openById(p.getProperty('SPREADSHEET_ID')); } catch (e) {} }
   if (!ss) { try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) {} }
-  if (!ss) ss = SpreadsheetApp.create('우리집 가계부');   // 독립 스크립트로 설치된 경우 자동 생성
+  if (!ss) {   // 독립 스크립트로 설치된 경우 자동 생성
+    try { ss = SpreadsheetApp.create('우리집 가계부'); }
+    catch (e) {
+      throw new Error('스프레드시트를 만들 수 없어요. Google 저장공간(드라이브·Gmail·포토 합계)이 꽉 찼는지 확인하세요: ' +
+        'https://one.google.com/storage  (원래 오류: ' + e.message + ')');
+    }
+  }
   p.setProperty('SPREADSHEET_ID', ss.getId());
   if (!p.getProperty('VIEW_KEY')) p.setProperty('VIEW_KEY', randomKey_());
   if (!p.getProperty('WEBHOOK_KEY')) p.setProperty('WEBHOOK_KEY', randomKey_());
