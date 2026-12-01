@@ -47,8 +47,10 @@ function randomKey_() {
  */
 function setup() {
   var p = props_();
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('스프레드시트에서 [확장 프로그램 → Apps Script]로 열어 실행하세요.');
+  var ss = null;
+  if (p.getProperty('SPREADSHEET_ID')) { try { ss = SpreadsheetApp.openById(p.getProperty('SPREADSHEET_ID')); } catch (e) {} }
+  if (!ss) { try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) {} }
+  if (!ss) ss = SpreadsheetApp.create('우리집 가계부');   // 독립 스크립트로 설치된 경우 자동 생성
   p.setProperty('SPREADSHEET_ID', ss.getId());
   if (!p.getProperty('VIEW_KEY')) p.setProperty('VIEW_KEY', randomKey_());
   if (!p.getProperty('WEBHOOK_KEY')) p.setProperty('WEBHOOK_KEY', randomKey_());
@@ -94,6 +96,11 @@ function ensureSheet_(ss, name, headers) {
 /* ───────────── 진입점 ───────────── */
 
 function doGet(e) {
+  // 최초 설치: ?setup=설치토큰 으로 열면 시트·키·트리거를 자동으로 만들고 연결 정보를 보여줍니다.
+  if (e && e.parameter && e.parameter.setup && typeof SETUP_TOKEN !== 'undefined' && e.parameter.setup === SETUP_TOKEN) {
+    if (!props_().getProperty('VIEW_KEY') || !props_().getProperty('SPREADSHEET_ID')) setup();
+    return setupPage_();
+  }
   var c = getConfig_();
   if (!e || !e.parameter || e.parameter.k !== c.viewKey) {
     return HtmlService.createHtmlOutput('<p style="font-family:sans-serif;padding:24px">링크가 올바르지 않습니다. 가계부 주소 전체(…?k=키)를 사용하세요.</p>');
@@ -104,6 +111,31 @@ function doGet(e) {
     .setTitle('우리집 가계부')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function setupPage_() {
+  var c = getConfig_();
+  var url = ScriptApp.getService().getUrl();
+  var dash = url + '?k=' + c.viewKey;
+  var ssUrl = SpreadsheetApp.openById(c.ssId).getUrl();
+  var row = function (label, val, note) {
+    return '<div class="r"><div class="l">' + label + '</div><div class="v" onclick="cp(this)">' + val + '</div>' + (note ? '<div class="n">' + note + '</div>' : '') + '</div>';
+  };
+  var html = '<style>body{font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;background:#f5f4f0;color:#191919;margin:0;padding:20px 16px}' +
+    'h1{font-size:22px}.r{background:#fff;border-radius:14px;padding:14px;margin:10px 0}.l{font-size:13px;color:#666}' +
+    '.v{font-size:14px;word-break:break-all;margin-top:6px;padding:10px;background:#f0efea;border-radius:10px;cursor:pointer}.n{font-size:12px;color:#888;margin-top:6px}' +
+    'a.b{display:block;text-align:center;background:#191919;color:#fff;padding:14px;border-radius:12px;text-decoration:none;font-weight:700;margin-top:14px}</style>' +
+    '<h1>✅ 가계부 설치 완료</h1><p>칸을 누르면 복사돼요.</p>' +
+    row('📱 앱에 넣을 「웹 앱 주소」', url) +
+    row('🔑 앱에 넣을 「웹훅 키」', c.hookKey) +
+    row('📊 가계부 화면 주소 (홈 화면에 추가 · 남편에게 공유)', dash, '이 주소는 두 사람만 알고 있어야 해요.') +
+    '<a class="b" href="' + dash + '" target="_top">가계부 열기</a>' +
+    '<p style="font-size:12px;color:#888;margin-top:20px">원본 데이터: <a href="' + ssUrl + '" target="_top">우리집 가계부 스프레드시트</a></p>' +
+    '<script>function cp(el){var ok=function(){el.style.background="#d8ecd9";setTimeout(function(){el.style.background=""},700)};' +
+    'var sel=function(){var r=document.createRange();r.selectNodeContents(el);var s=getSelection();s.removeAllRanges();s.addRange(r);try{document.execCommand("copy");ok()}catch(e){}};' +
+    'if(navigator.clipboard){navigator.clipboard.writeText(el.textContent).then(ok,sel)}else sel()}</script>';
+  return HtmlService.createHtmlOutput(html).setTitle('가계부 설치 완료')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
 /**
