@@ -1,21 +1,32 @@
 /**
- * 우리집 자동 가계부 — Google Apps Script 서버
+ * 우리집 자동 가계부 — Google Apps Script 서버 (v2)
  *
  * 들어오는 경로
  *  1) Gmail: 5분마다 카드/은행/쇼핑 메일을 읽어 자동 등록 (scanGmail)
- *  2) 핸드폰: 카드·은행 문자/알림을 단축어(iPhone)·MacroDroid(Android)가 웹훅으로 전송 (doPost)
+ *  2) 핸드폰: 카드·은행 문자/알림을 전용 앱(Android)·단축어(iPhone)가 웹훅으로 전송 (doPost)
  *  3) 대시보드에서 수동 입력
  * 두 사람이 같은 대시보드 링크를 열면 10초 간격으로 변경 사항이 동기화됩니다.
+ *
+ * 거래 구분: 지출 / 수입 / 취소
+ * 특수 카테고리(합계 계산에서 따로 다룸)
+ *  - 내부이동 : 우리 통장끼리 옮긴 돈 → 지출·수입에서 제외
+ *  - 카드대금 : 통장에서 카드값이 빠져나간 것 → 카드 결제가 이미 지출이므로 제외
+ *  - 저축/투자: 적금·증권 등으로 보낸 돈 → 지출이 아니라 저축으로 집계
+ *  - 월급 / 이자·환급 / 기타수입 : 수입 세부 분류
  */
 
 var SHEET_TX = '거래';
 var SHEET_RULES = '분류규칙';
 var SHEET_BUDGET = '예산';
-var TX_HEADERS = ['ID', '일시', '구분', '금액', '가맹점', '카테고리', '누구', '결제수단', '출처', '메모', '원문', '소스ID', '등록시각'];
+var SHEET_LOG = '수집로그';
+var TX_HEADERS = ['ID', '일시', '구분', '금액', '가맹점', '카테고리', '누구', '결제수단', '출처', '메모', '원문', '소스ID', '등록시각', '잔액', '상대', '수정됨'];
 var COL = {}; TX_HEADERS.forEach(function (h, i) { COL[h] = i; });
+var LOG_HEADERS = ['일시', '보낸사람', '제목', '본문', '결과', '메시지ID'];
 
-var GMAIL_QUERY = '(승인 OR 결제 OR 입금 OR 출금 OR 영수증 OR 주문 OR 이용내역 OR 취소 OR 이체) -in:spam -in:trash';
+var GMAIL_QUERY = '(승인 OR 결제 OR 입금 OR 출금 OR 영수증 OR 주문 OR 이용내역 OR 취소 OR 이체 OR 송금 OR 급여 OR 자동이체) -in:spam -in:trash';
 var DUP_WINDOW_MS = 10 * 60 * 1000;
+var PAIR_WINDOW_MS = 60 * 60 * 1000;   // 통장 간 이동: 같은 금액 출금↔입금 1시간 이내
+var EXCLUDED_CATS = { '내부이동': 1, '카드대금': 1 };
 
 /* ───────────── 설정 ───────────── */
 
@@ -28,6 +39,9 @@ function getConfig_() {
     me: p.ME_NAME || '나', partner: p.PARTNER_NAME || '남편',
     myEmail: p.MY_EMAIL || Session.getEffectiveUser().getEmail(),
     partnerEmail: p.PARTNER_EMAIL || '',
+    ownNames: (p.OWN_NAMES || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean),
+    // 가계 지출에서 뺄 결제수단(법인카드 등). 설정 전에는 이름에 '법인'이 들어간 카드를 자동 제외
+    excludedAccounts: p.EXCLUDED_ACCOUNTS != null ? p.EXCLUDED_ACCOUNTS.split('|').filter(Boolean) : null,
     ssId: p.SPREADSHEET_ID
   };
 }
@@ -43,7 +57,6 @@ function randomKey_() {
 
 /**
  * ▶ 최초 1회 실행: 시트·키·자동 실행 트리거를 만듭니다.
- * 실행 후 [실행 로그]에 웹훅 키와 대시보드 키가 표시됩니다.
  */
 function setup() {
   var p = props_();
@@ -64,9 +77,8 @@ function setup() {
   if (!p.getProperty('ME_NAME')) p.setProperty('ME_NAME', '나');
   if (!p.getProperty('PARTNER_NAME')) p.setProperty('PARTNER_NAME', '남편');
 
-  ensureSheet_(ss, SHEET_TX, TX_HEADERS);
-  ensureSheet_(ss, SHEET_RULES, ['키워드', '카테고리', '학습일']);
-  var budget = ensureSheet_(ss, SHEET_BUDGET, ['카테고리', '월예산']);
+  ensureSheets_();
+  var budget = ss.getSheetByName(SHEET_BUDGET);
   if (budget.getLastRow() < 2) {
     budget.getRange(2, 1, 6, 2).setValues([['전체', 2500000], ['식비', 600000], ['카페/간식', 100000],
       ['장보기', 400000], ['온라인쇼핑', 300000], ['교통', 150000]]);
@@ -78,21 +90,25 @@ function setup() {
 
   scanGmail();
   var c = getConfig_();
-  Logger.log('✅ 설정 완료\n대시보드 키: %s\n웹훅 키: %s\n이제 [배포 → 새 배포 → 웹 앱]을 진행하세요.', c.viewKey, c.hookKey);
+  Logger.log('✅ 설정 완료\n대시보드 키: %s\n웹훅 키: %s', c.viewKey, c.hookKey);
 }
 
-/** 이름·이메일 변경용: 아래 값을 고쳐서 실행 */
-function setPeople() {
-  props_().setProperties({
-    ME_NAME: '나',
-    PARTNER_NAME: '남편',
-    PARTNER_EMAIL: ''   // 남편 Gmail 주소 (월간 리포트 수신 + 전달 메일 구분용)
-  });
+var sheetsChecked_ = false;
+/** 시트가 없으면 만들고, 새 버전에서 추가된 열 제목을 채웁니다 */
+function ensureSheets_() {
+  if (sheetsChecked_) return;
+  var ss = ss_();
+  ensureSheet_(ss, SHEET_TX, TX_HEADERS);
+  ensureSheet_(ss, SHEET_RULES, ['키워드', '카테고리', '학습일']);
+  ensureSheet_(ss, SHEET_BUDGET, ['카테고리', '월예산']);
+  ensureSheet_(ss, SHEET_LOG, LOG_HEADERS);
+  sheetsChecked_ = true;
 }
 
 function ensureSheet_(ss, name, headers) {
   var sh = ss.getSheetByName(name) || ss.insertSheet(name);
-  if (sh.getLastRow() === 0) {
+  var cur = sh.getLastColumn() ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0] : [];
+  if (cur.length < headers.length || cur[0] !== headers[0]) {
     sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
     sh.setFrozenRows(1);
   }
@@ -102,14 +118,20 @@ function ensureSheet_(ss, name, headers) {
 /* ───────────── 진입점 ───────────── */
 
 function doGet(e) {
-  // 최초 설치: ?setup=설치토큰 으로 열면 시트·키·트리거를 자동으로 만들고 연결 정보를 보여줍니다.
-  if (e && e.parameter && e.parameter.setup && typeof SETUP_TOKEN !== 'undefined' && e.parameter.setup === SETUP_TOKEN) {
+  var prm = (e && e.parameter) || {};
+  // 최초 설치: ?setup=설치토큰
+  if (prm.setup && typeof SETUP_TOKEN !== 'undefined' && prm.setup === SETUP_TOKEN) {
     if (!props_().getProperty('VIEW_KEY') || !props_().getProperty('SPREADSHEET_ID')) setup();
     return setupPage_();
   }
   var c = getConfig_();
-  if (!e || !e.parameter || e.parameter.k !== c.viewKey) {
+  if (prm.k !== c.viewKey) {
     return HtmlService.createHtmlOutput('<p style="font-family:sans-serif;padding:24px">링크가 올바르지 않습니다. 가계부 주소 전체(…?k=키)를 사용하세요.</p>');
+  }
+  // JSON API (점검·관리용): ?k=…&api=load|log|raw|rescan|relink
+  if (prm.api) {
+    try { return json_(jsonApi_(prm)); }
+    catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
   }
   var t = HtmlService.createTemplateFromFile('Index');
   t.viewKey = c.viewKey;
@@ -117,6 +139,19 @@ function doGet(e) {
     .setTitle('우리집 가계부')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function jsonApi_(prm) {
+  var k = prm.k;
+  switch (prm.api) {
+    case 'load': return apiLoad(k);
+    case 'log': return { ok: true, log: readLog_(Number(prm.n) || 200, prm.result) };
+    case 'raw': return { ok: true, raw: apiRaw(k, prm.id) };
+    case 'rescan': return { ok: true, result: rescanGmail(Number(prm.days) || 30) };
+    case 'relink': return { ok: true, result: relinkAll_() };
+    case 'settings': return { ok: apiSetSettings(k, { ownNames: prm.ownNames, me: prm.me, partner: prm.partner }) };
+    default: return { ok: false, error: 'unknown api' };
+  }
 }
 
 function setupPage_() {
@@ -146,8 +181,6 @@ function setupPage_() {
 
 /**
  * 웹훅: POST {key, text, who, source}
- *  - text: 문자/알림 원문 (여러 건이면 texts 배열)
- *  - who : '나' 또는 '남편' (설정한 이름)
  */
 function doPost(e) {
   var body = {};
@@ -157,7 +190,7 @@ function doPost(e) {
 
   var texts = body.texts || [body.text];
   var results = texts.filter(Boolean).map(function (text) {
-    var parsed = parseMessage(text);
+    var parsed = parseMessage(text, { fx: getFx_() });
     if (!parsed) return { ok: false, reason: '거래 문자가 아님' };
     return addTransaction_(parsed, {
       who: body.who, source: body.source || '핸드폰',
@@ -171,9 +204,78 @@ function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
+/* ───────────── 환율 (해외 결제 원화 환산) ───────────── */
+
+function getFx_() {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('FX');
+  if (hit) return JSON.parse(hit);
+  var fx = {};
+  try {
+    var ss = ss_();
+    var sh = ss.getSheetByName('환율');
+    if (!sh) {
+      sh = ss.insertSheet('환율');
+      var curs = ['USD', 'EUR', 'JPY', 'CNY', 'GBP'];
+      sh.getRange(1, 1, curs.length, 2).setValues(curs.map(function (c) { return [c, '=GOOGLEFINANCE("CURRENCY:' + c + 'KRW")']; }));
+      SpreadsheetApp.flush();
+    }
+    sh.getRange(1, 1, 5, 2).getValues().forEach(function (r) { if (r[0] && Number(r[1]) > 0) fx[r[0]] = Math.round(Number(r[1]) * 100) / 100; });
+  } catch (e) {}
+  cache.put('FX', JSON.stringify(fx), 6 * 3600);
+  return fx;
+}
+
 /* ───────────── Gmail 자동 수집 ───────────── */
 
+function emailText_(msg) {
+  var body = msg.getPlainBody() || '';
+  if (body.replace(/\s/g, '').length < 20) {   // HTML 전용 메일
+    body = String(msg.getBody() || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n')
+      .replace(/<\/t[dh]>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  }
+  return body.replace(/[ \t ]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+}
+
+function whoForMsg_(msg, c) {
+  var from = msg.getFrom();
+  var to = (msg.getTo() + ',' + msg.getCc()).toLowerCase();
+  var isPartner = /\+(partner|husband|nampyeon)@/.test(to) ||
+    (c.partnerEmail && from.toLowerCase().indexOf(c.partnerEmail.toLowerCase()) >= 0);
+  return isPartner ? c.partner : c.me;
+}
+
+function processMessage_(msg, c, existing) {
+  var from = msg.getFrom();
+  var fromName = from.replace(/<.*>/, '').replace(/"/g, '').trim();
+  var subject = msg.getSubject();
+  var body = emailText_(msg);
+  var parsed = parseEmail(subject, body, fromName, { fx: getFx_() });
+  var raw = (subject + '\n' + body).slice(0, 1800);
+  var result;
+  if (!parsed) {
+    result = '파싱안됨';
+    var stale = existing && existing['g:' + msg.getId()];
+    if (stale && stale.data[COL['수정됨']] !== 'Y') { staleRows_.push(stale.row); result = '파싱안됨(삭제)'; }
+  } else {
+    parsed.raw = raw;
+    var sid = 'g:' + msg.getId();
+    if (existing && existing[sid]) {
+      updateParsed_(existing[sid], parsed);
+      result = '재분석';
+    } else {
+      var r = addTransaction_(parsed, { who: whoForMsg_(msg, c), source: '메일', sourceId: sid });
+      result = r.ok ? '등록 ' + parsed.type + ' ' + parsed.amount + ' ' + parsed.merchant : (r.reason || '실패');
+    }
+  }
+  appendLog_([msg.getDate(), from, subject, body.slice(0, 1500), result, msg.getId()]);
+  return result;
+}
+
+var staleRows_ = [];
+
 function scanGmail() {
+  ensureSheets_();
   var p = props_();
   var c = getConfig_();
   var last = Number(p.getProperty('LAST_GMAIL_SCAN') || 0);
@@ -183,25 +285,109 @@ function scanGmail() {
   threads.forEach(function (th) {
     th.getMessages().forEach(function (msg) {
       if (msg.getDate().getTime() / 1000 < last) return;
-      var from = msg.getFrom();
-      var fromName = from.replace(/<.*>/, '').replace(/"/g, '').trim();
-      var parsed = parseEmail(msg.getSubject(), msg.getPlainBody(), fromName);
-      if (!parsed) return;
-      // 남편 메일: 남편 Gmail에서 "내주소+partner@gmail.com"으로 자동전달 하거나, 남편 주소에서 온 전달 메일
-      var to = (msg.getTo() + ',' + msg.getCc()).toLowerCase();
-      var isPartner = /\+(partner|husband|nampyeon)@/.test(to) ||
-        (c.partnerEmail && from.toLowerCase().indexOf(c.partnerEmail.toLowerCase()) >= 0);
-      var r = addTransaction_(parsed, { who: isPartner ? c.partner : c.me, source: '메일', sourceId: 'g:' + msg.getId() });
-      if (r.ok) added++;
+      if (/^등록/.test(processMessage_(msg, c, null))) added++;
     });
   });
   p.setProperty('LAST_GMAIL_SCAN', String(started - 60));
+  flushLog_();
   return added;
 }
 
-/* ───────────── 거래 저장 (중복제거·취소처리·자동분류) ───────────── */
+/** 최근 N일 메일을 다시 읽어 기존 거래는 새 규칙으로 재분석, 빠진 거래는 추가 */
+function rescanGmail(days) {
+  ensureSheets_();
+  var c = getConfig_();
+  var sh = ss_().getSheetByName(SHEET_TX);
+  var existing = {};
+  if (sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues().forEach(function (r, i) {
+      if (String(r[COL['소스ID']]).indexOf('g:') === 0) existing[r[COL['소스ID']]] = { row: i + 2, data: r };
+    });
+  }
+  var after = Math.floor(Date.now() / 1000) - Math.min(days, 120) * 86400;
+  var threads = GmailApp.search(GMAIL_QUERY + ' after:' + after, 0, 300);
+  var counts = {};
+  var deadline = Date.now() + 4.5 * 60 * 1000;
+  for (var i = 0; i < threads.length && Date.now() < deadline; i++) {
+    threads[i].getMessages().forEach(function (msg) {
+      if (msg.getDate().getTime() / 1000 < after) return;
+      var r = processMessage_(msg, c, existing).split(' ')[0];
+      counts[r] = (counts[r] || 0) + 1;
+    });
+  }
+  flushLog_();
+  // 새 규칙에서 거래가 아닌 것으로 판단된 옛 기록(예: 결제 예정 알림) 삭제
+  var sh2 = ss_().getSheetByName(SHEET_TX);
+  staleRows_.sort(function (a, b) { return b - a; }).forEach(function (r) { sh2.deleteRow(r); });
+  counts.removed = staleRows_.length; staleRows_ = [];
+  counts.dedup = dedupeAll_();
+  counts.relink = relinkAll_();
+  bump_();
+  return counts;
+}
+
+function updateParsed_(ex, t) {
+  var sh = ss_().getSheetByName(SHEET_TX);
+  var r = ex.data;
+  r[COL['일시']] = t.date;
+  r[COL['구분']] = t.type;
+  r[COL['금액']] = t.amount;
+  r[COL['가맹점']] = t.merchant;
+  if (t.memo && !r[COL['메모']]) r[COL['메모']] = t.memo;
+  r[COL['결제수단']] = t.account || r[COL['결제수단']];
+  r[COL['원문']] = String(t.raw || '').slice(0, 1800);
+  r[COL['잔액']] = t.balance || '';
+  r[COL['상대']] = t.counterparty || '';
+  if (r[COL['수정됨']] !== 'Y') r[COL['카테고리']] = autoCategory_(t, getRules_(), getConfig_());
+  sh.getRange(ex.row, 1, 1, TX_HEADERS.length).setValues([r]);
+}
+
+/* 수집로그: 메일 원문 보관(가계부 점검·규칙 개선용) */
+var logBuffer_ = [];
+function appendLog_(row) { logBuffer_.push(row); }
+function flushLog_() {
+  if (!logBuffer_.length) return;
+  var sh = ss_().getSheetByName(SHEET_LOG);
+  sh.getRange(sh.getLastRow() + 1, 1, logBuffer_.length, LOG_HEADERS.length).setValues(logBuffer_);
+  logBuffer_ = [];
+  var extra = sh.getLastRow() - 1 - 1500;
+  if (extra > 200) sh.deleteRows(2, extra);
+}
+function readLog_(n, resultFilter) {
+  var sh = ss_().getSheetByName(SHEET_LOG);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var cnt = Math.min(sh.getLastRow() - 1, 1500);
+  var rows = sh.getRange(sh.getLastRow() - cnt + 1, 1, cnt, LOG_HEADERS.length).getValues().reverse();
+  if (resultFilter) rows = rows.filter(function (r) { return String(r[4]).indexOf(resultFilter) === 0; });
+  return rows.slice(0, n).map(function (r) {
+    return { date: r[0], from: r[1], subject: r[2], body: r[3], result: r[4], id: r[5] };
+  });
+}
+
+/* ───────────── 거래 저장 (중복제거·취소처리·자동분류·이동 짝찾기) ───────────── */
+
+function isBankAccount_(account) {
+  return /은행|뱅크|금고|신협|우체국|수협|농협(?!카드)|\d{3,}-|\*{2,}/.test(String(account || '')) && !/카드/.test(String(account || ''));
+}
+
+function autoCategory_(t, rules, c) {
+  var text = String(t.merchant || '') + ' ' + String(t.counterparty || '');
+  if (t.type === '지출' || t.type === '취소') {
+    if (/카드\s*(대금|결제|값)|결제\s*대금|카드출금/.test(text + ' ' + String(t.raw || '').slice(0, 300)) ||
+        (isBankAccount_(t.account) && /카드/.test(text))) return '카드대금';
+    if (c && c.ownNames.length && isBankAccount_(t.account) &&
+        c.ownNames.some(function (n) { return text.indexOf(n) >= 0; })) return '내부이동';
+  }
+  if (t.type === '수입' && t.amount <= 10) return '내부이동';     // 1원 본인확인·계좌개설 입금
+  if (t.type === '지출' && isBankAccount_(t.account) && /통장$/.test(String(t.counterparty || t.merchant).trim()) &&
+      !/청약|적금|예금|저축/.test(text)) return '내부이동';     // 내 다른 통장으로 이동 (예: "뚜벅이통장")
+  if (t.type === '수입' && c && c.ownNames.length &&
+      c.ownNames.some(function (n) { return text.indexOf(n) >= 0; })) return '내부이동';
+  return categorize(text, t.type, rules);
+}
 
 function addTransaction_(t, meta) {
+  ensureSheets_();
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -223,16 +409,15 @@ function addTransaction_(t, meta) {
       }
     }
 
-    var category;
-    if (t.type === '취소') {
-      // 원거래를 찾아 같은 카테고리로 (금액·가맹점 일치, 최근 90일)
+    var category = t.category;
+    if (!category && t.type === '취소') {
       for (var j = rows.length - 1; j >= 0; j--) {
         var o = rows[j];
-        if (o[COL['구분']] === '지출' && o[COL['금액']] === t.amount &&
+        if (o[COL['구분']] === '지출' && Number(o[COL['금액']]) === t.amount &&
             String(o[COL['가맹점']]).slice(0, 3) === String(t.merchant).slice(0, 3)) { category = o[COL['카테고리']]; break; }
       }
     }
-    category = t.category || category || categorize(t.merchant, t.type, getRules_());
+    category = category || autoCategory_(t, getRules_(), c);
 
     var row = [];
     row[COL['ID']] = Utilities.getUuid().slice(0, 8);
@@ -245,15 +430,74 @@ function addTransaction_(t, meta) {
     row[COL['결제수단']] = t.account || '';
     row[COL['출처']] = meta.source;
     row[COL['메모']] = t.memo || '';
-    row[COL['원문']] = String(t.raw || '').slice(0, 500);
+    row[COL['원문']] = String(t.raw || '').slice(0, 1800);
     row[COL['소스ID']] = meta.sourceId || '';
     row[COL['등록시각']] = new Date();
+    row[COL['잔액']] = t.balance || '';
+    row[COL['상대']] = t.counterparty || '';
+    row[COL['수정됨']] = t.category ? 'Y' : '';
     sh.appendRow(row);
+    linkTransfer_(sh, rows.concat([row]), rows.length);
     bump_();
     return { ok: true, id: row[COL['ID']], type: t.type, amount: t.amount, merchant: t.merchant, category: category };
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * rows[idx] 와 금액이 같고 방향이 반대인 은행 거래(1시간 이내)를 찾아 둘 다 「내부이동」으로.
+ * @return {boolean}
+ */
+function linkTransfer_(sh, rows, idx) {
+  var a = rows[idx];
+  if (a[COL['구분']] !== '지출' && a[COL['구분']] !== '수입') return false;
+  if (!isBankAccount_(a[COL['결제수단']]) || a[COL['수정됨']] === 'Y') return false;
+  if (a[COL['카테고리']] === '카드대금' || a[COL['카테고리']] === '내부이동') return false;
+  var want = a[COL['구분']] === '지출' ? '수입' : '지출';
+  var ta = new Date(a[COL['일시']]).getTime();
+  for (var i = rows.length - 1; i >= 0; i--) {
+    if (i === idx) continue;
+    var b = rows[i];
+    if (b[COL['구분']] !== want || Number(b[COL['금액']]) !== Number(a[COL['금액']])) continue;
+    if (!isBankAccount_(b[COL['결제수단']]) || b[COL['수정됨']] === 'Y' || b[COL['카테고리']] === '내부이동') continue;
+    if (Math.abs(new Date(b[COL['일시']]).getTime() - ta) > PAIR_WINDOW_MS) continue;
+    a[COL['카테고리']] = '내부이동'; b[COL['카테고리']] = '내부이동';
+    sh.getRange(idx + 2, COL['카테고리'] + 1).setValue('내부이동');
+    sh.getRange(i + 2, COL['카테고리'] + 1).setValue('내부이동');
+    return true;
+  }
+  return false;
+}
+
+/** 재분석 뒤 같아진 중복 거래 삭제 (사용자가 고친 거래·직접입력은 건드리지 않음) */
+function dedupeAll_() {
+  var sh = ss_().getSheetByName(SHEET_TX);
+  if (sh.getLastRow() < 3) return 0;
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues();
+  var del = [];
+  for (var i = 0; i < rows.length; i++) {
+    var a = rows[i];
+    if (a[COL['수정됨']] === 'Y' || a[COL['출처']] === '직접입력') continue;
+    for (var j = 0; j < i; j++) {
+      var b = rows[j];
+      if (del.indexOf(j) >= 0 || b[COL['출처']] === '직접입력') continue;
+      if (Number(a[COL['금액']]) === Number(b[COL['금액']]) && a[COL['구분']] === b[COL['구분']] && a[COL['누구']] === b[COL['누구']] &&
+          Math.abs(new Date(a[COL['일시']]).getTime() - new Date(b[COL['일시']]).getTime()) <= DUP_WINDOW_MS &&
+          String(a[COL['가맹점']]).slice(0, 2) === String(b[COL['가맹점']]).slice(0, 2)) { del.push(i); break; }
+    }
+  }
+  del.sort(function (x, y) { return y - x; }).forEach(function (i) { sh.deleteRow(i + 2); });
+  return del.length;
+}
+
+function relinkAll_() {
+  var sh = ss_().getSheetByName(SHEET_TX);
+  if (sh.getLastRow() < 2) return 0;
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues();
+  var n = 0;
+  for (var i = 0; i < rows.length; i++) if (linkTransfer_(sh, rows, i)) n++;
+  return n;
 }
 
 function getRules_() {
@@ -275,9 +519,14 @@ function apiVersion(key) {
   return props_().getProperty('VERSION') || '0';
 }
 
+var ALL_CATEGORIES = ['식비', '카페/간식', '장보기', '편의점', '온라인쇼핑', '교통', '자동차', '주거/공과금', '통신', '구독',
+  '의료/건강', '생활/쇼핑', '문화/여가', '교육', '경조사/선물', '보험/금융', '용돈/기타', '미분류',
+  '저축/투자', '카드대금', '내부이동', '월급', '이자/환급', '기타수입'];
+
 /** 최근 13개월 거래 + 예산 + 설정 */
 function apiLoad(key) {
   auth_(key);
+  ensureSheets_();
   var c = getConfig_();
   var ss = ss_();
   var sh = ss.getSheetByName(SHEET_TX);
@@ -287,21 +536,32 @@ function apiLoad(key) {
     return {
       id: r[COL['ID']], date: new Date(r[COL['일시']]).toISOString(), type: r[COL['구분']], amount: Number(r[COL['금액']]) || 0,
       merchant: String(r[COL['가맹점']]), category: String(r[COL['카테고리']]), who: String(r[COL['누구']]),
-      account: String(r[COL['결제수단']]), source: String(r[COL['출처']]), memo: String(r[COL['메모']])
+      account: String(r[COL['결제수단']]), source: String(r[COL['출처']]), memo: String(r[COL['메모']]),
+      balance: r[COL['잔액']] === '' ? null : Number(r[COL['잔액']]), counterparty: String(r[COL['상대']] || ''),
+      raw: String(r[COL['원문']] || '').slice(0, 160)
     };
   });
   var bsh = ss.getSheetByName(SHEET_BUDGET);
   var budgets = {};
   if (bsh && bsh.getLastRow() > 1) bsh.getRange(2, 1, bsh.getLastRow() - 1, 2).getValues().forEach(function (r) { if (r[0]) budgets[r[0]] = Number(r[1]) || 0; });
   return {
-    txs: txs, budgets: budgets, me: c.me, partner: c.partner,
-    categories: Object.keys(DEFAULT_CATEGORY_RULES).concat(['미분류']),
+    txs: txs, budgets: budgets, me: c.me, partner: c.partner, ownNames: c.ownNames,
+    excludedAccounts: c.excludedAccounts,
+    categories: ALL_CATEGORIES,
     version: props_().getProperty('VERSION') || '0',
     lastScan: Number(props_().getProperty('LAST_GMAIL_SCAN') || 0) * 1000
   };
 }
 
-/** 수정. 카테고리를 바꾸면 그 가맹점 규칙을 학습하고 같은 가맹점의 미분류 거래에도 적용 */
+function apiRaw(key, id) {
+  auth_(key);
+  var sh = ss_().getSheetByName(SHEET_TX);
+  var ids = sh.getRange(2, COL['ID'] + 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) if (ids[i][0] === id) return String(sh.getRange(i + 2, COL['원문'] + 1).getValue());
+  return '';
+}
+
+/** 수정. 카테고리를 바꾸면 그 가맹점 규칙을 학습하고 같은 가맹점 거래에도 적용 */
 function apiUpdate(key, id, patch) {
   auth_(key);
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -311,17 +571,19 @@ function apiUpdate(key, id, patch) {
     var idx = -1;
     for (var i = 0; i < data.length; i++) if (data[i][COL['ID']] === id) { idx = i; break; }
     if (idx < 0) throw new Error('거래를 찾을 수 없음');
-    var map = { category: '카테고리', who: '누구', memo: '메모', merchant: '가맹점', amount: '금액', type: '구분' };
+    var map = { category: '카테고리', who: '누구', memo: '메모', merchant: '가맹점', amount: '금액', type: '구분', account: '결제수단' };
     Object.keys(patch).forEach(function (k) {
       if (map[k]) sh.getRange(idx + 2, COL[map[k]] + 1).setValue(k === 'amount' ? Number(patch[k]) : patch[k]);
     });
     if (patch.category) {
+      sh.getRange(idx + 2, COL['수정됨'] + 1).setValue('Y');
       var merchant = String(patch.merchant || data[idx][COL['가맹점']]).trim();
-      if (merchant && merchant !== '(알 수 없음)') {
+      // 계좌번호처럼 매번 같은 글자가 아닌 이름은 학습하지 않음
+      if (merchant && merchant !== '(알 수 없음)' && !/\d{3,}-/.test(merchant) && patch.category !== '내부이동') {
         learnRule_(merchant, patch.category);
         if (patch.applyAll !== false) {
           for (var j = 0; j < data.length; j++) {
-            if (j !== idx && String(data[j][COL['가맹점']]).trim() === merchant && data[j][COL['카테고리']] !== patch.category) {
+            if (j !== idx && String(data[j][COL['가맹점']]).trim() === merchant && data[j][COL['카테고리']] !== patch.category && data[j][COL['수정됨']] !== 'Y') {
               sh.getRange(j + 2, COL['카테고리'] + 1).setValue(patch.category);
             }
           }
@@ -349,7 +611,7 @@ function apiAdd(key, t) {
   auth_(key);
   return addTransaction_({
     type: t.type || '지출', amount: Number(t.amount), date: t.date ? new Date(t.date) : new Date(),
-    merchant: t.merchant || '(직접입력)', category: t.category, who: t.who, memo: t.memo, raw: ''
+    merchant: t.merchant || '(직접입력)', category: t.category, who: t.who, memo: t.memo, account: t.account || '현금', raw: ''
   }, { source: '직접입력', sourceId: '' });
 }
 
@@ -364,6 +626,7 @@ function apiDelete(key, id) {
   } finally { lock.releaseLock(); }
 }
 
+/** 예산(카테고리) 또는 카드 실적 목표("카드:이름") 저장 */
 function apiSetBudget(key, category, amount) {
   auth_(key);
   var sh = ss_().getSheetByName(SHEET_BUDGET);
@@ -373,6 +636,19 @@ function apiSetBudget(key, category, amount) {
     if (vals[i][0] === category) { sh.getRange(i + 2, 2).setValue(Number(amount) || 0); bump_(); return true; }
   }
   sh.appendRow([category, Number(amount) || 0]); bump_();
+  return true;
+}
+
+/** 설정: 우리 가족 이름(통장 간 이동 인식용), 두 사람 이름 */
+function apiSetSettings(key, s) {
+  auth_(key);
+  var p = props_();
+  if (s.ownNames != null) p.setProperty('OWN_NAMES', String(s.ownNames));
+  if (s.excludedAccounts != null) p.setProperty('EXCLUDED_ACCOUNTS', [].concat(s.excludedAccounts).join('|'));
+  if (s.me) p.setProperty('ME_NAME', String(s.me));
+  if (s.partner) p.setProperty('PARTNER_NAME', String(s.partner));
+  relinkAll_();
+  bump_();
   return true;
 }
 
@@ -389,19 +665,22 @@ function monthlyReport() {
   var data = apiLoad(c.viewKey);
   var now = new Date();
   var start = new Date(now.getFullYear(), now.getMonth() - 1, 1), end = new Date(now.getFullYear(), now.getMonth(), 1);
-  var byCat = {}, spend = 0, income = 0, byWho = {};
+  var byCat = {}, spend = 0, income = 0, saving = 0, byWho = {};
   data.txs.forEach(function (t) {
     var d = new Date(t.date);
-    if (d < start || d >= end) return;
+    if (d < start || d >= end || EXCLUDED_CATS[t.category]) return;
+    var ex = data.excludedAccounts ? data.excludedAccounts.indexOf(t.account) >= 0 : /법인/.test(t.account);
+    if (ex) return;
     if (t.type === '수입') { income += t.amount; return; }
     var v = t.type === '취소' ? -t.amount : t.amount;
+    if (t.category === '저축/투자') { saving += v; return; }
     spend += v; byCat[t.category] = (byCat[t.category] || 0) + v; byWho[t.who] = (byWho[t.who] || 0) + v;
   });
   var fmt = function (n) { return Math.round(n).toLocaleString('ko-KR') + '원'; };
   var lines = Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; })
     .map(function (k) { return '· ' + k + ': ' + fmt(byCat[k]); });
   var ym = start.getFullYear() + '년 ' + (start.getMonth() + 1) + '월';
-  var body = ym + ' 가계부 요약\n\n수입: ' + fmt(income) + '\n지출: ' + fmt(spend) + '\n남은 돈: ' + fmt(income - spend) +
+  var body = ym + ' 가계부 요약\n\n수입: ' + fmt(income) + '\n지출: ' + fmt(spend) + '\n저축: ' + fmt(saving) + '\n남은 돈: ' + fmt(income - spend - saving) +
     '\n\n사람별\n' + Object.keys(byWho).map(function (k) { return '· ' + k + ': ' + fmt(byWho[k]); }).join('\n') +
     '\n\n카테고리별\n' + lines.join('\n') + '\n\n대시보드: ' + ScriptApp.getService().getUrl() + '?k=' + c.viewKey;
   var to = [c.myEmail, c.partnerEmail].filter(Boolean).join(',');

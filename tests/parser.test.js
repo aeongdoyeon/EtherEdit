@@ -13,7 +13,7 @@ const cases = [
   ['[Web발신]\n현대카드 M 승인\n홍*동\n89,900원 3개월\n11/30 21:33\n쿠팡\n누적1,000,000원',
     { type: '지출', amount: 89900, merchant: '쿠팡', cat: '온라인쇼핑' }],
   ['[Web발신]\n[카카오뱅크] 홍*동(1234) 12/01 09:00 입금 3,200,000원 급여 잔액 4,000,000원',
-    { type: '수입', amount: 3200000, merchant: '급여', cat: '수입' }],
+    { type: '수입', amount: 3200000, merchant: '급여', cat: '월급' }],
   ['[Web발신]\n롯데카드 승인취소 홍*동 12,500원 12/01 14:00 스타벅스',
     { type: '취소', amount: 12500, merchant: '스타벅스' }],
   ['[Web발신]\n하나카드(5678) 승인 김*수 55,000원 일시불 12.01 18:20 GS칼텍스 역삼주유소 누적 300,000원',
@@ -54,10 +54,19 @@ assert.strictEqual(categorize(em.merchant, em.type, []), '장보기'); pass++;
 const em2 = parseEmail('주문하신 상품의 결제가 완료되었습니다', '총 결제금액 32,400원\n배송지 ...', '쿠팡', { now });
 assert.strictEqual(em2.amount, 32400); assert.strictEqual(em2.merchant, '쿠팡'); pass++;
 
+// 은행 메일: 계좌·잔액·상대
+const bank = parseEmail('[하나은행] 출금 안내', '거래일시: 2026.12.01 09:42\n출금계좌: 336-******-07507\n출금금액: 250,000원\n받는분: 홍길동\n거래후잔액: 1,234,000원', '하나은행', { now });
+assert.strictEqual(bank.type, '지출'); assert.strictEqual(bank.amount, 250000);
+assert.strictEqual(bank.merchant, '홍길동'); assert.strictEqual(bank.balance, 1234000);
+assert.strictEqual(bank.account, '하나은행 ·07507'); pass++;
+const bankIn = parseEmail('[하나은행] 입금 안내', '336-******-07507\n입금금액: 3,000,000원\n입금자명: (주)회사급여', '하나은행', { now });
+assert.strictEqual(bankIn.type, '수입'); assert.strictEqual(categorize(bankIn.merchant, '수입', []), '월급'); pass++;
+assert.strictEqual(categorize('카카오뱅크 적금', '지출', []), '저축/투자'); pass++;
+
 // 학습 규칙이 기본 규칙보다 우선
 assert.strictEqual(categorize('쿠팡', '지출', [['쿠팡', '장보기']]), '장보기'); pass++;
 assert.strictEqual(categorize('CUBE 카페', '지출', []), '카페/간식'); pass++; // CU 오탐 방지
 
-const total = cases.length + 6;
+const total = cases.length + 9;
 console.log(`${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);

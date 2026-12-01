@@ -74,6 +74,32 @@ function extractIssuer_(text) {
   return m ? m[1] : '';
 }
 
+function extractBalance_(text) {
+  var m = /(?:거래\s*후\s*잔액|잔액|잔고)\s*[:：]?\s*([\d,]+)\s*원?/.exec(text);
+  return m ? toNumber_(m[1]) : null;
+}
+
+/** 계좌번호(마스킹 포함) → "하나은행 ·07507" 형태 */
+function extractBankAccount_(text) {
+  var m = /(\d{2,6})-[\d*]{2,8}-([\d*]{2,8})(?:-(\d{1,4}))?/.exec(text);
+  if (!m) return '';
+  var tail = (m[3] || m[2]).replace(/\*/g, '').slice(-5);
+  var bank = '';
+  var bm = /(카카오뱅크|토스뱅크|케이뱅크|[가-힣A-Z]{1,6}은행|새마을금고|신협|우체국|농협|수협)/.exec(text);
+  if (bm) bank = bm[1];
+  return (bank ? bank + ' ' : '') + '·' + (tail || m[1]);
+}
+
+/** 계좌번호·날짜·시간·안내문구를 지운 텍스트 */
+function stripBankNoise_(s) {
+  return String(s || '')
+    .replace(/\d{2,6}-[\d*]{2,8}-[\d*]{2,8}(-\d{1,4})?/g, ' ')
+    .replace(/(20)?\d{2}\s*[.\-\/년]\s*\d{1,2}\s*[.\-\/월]\s*\d{1,2}\s*일?\.?/g, ' ')
+    .replace(/\d{1,2}:\d{2}(:\d{2})?/g, ' ')
+    .replace(/(거래\s*일시|거래\s*일자|거래\s*시간|계좌\s*번호|출금\s*계좌|입금\s*계좌|거래\s*구분|거래\s*금액|입금\s*금액|출금\s*금액|이체\s*금액|고객님|안내|알림|입출금|내역|통지|서비스)/g, ' ')
+    .replace(/[\[\]()<>]/g, ' ');
+}
+
 function cleanMerchant_(s) {
   return String(s || '')
     .replace(/(-?[\d]{1,3}(?:,\d{3})+|-?\d+)\s*원/g, ' ')
@@ -88,6 +114,81 @@ function cleanMerchant_(s) {
     .trim();
 }
 
+var FWD_APPS = ['하나은행', '하나카드', '토스', '메시지', '뱅크샐러드', '카카오뱅크', '카카오페이', 'KB스타뱅킹', '신한 SOL뱅크', 'SOL페이',
+  '삼성카드', '현대카드', 'KB국민카드', '우리WON뱅킹', 'NH스마트뱅킹', '케이뱅크', '네이버페이', '페이코'];
+
+/**
+ * 「SMS 자동전달」 메일 풀기: 제목 "[SMS자동전달] 보낸이로부터 새로운 메시지 - 11. 25. 오후 2:10"
+ * 본문 끝의 "하나은행필터 111. 25. 오후 2:10…(반복)…20261125오후21410수" 잡음을 제거하고 수신 시각을 꺼냅니다.
+ * @return {null|{text, date, app, sender}}
+ */
+function unwrapForwardedSms(subject, body) {
+  var subj = String(subject || '');
+  var fm = /^\[SMS\s*자동\s*전달\]\s*(.*?)로부터 새로운 메시지/.exec(subj);
+  if (!fm) return null;
+  var b = String(body || '').replace(/[\u200b-\u200f\u2060\ufeff]/g, '');
+  var date = null;
+  var tm = /(20\d{2})(\d{2})(\d{2})(오전|오후)(\d{1,2})(\d{2})(\d{2})[월화수목금토일]\s*$/.exec(b);
+  // 끝자리 형식: 날짜 + 오전/오후 + 12시간제 시 + 24시간제 HHMM + 요일  (예: 20261125오후21410수 = 14:10)
+  if (tm) date = new Date(+tm[1], +tm[2] - 1, +tm[3], +tm[6], +tm[7]);
+  var re = new RegExp('(' + FWD_APPS.map(function (a) { return a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')?필터 ?1?\\d{1,2}\\. ?\\d{1,2}\\. ?(오전|오후)');
+  var cm = re.exec(b);
+  var app = '';
+  if (cm) { app = cm[1] || ''; b = b.slice(0, cm.index); }
+  var sender = fm[1].trim();
+  var lines = b.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+  if (lines.length > 1 && /^[\d\-+ ]{4,}$/.test(lines[0])) lines.shift();   // 첫 줄이 발신번호면 제거
+  lines = lines.filter(function (l) { return !/^<제목:/.test(l) && l !== '이미지'; });
+  return { text: lines.join('\n'), date: date, app: app === '메시지' ? '' : app, sender: sender };
+}
+
+var FX_DEFAULT = { USD: 1400, EUR: 1500, JPY: 9.5, CNY: 195, GBP: 1800 };
+
+/** 카드 짧은 이름 "삼성3682해외승인", "신한법인(2189)승인", "KB국민카드1234승인" → "삼성카드(3682)" */
+function extractCardShort_(t) {
+  var m = /(신한|삼성|현대|롯데|하나|우리|KB국민|국민|KB|농협|NH|BC|비씨|씨티|IBK)\s*(카드)?\s*(법인|체크|개인)?\s*\(?(\d{4})\)?\s*(해외)?\s*(승인|취소)/.exec(t);
+  if (!m) return '';
+  var name = m[1].replace(/^국민$/, 'KB국민').replace(/^KB$/, 'KB국민').replace(/^비씨$/, 'BC');
+  return name + (m[3] === '법인' ? '법인' : '카드') + '(' + m[4] + ')';
+}
+
+/** 알려진 문자/알림 형식별 전용 해석. 못 알아보면 null */
+function parseKnownFormats_(t) {
+  var m;
+  // 하나은행 등: "출금 51,420원 현대해상11-019 잔액 390,127원"
+  if ((m = /(입금|출금|이체|송금)\s*([\d,]+)\s*원\s*([^\n]*?)\s*잔액\s*([\d,]+)\s*원/.exec(t))) {
+    return { type: m[1] === '입금' ? '수입' : '지출', amount: toNumber_(m[2]), merchant: m[3], balance: toNumber_(m[4]), bank: true };
+  }
+  // 토스 이체: "99,729원 입금\n김도연 보험 → 내 토스뱅크 통장"
+  if ((m = /([\d,]+)\s*원\s*(입금|출금|송금|이체)[^\n]*\n\s*([^\n→]+?)\s*→\s*([^\n]+)/.exec(t))) {
+    var inc = m[2] === '입금';
+    return { type: inc ? '수입' : '지출', amount: toNumber_(m[1]), merchant: inc ? m[3] : m[4], account: /토스뱅크/.test(t) ? '토스뱅크' : '', bank: true };
+  }
+  // 토스: "내 토스뱅크 통장에서 22,840원이 출금됐어요. DB손06611"
+  if ((m = /([^\n.]*?)\s*(?:통장|계좌)에서\s*([\d,]+)\s*원이?\s*(출금|이체|송금)\S*\s*\.?\s*([^\n]*)/.exec(t))) {
+    return { type: '지출', amount: toNumber_(m[2]), merchant: m[4] || m[1], account: /토스뱅크/.test(m[1]) ? '토스뱅크' : m[1].replace(/^내\s*/, ''), bank: true };
+  }
+  // 토스: "저축은행 계좌에 300,000원 입금됐어요."
+  if ((m = /([^\n.]*?)\s*(?:통장|계좌)(?:으)?로?에?\s*([\d,]+)\s*원이?\s*입금/.exec(t))) {
+    return { type: '수입', amount: toNumber_(m[2]), merchant: '(입금)', account: m[1].replace(/^내\s*/, '') || '', bank: true };
+  }
+  // 하나카드: "(결제) 2,000원\n바나프레소강남세브란스점 / 체크(일시불,1*8*) / 11.25 10:34"
+  if ((m = /\((결제|승인|취소)\)\s*([\d,]+)\s*원\s*\n\s*([^\n/]+?)\s*\/\s*(체크|신용)?[^\n]*/.exec(t))) {
+    return { type: m[1] === '취소' ? '취소' : '지출', amount: toNumber_(m[2]), merchant: m[3], account: '하나카드' + (m[4] === '체크' ? '(체크)' : '') };
+  }
+  // 토스 카드 알림: "2,000원 결제\n하나체크 | 바나프레소강남세브란스점(일시불)"
+  if ((m = /([\d,]+)\s*원\s*(결제|승인|취소|결제\s*취소)\s*\n\s*([^\n|]+?)\s*\|\s*([^\n]+)/.exec(t))) {
+    var card = m[3].trim();
+    return { type: /취소/.test(m[2]) ? '취소' : '지출', amount: toNumber_(m[1]), merchant: m[4],
+      account: card.replace(/^하나체크$/, '하나카드(체크)').replace(/^(\S+)체크$/, '$1카드(체크)') };
+  }
+  // 해외 승인: "삼성3682해외승인 김*연\nUSD 220.00\n12/01 00:00 ANTHROPIC,PBC"
+  if ((m = /(USD|EUR|JPY|CNY|GBP)\s*([\d,]+(?:\.\d+)?)/.exec(t)) && /승인|결제/.test(t) && !/[\d,]+\s*원/.test(t)) {
+    return { type: /취소/.test(t) ? '취소' : '지출', fx: { cur: m[1], value: Number(m[2].replace(/,/g, '')) } };
+  }
+  return null;
+}
+
 /**
  * 문자/푸시 알림 1건 파싱.
  * @return {null|{type:'지출'|'수입'|'취소', amount, date, merchant, account, raw}}
@@ -98,6 +199,29 @@ function parseMessage(text, opts) {
   var t = normalizeText_(raw);
   if (!t) return null;
   if (/(인증번호|승인번호\s*\d{6}\s*입력|광고|\(광고\)|무료수신거부|대출\s*가능|한도\s*조회)/.test(t) && !/승인\s+[\d,]+원/.test(t)) return null;
+  // "결제예정금액", "출금할 예정이에요" 같은 예고 알림은 실제 거래가 아님
+  if (/예정\s*(금액|이에요|입니다|돼요|일)|할\s*예정|될\s*예정|결제일을 알려/.test(t) && !/승인|완료|됐어요|되었습니다/.test(t)) return null;
+  t = t.normalize ? t.normalize('NFKC') : t;
+
+  var known = parseKnownFormats_(t);
+  if (known) {
+    var dtk = extractDateTime_(t, opts.now);
+    var amountK = known.amount;
+    var memo = '';
+    if (known.fx) {
+      var rate = (opts.fx && opts.fx[known.fx.cur]) || FX_DEFAULT[known.fx.cur] || 1;
+      amountK = Math.round(known.fx.value * rate);
+      memo = known.fx.cur + ' ' + known.fx.value.toFixed(2) + ' (환율 ' + rate + ' 적용, 실제 청구액과 다를 수 있음)';
+    }
+    var merchK = known.merchant;
+    if (merchK == null && dtk.found) merchK = t.slice(dtk.index + dtk.length).split('\n')[0];
+    merchK = cleanMerchant_(stripBankNoise_(String(merchK || ''))).replace(/\(?(일시불|\d+\s*개월)\)?/g, '').trim();
+    var acctK = known.account || extractCardShort_(t) || extractBankAccount_(t) || extractIssuer_(t);
+    return {
+      type: known.type, amount: amountK, date: dtk.date, merchant: merchK.slice(0, 40) || '(알 수 없음)', account: acctK,
+      raw: raw, balance: known.bank ? (known.balance || null) : null, counterparty: known.bank ? merchK : '', memo: memo
+    };
+  }
 
   var amt = extractAmount_(t);
   if (!amt) return null;
@@ -110,7 +234,7 @@ function parseMessage(text, opts) {
   else return null;
 
   var dt = extractDateTime_(t, opts.now);
-  var account = extractIssuer_(t);
+  var account = extractCardShort_(t) || extractIssuer_(t);
 
   // 가맹점: ① 날짜/시간 뒤 텍스트 → ② 금액 뒤 텍스트 → ③ 남은 줄 중 마지막 의미있는 줄
   var merchant = '';
@@ -139,9 +263,13 @@ function parseMessage(text, opts) {
     }
   }
   if (account) merchant = merchant.split(account.replace(/\(\d{4}\)$/, '')).join('').trim();
-  merchant = merchant.replace(/^\[[^\]]*\]\s*/, '').slice(0, 40) || '(알 수 없음)';
+  merchant = cleanMerchant_(stripBankNoise_(merchant)).replace(/^\[[^\]]*\]\s*/, '').slice(0, 40) || '(알 수 없음)';
+  var acct = extractBankAccount_(t);
+  if (acct && (!account || !/카드/.test(account))) account = acct;
+  var isBank = /입금|출금|이체|송금/.test(t) && !/카드/.test(account);
 
-  return { type: type, amount: amt.amount, date: dt.date, merchant: merchant, account: account, raw: raw };
+  return { type: type, amount: amt.amount, date: dt.date, merchant: merchant, account: account, raw: raw,
+    balance: isBank ? extractBalance_(t) : null, counterparty: isBank ? merchant : '' };
 }
 
 /**
@@ -149,22 +277,42 @@ function parseMessage(text, opts) {
  */
 function parseEmail(subject, body, fromName, opts) {
   opts = opts || {};
+  var fwd = unwrapForwardedSms(subject, body);
+  if (fwd) {
+    var p0 = parseMessage(fwd.text, opts);
+    if (!p0) return null;
+    if (fwd.date) p0.date = fwd.date;                    // 문자를 받은 시각
+    if (!p0.account) p0.account = fwd.app || '';
+    else if (/^·/.test(p0.account) && fwd.app) p0.account = fwd.app + ' ' + p0.account;   // "·07507" → "하나은행 ·07507"
+    p0.via = '문자';
+    return p0;
+  }
   var text = normalizeText_(String(subject || '') + '\n' + String(body || '').slice(0, 6000));
   if (/(광고|newsletter|뉴스레터|이벤트 안내|혜택 안내|unsubscribe)/i.test(subject || '') &&
       !/(승인|결제|영수증|주문|입금|출금)/.test(subject || '')) return null;
 
-  var amountRe = /(?:총\s*결제\s*금액|최종\s*결제\s*금액|결제\s*금액|승인\s*금액|이용\s*금액|거래\s*금액|청구\s*금액|입금\s*금액|출금\s*금액|주문\s*금액|합계)\s*[:：]?\s*(?:KRW\s*)?([\d,]+)\s*원?/;
+  var amountRe = /(?:총\s*결제\s*금액|최종\s*결제\s*금액|결제\s*금액|승인\s*금액|이용\s*금액|거래\s*금액|청구\s*금액|입금\s*금액|출금\s*금액|이체\s*금액|송금\s*금액|입금액|출금액|주문\s*금액|합계)\s*[:：]?\s*(?:KRW\s*)?([\d,]+)\s*원?/;
   var am = amountRe.exec(text);
   if (am && toNumber_(am[1]) > 0) {
-    var merchantRe = /(?:이용\s*가맹점|가맹점\s*명|가맹점|상호\s*명|상호|판매자|사용처|받는\s*분|보낸\s*분|입금자)\s*[:：]?\s*([^\n]{1,40})/;
+    var merchantRe = /(?:이용\s*가맹점|가맹점\s*명|가맹점|상호\s*명|상호|판매자|사용처|받는\s*분|받는\s*사람|보낸\s*분|보낸\s*사람|입금자\s*명?|입금\s*인|예금주|적요|거래\s*내용|내용|상대\s*계좌\s*예금주|거래처)\s*[:：]?\s*([^\n]{1,40})/;
     var mm = merchantRe.exec(text);
     var dt = extractDateTime_(text, opts.now);
-    var type = CANCEL_WORDS.test(text) ? '취소' : (/(입금|환급|급여)/.test(subject || '') ? '수입' : '지출');
-    var merchant = mm ? cleanMerchant_(mm[1]) : '';
+    var subj = String(subject || '');
+    var firstIn = text.search(/입금/), firstOut = text.search(/출금|이체|송금|자동이체|납부/);
+    var type = CANCEL_WORDS.test(text) ? '취소'
+      : /입금|급여|환급/.test(subj) && !/출금/.test(subj) ? '수입'
+      : /출금|이체|송금|결제|승인/.test(subj) ? '지출'
+      : (firstIn >= 0 && (firstOut < 0 || firstIn < firstOut)) ? '수입' : '지출';
+    var merchant = mm ? cleanMerchant_(stripBankNoise_(mm[1])) : '';
     if (!merchant) merchant = String(fromName || '').replace(/["<>]/g, '').replace(/\s*(고객센터|알림|no-?reply).*$/i, '').trim();
+    var bankAcct = extractBankAccount_(text);
+    var issuer = extractIssuer_(text);
+    var account = (issuer && /카드/.test(issuer)) ? issuer : (bankAcct || issuer || String(fromName || ''));
+    var isBank = !/카드/.test(account);
     return {
       type: type, amount: toNumber_(am[1]), date: dt.date,
-      merchant: merchant.slice(0, 40) || '(알 수 없음)', account: extractIssuer_(text) || String(fromName || ''),
+      merchant: merchant.slice(0, 40) || '(알 수 없음)', account: account,
+      balance: extractBalance_(text), counterparty: isBank ? merchant : '',
       raw: String(subject || '')
     };
   }
@@ -194,9 +342,11 @@ var DEFAULT_CATEGORY_RULES = {
   '문화/여가': ['CGV', '메가박스', '롯데시네마', '영화', '서점', '교보문고', '예스24', '알라딘', '공연', '티켓', '인터파크', '여행', '호텔', '숙박', '야놀자', '여기어때', '에어비앤비', '항공'],
   '교육': ['학원', '교육', '강의', '클래스101', '인프런', '유데미'],
   '경조사/선물': ['축의', '부의', '조의', '선물하기', '꽃', '플라워'],
-  '보험/금융': ['보험', '생명', '화재', '이자', '수수료', '대출'],
-  '수입': ['급여', '월급', '상여', '이자지급', '환급']
+  '보험/금융': ['보험', '생명', '화재', '해상', '손해', 'DB손', '메리츠', '에이비엘', '라이나', 'AIA', '흥국', '교보', '한화손', '수수료', '대출'],
+  '저축/투자': ['적금', '정기예금', '예금', '청약', '증권', '투자', '연금', 'ISA', '펀드', 'CMA', '저축', '파킹통장']
 };
+
+var INCOME_RULES = { '월급': ['급여', '월급', '상여', '성과급', '보너스', '인센티브'], '이자/환급': ['이자', '환급', '캐시백', '배당', '결산', '포인트전환'] };
 
 /**
  * @param {string} merchant
@@ -211,9 +361,20 @@ function categorize(merchant, type, learnedRules) {
   for (var i = 0; i < sorted.length; i++) {
     if (sorted[i][0] && lower.indexOf(String(sorted[i][0]).toLowerCase()) >= 0) return sorted[i][1];
   }
-  if (type === '수입') return '수입';
+  if (type === '수입') {
+    if (/본인확인|계좌개설|인증|^토스\d+$|^\d{4,8}$/.test(m.trim())) return '내부이동';   // 1원 인증 입금
+    for (var ic in INCOME_RULES) {
+      if (INCOME_RULES[ic].some(function (k) { return lower.indexOf(k.toLowerCase()) >= 0; })) return ic;
+    }
+    // 가게에서 돈이 들어온 경우 = 환불
+    for (var rc in DEFAULT_CATEGORY_RULES) {
+      if (rc !== '수입' && DEFAULT_CATEGORY_RULES[rc].some(function (k) { return k.length > 2 && lower.indexOf(k.toLowerCase()) >= 0; })) return '이자/환급';
+    }
+    return '기타수입';
+  }
   var best = null, bestLen = 0;
   for (var cat in DEFAULT_CATEGORY_RULES) {
+    if (cat === '수입') continue;
     var kws = DEFAULT_CATEGORY_RULES[cat];
     for (var j = 0; j < kws.length; j++) {
       var kw = kws[j].toLowerCase();
