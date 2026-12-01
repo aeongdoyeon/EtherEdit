@@ -27,7 +27,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("push", true)
         set(v) = sp.edit().putBoolean("push", v).apply()
 
-    val configured get() = url.startsWith("https://") && key.isNotBlank()
+    var consented: Boolean
+        get() = sp.getBoolean("consent", false)
+        set(v) = sp.edit().putBoolean("consent", v).apply()
+
+    val configured get() = consented && url.startsWith("https://") && key.isNotBlank()
 
     fun addLog(status: String, source: String, text: String) {
         synchronized(LOCK) {

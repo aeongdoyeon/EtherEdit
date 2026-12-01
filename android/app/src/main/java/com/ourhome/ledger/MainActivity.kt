@@ -50,6 +50,7 @@ class MainActivity : Activity() {
             prefs.url = url.text.toString().substringBefore("?")
             prefs.key = key.text.toString()
             prefs.who = if (partner.isChecked) "남편" else "나"
+            if (!prefs.consented) { showConsent(); return@setOnClickListener }
             if (!prefs.configured) {
                 toast("웹 앱 주소(https://…/exec)와 웹훅 키를 입력하세요"); return@setOnClickListener
             }
@@ -71,6 +72,24 @@ class MainActivity : Activity() {
         }
         findViewById<Button>(R.id.btnRestricted).setOnClickListener { showRestrictedHelp() }
         findViewById<Button>(R.id.clear).setOnClickListener { prefs.clearLog(); refresh() }
+        if (!prefs.consented) showConsent()
+    }
+
+    /** 처음 실행 시 수집·전송 항목 고지 및 동의 */
+    private fun showConsent() {
+        val msg = "이 앱은 우리집 가계부를 자동으로 기록하기 위해 아래 정보를 읽고 전송합니다.\n\n" +
+            "■ 읽는 정보\n· 카드·은행·페이 앱의 푸시 알림 중 금액과 승인·결제·입금·출금 등의 단어가 있는 알림\n" +
+            "· 같은 조건의 카드·은행 문자\n· 그 외 알림·문자(대화, 인증번호, 광고)는 읽은 즉시 버리고 보내지 않습니다\n\n" +
+            "■ 보내는 곳\n· 직접 입력한 「웹 앱 주소」(본인 Google 계정의 가계부 스프레드시트)로만 전송합니다\n" +
+            "· 개발자나 다른 서버로는 아무것도 보내지 않으며, 광고·분석 기능이 없습니다\n\n" +
+            "■ 철회\n· 앱의 스위치를 끄거나 알림 접근·문자 권한을 해제하거나, 앱을 삭제하면 즉시 중단됩니다"
+        AlertDialog.Builder(this)
+            .setTitle("정보 수집·전송 동의")
+            .setMessage(msg)
+            .setCancelable(false)
+            .setPositiveButton("동의합니다") { _, _ -> prefs.consented = true; refresh() }
+            .setNegativeButton("동의 안 함") { _, _ -> finish() }
+            .show()
     }
 
     override fun onResume() {
