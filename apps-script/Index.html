@@ -43,7 +43,8 @@ button { font: inherit; color: inherit; }
 .wrap { max-width: 760px; margin: 0 auto; padding: 0 16px; }
 header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0 0; border-bottom: 1px solid var(--line); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.month { display: flex; align-items: center; gap: 2px; font-weight: 800; font-size: 19px; }
+.month { display: flex; align-items: center; gap: 2px; font-weight: 800; font-size: 19px; white-space: nowrap; }
+@media (max-width: 420px) { .month { font-size: 17px; } #syncText { display: none; } .icon-btn { min-width: 32px; } }
 .icon-btn { border: 0; background: transparent; font-size: 19px; min-width: 36px; height: 36px; border-radius: 10px; cursor: pointer; }
 .icon-btn:hover { background: var(--surface-2); }
 .icon-btn:disabled { opacity: .3; }
@@ -327,6 +328,7 @@ function detectRecurring() {
   for (var i = 0; i < 4; i++) months.push(prevYm(months[months.length - 1]));
   S.data.txs.forEach(function (t) {
     if (t.k === 'move' || t.k === 'excluded' || t.k === 'private' || t.type === '취소') return;
+    if ((S.data.ownNames || []).some(function (n) { return n && String(t.merchant).indexOf(n) >= 0; })) return;   // 가족 이름 이체는 매번 목적이 달라 제외
     var mi = months.indexOf(ymOf(t.d)); if (mi < 0) return;
     var key = (t.type === '수입' ? 'in:' : 'out:') + normKey(t.merchant);
     var g = groups[key] || (groups[key] = { key: key, name: t.merchant, category: t.category, type: t.type, who: t.who, account: t.account, months: {}, list: [] });
@@ -409,7 +411,14 @@ function renderHome() {
   var nextPlan = cur && daysIn(ym) - now.getDate() < 10 ? planFor(nextYm(ym)).filter(function (p) { return p.day <= 10 - (daysIn(ym) - now.getDate()); }) : [];
   h += '<section class="card"><h2>📅 다가오는 돈 <small class="clickable" data-go="plan">달력 보기 ›</small></h2>';
   var upcoming = plan.map(function (p) { return Object.assign({ ym: ymOf(now) }, p); }).concat(nextPlan.map(function (p) { return Object.assign({ ym: nextYm(ymOf(now)) }, p); }));
-  h += upcoming.length ? upcoming.slice(0, 6).map(planRow).join('') : '<div class="empty">10일 안에 예정된 고정 지출이 없어요</div>';
+  var subRows = subList().filter(function (sb) { var dt = sb.status === '해지예정' ? sb.endDate : sb.nextDate; return !sb.ended && dt && ddays(dt) >= 0 && ddays(dt) <= 10; })
+    .filter(function (sb) { return !upcoming.some(function (p) { return subKeyOf(p.name) === sb.key || SUB_ALIAS[subKeyOf(p.name)] === sb.key; }); })
+    .map(function (sb) {
+      var dt = sb.status === '해지예정' ? sb.endDate : sb.nextDate, n = ddays(dt);
+      return '<div class="row"><div class="badge">' + (sb.status === '해지예정' ? '⏳' : '🔁') + '</div><div class="grow"><div class="t">' + esc(sb.service) + '</div><div class="s">' + md(dt) + ' · 구독 ' + (sb.status === '해지예정' ? '종료' : '결제') + (sb.note ? ' · ⚠ ' + esc(sb.note) : '') + '</div></div>' +
+        '<div class="v">' + (sb.status === '해지예정' ? '' : (sb.krw ? manW(sb.krw) : '')) + '<small><span class="pill soon">' + (n === 0 ? '오늘' : n === 1 ? '내일' : 'D-' + n) + '</span>' + (sb.status === '해지예정' ? '끝남' : '구독') + '</small></div></div>';
+    });
+  h += (upcoming.length || subRows.length) ? upcoming.slice(0, 6).map(planRow).join('') + subRows.join('') : '<div class="empty">10일 안에 예정된 고정 지출이 없어요</div>';
   h += '</section>';
 
   h += '<section class="card"><h2>자동 분석</h2>' + insights(ym, m, prevSame, dayN, cur, budgetTotal) + '</section>';
@@ -468,11 +477,78 @@ function insights(ym, m, prevSame, dayN, cur, budgetTotal) {
     .forEach(function (x) { out.push(['🔺', '<b>' + esc(x.c) + '</b>가 지난달 같은 기간보다 <b>' + manW(x.d) + '</b> 늘었어요 (+' + Math.round(x.d / x.p * 100) + '%).']); });
   var topM = Object.keys(m.byMerchant).sort(function (a, b) { return m.byMerchant[b] - m.byMerchant[a]; })[0];
   if (topM) out.push(['🏷️', '가장 많이 쓴 곳은 <b>' + esc(topM) + '</b> (' + manW(m.byMerchant[topM]) + ')']);
+  subList().forEach(function (sb) {
+    if (sb.status === '해지예정' && !sb.ended && ddays(sb.endDate) <= 3) out.push(['⏳', '<b>' + esc(sb.service) + '</b> 구독이 ' + (ddays(sb.endDate) === 0 ? '오늘' : ddays(sb.endDate) + '일 뒤') + '(' + md(sb.endDate) + ') 끝나요. 계속 쓸 거면 다시 구독하세요.']);
+    if (sb.note && /인상/.test(sb.note) && sb.status === '활성') out.push(['⚠️', '<b>' + esc(sb.service) + '</b>: ' + esc(sb.note)]);
+  });
   if (m.move) out.push(['🔄', '통장끼리 옮긴 돈 <b>' + manW(m.move) + '</b>은 지출에서 뺐어요. <a href="#" data-go="flow">흐름 보기</a>']);
   if (m.excluded) out.push(['🏢', '법인카드 등 제외한 결제 <b>' + manW(m.excluded) + '</b>은 가계 지출에 넣지 않았어요. <a href="#" data-go="acct">카드·계좌에서 바꾸기</a>']);
   if (m.uncategorized) out.push(['❓', '<b>미분류 ' + m.uncategorized + '건</b>. 한 번 분류하면 같은 곳은 다음부터 자동이에요. <a href="#" data-cat-link="미분류">분류하기</a>']);
   if (!out.length) out.push(['📭', '아직 이번 달 데이터가 없어요.']);
   return out.map(function (x) { return '<div class="insight"><span class="ic">' + x[0] + '</span><span>' + x[1] + '</span></div>'; }).join('');
+}
+
+/* ── 구독 비서 ── */
+function subKeyOf(n) { var m = /[A-Za-z0-9]+|[가-힣]+/.exec(String(n || '')); return m ? m[0].toLowerCase() : ''; }
+var SUB_ALIAS = { anthropic: 'claude', openai: 'chatgpt', holymolly: 'tripo' };
+function midnight(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function addPeriod(d, p) { var x = new Date(d); if (p === '주') x.setDate(x.getDate() + 7); else if (p === '년') x.setFullYear(x.getFullYear() + 1); else x.setMonth(x.getMonth() + 1); return x; }
+function ddays(d) { return Math.round((midnight(d) - midnight(new Date())) / 86400000); }
+function md(d) { return (d.getMonth() + 1) + '/' + d.getDate(); }
+
+/** 메일에서 찾은 구독 + 카드 결제 내역을 합쳐 상태 계산 (본인 개인 링크에서만) */
+function subList() {
+  if (S.data.viewer !== 'me') return [];
+  var today = midnight(new Date());
+  var subs = (S.data.subs || []).map(function (s) {
+    return Object.assign({}, s, { nextDate: s.nextDate ? new Date(s.nextDate) : null, endDate: s.endDate ? new Date(s.endDate) : null });
+  });
+  var byKey = {}; subs.forEach(function (s) { byKey[s.key] = s; });
+  S.data.txs.filter(function (t) { return t.category === '구독' && t.type === '지출'; }).sort(function (a, b) { return a.d - b.d; }).forEach(function (t) {
+    var k = subKeyOf(t.merchant); k = SUB_ALIAS[k] || k;
+    var s = byKey[k];
+    if (!s) { s = byKey[k] = { key: k, service: t.merchant, status: '활성', period: '월', estimated: true, fromCard: true }; subs.push(s); }
+    s.lastCharge = t;
+    if (s.fromCard) s.nextDate = addPeriod(t.d, '월');
+  });
+  subs.forEach(function (s) {
+    if (s.status === '활성' && s.nextDate) {
+      var guard = 0; while (s.nextDate < today && guard++ < 60) { s.nextDate = addPeriod(s.nextDate, s.period); s.estimated = true; }
+    }
+    s.ended = s.status === '해지예정' && s.endDate && s.endDate < today;
+    s.krw = s.currency === 'KRW' && s.amount ? s.amount : s.lastCharge ? s.lastCharge.amount : (s.amount || 0);
+    s.fx = s.lastCharge && /USD|EUR|JPY/.test(s.lastCharge.memo || '') ? s.lastCharge.memo.split(' (')[0] : '';
+  });
+  return subs.sort(function (a, b) {
+    var rank = function (s) { return s.ended ? 2 : s.status === '해지예정' ? 0 : 1; };
+    var when = function (s) { return (s.status === '해지예정' ? s.endDate : s.nextDate) || new Date(8640000000000000); };
+    return rank(a) - rank(b) || when(a) - when(b);
+  });
+}
+
+function renderSubs() {
+  var subs = subList();
+  if (!subs.length) return '';
+  var live = subs.filter(function (s) { return !s.ended; });
+  var monthly = live.filter(function (s) { return s.status === '활성'; }).reduce(function (sum, s) { return sum + (s.period === '주' ? s.krw * 4.3 : s.period === '년' ? s.krw / 12 : s.krw); }, 0);
+  var row = function (s) {
+    var pill, sub;
+    if (s.ended) { pill = '<span class="pill">종료</span>'; sub = md(s.endDate) + '에 끝났어요'; }
+    else if (s.status === '해지예정') {
+      var n = ddays(s.endDate); pill = '<span class="pill soon">' + (n === 0 ? '오늘' : n === 1 ? '내일' : 'D-' + n) + ' 종료</span>';
+      sub = '해지 예약됨 · ' + md(s.endDate) + '까지 사용 가능';
+    } else if (s.nextDate) {
+      var n2 = ddays(s.nextDate); pill = '<span class="pill' + (n2 <= 3 ? ' soon' : '') + '">' + md(s.nextDate) + ' 결제' + (n2 <= 7 ? ' · ' + (n2 === 0 ? '오늘' : 'D-' + n2) : '') + '</span>';
+      sub = (s.lastCharge ? esc(alias(s.lastCharge.account)) + ' · 지난 결제 ' + md(s.lastCharge.d) : '다음 결제일') + (s.estimated ? ' · 날짜 추정' : '');
+    } else { pill = '<span class="pill">활성</span>'; sub = '결제일 정보 없음'; }
+    if (s.note && s.status === '활성') sub += ' · ⚠ ' + esc(s.note);
+    return '<div class="row' + (s.lastCharge ? ' clickable" data-id="' + esc(s.lastCharge.id) : '') + '"><div class="badge">' + (s.ended ? '⏹️' : s.status === '해지예정' ? '⏳' : '🔁') + '</div><div class="grow"><div class="t">' + esc(s.service) + '</div><div class="s">' + sub + '</div></div>' +
+      '<div class="v">' + (s.krw ? (s.fx ? '≈' : '') + manW(s.krw) + (s.period === '주' ? '/주' : '') : '') + '<small>' + pill + (s.fx ? ' ' + esc(s.fx) : '') + '</small></div></div>';
+  };
+  var ended = subs.filter(function (s) { return s.ended; });
+  return '<section class="card"><h2>📺 구독 관리 <small>활성 월 ≈ ' + manW(monthly) + '</small></h2>' + live.map(row).join('') +
+    (ended.length ? '<div class="day"><span>최근 끝난 구독</span></div>' + ended.slice(0, 5).map(row).join('') : '') +
+    '<div class="note">🔒 ' + esc(S.data.viewerName) + '님만 보여요. 메일(구독 확정·갱신·해지 안내)과 카드 결제에서 자동으로 찾았어요. 매일 아침 8시쯤, 2일 안에 결제되거나 끝나는 구독이 있으면 메일로 알려드려요.</div></section>';
 }
 
 /* ── 일정 (고정지출 달력) ── */
@@ -482,12 +558,17 @@ function renderPlan() {
   var incomeDays = {};
   S.data.txs.forEach(function (t) { if (inYm(t, ym) && whoOk(t) && t.k === 'income') incomeDays[t.d.getDate()] = (incomeDays[t.d.getDate()] || 0) + t.amount; });
   var first = new Date(y, mo - 1, 1).getDay(), n = daysIn(ym);
-  var h = '<section class="card"><h2>' + ymLabel(ym) + ' 달력 <small>칸을 누르면 그날 내역</small></h2><div class="cal">';
+  var h = renderSubs();
+  h += '<section class="card"><h2>' + ymLabel(ym) + ' 달력 <small>칸을 누르면 그날 내역</small></h2><div class="cal">';
   h += WK.split('').map(function (w) { return '<div class="wd">' + w + '</div>'; }).join('');
   for (var i = 0; i < first; i++) h += '<div class="d empty"></div>';
   for (var d = 1; d <= n; d++) {
     var isToday = ymOf(now) === ym && now.getDate() === d;
     var ps = plan.filter(function (p) { return p.day === d && !p.paid; });
+    subList().forEach(function (sb) {
+      var dt = sb.ended ? null : sb.status === '해지예정' ? sb.endDate : sb.nextDate;
+      if (dt && ymOf(dt) === ym && dt.getDate() === d) ps.push({ name: (sb.status === '해지예정' ? '끝 ' : '') + sb.service, type: '지출' });
+    });
     h += '<div class="d' + (isToday ? ' today' : '') + (S.selDay === d ? ' sel' : '') + '" data-day="' + d + '"><span class="n">' + d + '</span>' +
       (m.byDay[d] ? '<span class="amt">-' + man(m.byDay[d]) + '</span>' : '') +
       (incomeDays[d] ? '<span class="mk in">+' + man(incomeDays[d]) + '</span>' : '') +

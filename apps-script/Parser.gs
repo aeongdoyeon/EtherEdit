@@ -336,7 +336,9 @@ var DEFAULT_CATEGORY_RULES = {
   '자동차': ['주유', '주유소', 'SK에너지', 'GS칼텍스', 'S-OIL', '에쓰오일', '현대오일뱅크', '충전소', '하이패스', '주차', '세차', '자동차보험'],
   '주거/공과금': ['관리비', '전기', '한전', '가스', '도시가스', '수도', '월세', '임대료'],
   '통신': ['SKT', 'SK텔레콤', 'KT', 'LG유플러스', 'LGU+', '알뜰폰', '통신'],
-  '구독': ['넷플릭스', 'NETFLIX', '유튜브', 'YouTube', '디즈니', '왓챠', '티빙', '웨이브', '멜론', '지니', '스포티파이', 'Spotify', 'Apple', '애플', 'Google', '구글', 'Claude', 'Anthropic', 'OpenAI', '쿠팡와우', '네이버플러스'],
+  '구독': ['넷플릭스', 'NETFLIX', '유튜브', 'YouTube', '디즈니', '왓챠', '티빙', '웨이브', '멜론', '지니', '스포티파이', 'Spotify', 'Apple', '애플', 'Google', '구글', 'Claude', 'Anthropic', 'OpenAI', 'ChatGPT', '쿠팡와우', '네이버플러스',
+    'HIGGSFIELD', 'MESHY', 'GAMMA', 'TRIPO', 'MIDJOURNEY', 'RUNWAY', 'SUNO', 'CURSOR', 'PERPLEXITY', 'NOTION', 'FIGMA', 'CANVA', 'ADOBE',
+    'GITHUB', 'ELEVENLABS', 'KLING', 'GOOGLE ONE', 'MS365', 'MICROSOFT', '왓챠', '밀리의서재', '리디'],
   '의료/건강': ['병원', '의원', '약국', '치과', '한의원', '내과', '안과', '피부과', '정형외과', '소아과', '헬스', '필라테스', '요가'],
   '생활/쇼핑': ['다이소', '올리브영', '이케아', 'IKEA', '롭스', '세탁', '미용실', '헤어', '네일', '백화점', '아울렛'],
   '문화/여가': ['CGV', '메가박스', '롯데시네마', '영화', '서점', '교보문고', '예스24', '알라딘', '공연', '티켓', '인터파크', '여행', '호텔', '숙박', '야놀자', '여기어때', '에어비앤비', '항공'],
@@ -388,6 +390,102 @@ function categorize(merchant, type, learnedRules) {
   return best || '미분류';
 }
 
+
+/* ───────────── 구독 비서: 구독 시작·갱신·해지 메일 해석 ───────────── */
+
+var EN_MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+var KDATE = '((?:20\\d{2})\\s*[.년-]\\s*\\d{1,2}\\s*[.월-]\\s*\\d{1,2}\\s*[.일]?|\\d{1,2}월\\s*\\d{1,2}일|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d{1,2},?\\s+20\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+20\\d{2})';
+
+/** "2026. 12. 6." "2026년 12월 1일" "12월 2일" "December 30, 2026" → Date */
+function parseAnyDate(str, ref) {
+  ref = ref || new Date();
+  var s = String(str || ''), m;
+  if ((m = /(20\d{2})\s*[.년-]\s*(\d{1,2})\s*[.월-]\s*(\d{1,2})/.exec(s))) return new Date(+m[1], +m[2] - 1, +m[3]);
+  if ((m = /(\d{1,2})월\s*(\d{1,2})일/.exec(s))) {
+    var d = new Date(ref.getFullYear(), +m[1] - 1, +m[2]);
+    if (d.getTime() < ref.getTime() - 180 * 86400000) d.setFullYear(d.getFullYear() + 1);
+    return d;
+  }
+  if ((m = /(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})/i.exec(s))) return new Date(+m[3], EN_MONTHS[m[1].toLowerCase()] - 1, +m[2]);
+  if ((m = /(\d{1,2})(?:st|nd|rd|th)?\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(20\d{2})/i.exec(s))) return new Date(+m[3], EN_MONTHS[m[2].toLowerCase()] - 1, +m[1]);
+  return null;
+}
+
+var SUB_SENDER_NAMES = { 'anthropic': 'Claude', 'openai': 'ChatGPT', 'chatgpt': 'ChatGPT' };
+
+/** 구독 이름 → 묶음 키 (첫 영문/한글 단어, 소문자). "Tripo - AI 3D Model Generator" → "tripo" */
+function subKey(name) {
+  var m = /[A-Za-z0-9]+|[가-힣]+/.exec(String(name || ''));
+  return m ? m[0].toLowerCase() : String(name || '').toLowerCase();
+}
+
+function cleanSubName_(s) {
+  return String(s || '').replace(/^.*?Google Play를 통해 제공하는\s*/, '').replace(/^.*?에서\s+/, '')
+    .replace(/\s*\((?:Basic|Standard|Pro|Premium)[^)]*\)\s*$/i, '').replace(/[*"“”]/g, '').replace(/\s+/g, ' ').trim().slice(0, 50);
+}
+
+/**
+ * 구독 관련 메일이면 {key, service, status:'active'|'canceling', amount, currency, period, nextDate, endDate, note, estimated}
+ * 아니면 null. (마케팅 메일은 구체적인 날짜·문구가 있을 때만 인정)
+ */
+function parseSubscription(subject, body, fromName, msgDate) {
+  var subj = String(subject || ''), t = (subj + '\n' + String(body || '')).replace(/[​-‏͏⁠﻿]/g, '').replace(/\s+/g, ' ');
+  var from = String(fromName || '').replace(/["<>]/g, '').trim();
+  var ref = msgDate || new Date();
+  var senderName = SUB_SENDER_NAMES[from.toLowerCase()] || from;
+  var r = null, m;
+  var re = function (src, flags) { return new RegExp(src.replace(/DATE/g, KDATE), flags || ''); };
+
+  // ── 해지·종료 예정 ──
+  if ((m = re('(?:제공하는\\s*)?([^.。]{2,60}?)\\s*구독이\\s*DATE에\\s*취소됩니다').exec(t))) {
+    r = { service: cleanSubName_(m[1]), status: 'canceling', endDate: parseAnyDate(m[2], ref) };
+  } else if ((m = re('([A-Za-z가-힣0-9][^.。]{1,60}?)\\s*(?:\\([^)]*\\))?\\s*정기\\s*결제가\\s*DATE에\\s*종료됩니다').exec(t))) {
+    r = { service: cleanSubName_(m[1].replace(/^.*?님[.,]?\s*/, '')), status: 'canceling', endDate: parseAnyDate(m[2], ref) };
+  } else if ((m = re('([A-Z][A-Za-z0-9+]*(?:\\s[A-Za-z0-9+\\-]+){0,4})\\s*구독은\\s*갱신되지\\s*않고\\s*취소될\\s*예정[^.]*?DATE까지').exec(t))) {
+    r = { service: cleanSubName_(m[1]), status: 'canceling', endDate: parseAnyDate(m[2], ref) };
+  } else if ((m = re('([A-Za-z가-힣0-9]+)\\s*(?:플랜|요금제|멤버십)이\\s*DATE에\\s*(?:종료|만료|해지)').exec(t))) {
+    r = { service: senderName + ' ' + m[1], status: 'canceling', endDate: parseAnyDate(m[2], ref) };
+  } else if ((m = re('(?:subscription|plan|membership)[^.]{0,60}?will\\s+(?:be\\s+)?(?:cancel+ed|end|expire)\\s+on\\s+DATE', 'i').exec(t))) {
+    r = { service: senderName, status: 'canceling', endDate: parseAnyDate(m[1], ref) };
+  }
+  if (r) { r.key = subKey(r.service); return r; }
+
+  // ── Google Play 영수증 ──
+  if (/Google Play에서 .+?의 정기 결제/.test(t)) {
+    var prod = /상품 가격\s*(.+?)\s*₩\s*([\d,]+)(?:\s*\/\s*(주|월|년))?/.exec(t);
+    var app = prod ? (/\(([^)]+)\)\s*$/.exec(prod[1]) || [0, prod[1]])[1] : '';
+    r = { service: cleanSubName_(app || (/의 정기 결제/.exec(t) && /Google Play에서 (.+?)의/.exec(t)[1])), status: 'active', currency: 'KRW',
+      amount: prod ? toNumber_(prod[2]) : 0, period: prod && prod[3] === '주' ? '주' : '월' };
+    if ((m = re('DATE부터 매월 ₩\\s*([\\d,]+)').exec(t))) {
+      r.nextDate = parseAnyDate(m[1], ref);
+      if (toNumber_(m[2]) !== r.amount) { r.note = '첫 달 ₩' + r.amount.toLocaleString() + ' → 이후 ₩' + toNumber_(m[2]).toLocaleString(); r.amount = toNumber_(m[2]); }
+    } else if ((m = re('DATE에\\s*자동으로\\s*갱신').exec(t))) r.nextDate = parseAnyDate(m[1], ref);
+    r.key = subKey(r.service);
+    return r.service ? r : null;
+  }
+
+  // ── 가격 변경 안내 ──
+  if ((m = re('([A-Z][A-Za-z0-9+]*(?:\\s[A-Za-z0-9+\\-]+){0,6})\\s*정기\\s*구독[^.]{0,60}?DATE에\\s*요금이\\s*₩\\s*([\\d,]+)에서\\s*₩\\s*([\\d,]+)').exec(t))) {
+    return { key: subKey(m[1]), service: cleanSubName_(m[1]), status: 'active', amount: toNumber_(m[4]), currency: 'KRW', nextDate: parseAnyDate(m[2], ref),
+      note: parseAnyDate(m[2], ref).getMonth() + 1 + '/' + parseAnyDate(m[2], ref).getDate() + '부터 ₩' + toNumber_(m[3]).toLocaleString() + ' → ₩' + toNumber_(m[4]).toLocaleString() + ' 인상 (동의 안 하면 해지)' };
+  }
+
+  // ── 구독 확정 / 다음 결제일 ──
+  if ((m = re('다음\\s*(?:청구|결제|갱신)\\s*일(?:은|:|자)?\\s*\\*?\\s*DATE').exec(t)) ||
+      (m = re('(?:renews?|renewal date|next (?:billing|payment|charge) date)[^.]{0,30}?DATE', 'i').exec(t))) {
+    var plan = /([A-Za-z]+)\s*구독(?:이|을)\s*(?:확정|시작|갱신)/.exec(t);
+    return { key: subKey(senderName), service: senderName + (plan ? ' ' + plan[1] : ''), status: 'active', nextDate: parseAnyDate(m[1], ref), period: '월' };
+  }
+
+  // ── 유료 플랜 환영 메일 (다음 결제일은 한 달 뒤로 추정) ──
+  if ((m = /^(.+?)에 오신 것을 환영/.exec(subj.trim()) || /^Welcome to (.+?)[!.]?$/i.exec(subj.trim())) && /\b(Plus|Pro|Premium|Ultra|Max|Team|Business)\b/.test(m[1])) {
+    var nd = new Date(ref.getFullYear(), ref.getMonth() + 1, ref.getDate());
+    return { key: subKey(m[1]), service: cleanSubName_(m[1]), status: 'active', nextDate: nd, period: '월', estimated: true };
+  }
+  return null;
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { parseMessage: parseMessage, parseEmail: parseEmail, categorize: categorize, DEFAULT_CATEGORY_RULES: DEFAULT_CATEGORY_RULES };
+  module.exports = { parseMessage: parseMessage, parseEmail: parseEmail, categorize: categorize, parseSubscription: parseSubscription,
+    parseAnyDate: parseAnyDate, subKey: subKey, DEFAULT_CATEGORY_RULES: DEFAULT_CATEGORY_RULES };
 }

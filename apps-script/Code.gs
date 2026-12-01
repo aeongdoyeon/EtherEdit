@@ -22,8 +22,10 @@ var SHEET_LOG = '수집로그';
 var TX_HEADERS = ['ID', '일시', '구분', '금액', '가맹점', '카테고리', '누구', '결제수단', '출처', '메모', '원문', '소스ID', '등록시각', '잔액', '상대', '수정됨', '연결'];
 var COL = {}; TX_HEADERS.forEach(function (h, i) { COL[h] = i; });
 var LOG_HEADERS = ['일시', '보낸사람', '제목', '본문', '결과', '메시지ID'];
+var SHEET_SUBS = '구독';
+var SUB_HEADERS = ['키', '서비스', '상태', '금액', '통화', '주기', '다음결제일', '종료일', '메모', '이벤트일', '추정'];
 
-var GMAIL_QUERY = '(승인 OR 결제 OR 입금 OR 출금 OR 영수증 OR 주문 OR 이용내역 OR 취소 OR 이체 OR 송금 OR 급여 OR 자동이체) -in:spam -in:trash';
+var GMAIL_QUERY = '(승인 OR 결제 OR 입금 OR 출금 OR 영수증 OR 주문 OR 이용내역 OR 취소 OR 이체 OR 송금 OR 급여 OR 자동이체 OR 구독 OR 갱신 OR 플랜 OR 멤버십 OR 종료 OR subscription OR renew OR renewal OR receipt OR invoice) -in:spam -in:trash';
 var DUP_WINDOW_MS = 10 * 60 * 1000;
 var PAIR_WINDOW_MS = 60 * 60 * 1000;   // 통장 간 이동: 같은 금액 출금↔입금 1시간 이내
 var EXCLUDED_CATS = { '내부이동': 1, '카드대금': 1 };
@@ -119,6 +121,7 @@ function ensureSheets_() {
   ensureSheet_(ss, SHEET_RULES, ['키워드', '카테고리', '학습일']);
   ensureSheet_(ss, SHEET_BUDGET, ['카테고리', '월예산']);
   ensureSheet_(ss, SHEET_LOG, LOG_HEADERS);
+  ensureSheet_(ss, SHEET_SUBS, SUB_HEADERS);
   sheetsChecked_ = true;
 }
 
@@ -147,7 +150,8 @@ function doGet(e) {
     return HtmlService.createHtmlOutput('<p style="font-family:sans-serif;padding:24px">링크가 올바르지 않습니다. 가계부 주소 전체(…?k=키)를 사용하세요.</p>');
   }
   // JSON API (점검·관리용): ?k=…&api=load|log|raw|rescan|relink
-  if (prm.api && prm.k === c.viewKey) {
+  // 점검용 JSON API는 공용 키 + 설치(관리자) 토큰이 모두 있어야 함 (메일 원문이 들어 있어서)
+  if (prm.api && prm.k === c.viewKey && typeof SETUP_TOKEN !== 'undefined' && prm.t === SETUP_TOKEN) {
     try { return json_(jsonApi_(prm)); }
     catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
   }
@@ -168,6 +172,8 @@ function jsonApi_(prm) {
     case 'rescan': return { ok: true, result: rescanGmail(Number(prm.days) || 30) };
     case 'delete': return { ok: apiDelete(k, prm.id) };
     case 'update': return { ok: apiUpdate(k, prm.id, JSON.parse(prm.patch)) };
+    case 'brief': return { ok: true, sent: dailyBrief() };
+    case 'subs': return { ok: true, subs: readSubs_() };
     case 'relink': return { ok: true, result: relinkAll_() };
     case 'private': {
       var pm = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
@@ -304,6 +310,9 @@ function processMessage_(msg, c, existing) {
   var parsed = parseEmail(subject, body, fromName, { fx: getFx_() });
   var raw = (subject + '\n' + body).slice(0, 1800);
   var result;
+  var sub = null;
+  try { sub = parseSubscription(subject, body, fromName, msg.getDate()); } catch (e) {}
+  if (sub && whoForMsg_(msg, c) === c.me) upsertSub_(sub, msg.getDate());
   if (!parsed) {
     result = '파싱안됨';
     var stale = existing && existing['g:' + msg.getId()];
@@ -319,6 +328,7 @@ function processMessage_(msg, c, existing) {
       result = r.ok ? '등록 ' + parsed.type + ' ' + parsed.amount + ' ' + parsed.merchant : (r.reason || '실패');
     }
   }
+  if (sub) result += ' · 구독 ' + sub.service + ' ' + (sub.status === 'canceling' ? '해지예정' : '활성');
   appendLog_([msg.getDate(), from, subject, body.slice(0, 1500), result, msg.getId()]);
   return result;
 }
@@ -327,6 +337,7 @@ var staleRows_ = [];
 
 function scanGmail() {
   ensureSheets_();
+  try { ensureTriggers_(); } catch (e) {}
   var p = props_();
   var c = getConfig_();
   var last = Number(p.getProperty('LAST_GMAIL_SCAN') || 0);
@@ -391,6 +402,65 @@ function updateParsed_(ex, t) {
   r[COL['상대']] = t.counterparty || '';
   if (r[COL['수정됨']] !== 'Y') { r[COL['카테고리']] = autoCategory_(t, getRules_(), getConfig_()); r[COL['연결']] = ''; }
   sh.getRange(ex.row, 1, 1, TX_HEADERS.length).setValues([r]);
+}
+
+/* ───────────── 구독 비서 ───────────── */
+
+function upsertSub_(sub, eventDate) {
+  var sh = ss_().getSheetByName(SHEET_SUBS);
+  var n = sh.getLastRow();
+  var rows = n > 1 ? sh.getRange(2, 1, n - 1, SUB_HEADERS.length).getValues() : [];
+  var idx = -1;
+  for (var i = 0; i < rows.length; i++) if (rows[i][0] === sub.key) { idx = i; break; }
+  var cur = idx >= 0 ? rows[idx] : [sub.key, '', '', '', '', '', '', '', '', new Date(0), ''];
+  var newer = new Date(eventDate).getTime() >= new Date(cur[9] || 0).getTime();
+  var set = function (col, v) { if (v === undefined || v === null || v === '' || v === 0) return; if (newer || cur[col] === '' || cur[col] == null) cur[col] = v; };
+  set(1, sub.service);
+  if (newer) cur[2] = sub.status === 'canceling' ? '해지예정' : '활성';
+  set(3, sub.amount); set(4, sub.currency); set(5, sub.period);
+  if (sub.nextDate) set(6, sub.nextDate);
+  if (sub.endDate) set(7, sub.endDate);
+  if (newer && sub.status === 'active' && !sub.endDate) cur[7] = '';      // 다시 구독함
+  set(8, sub.note);
+  if (newer) { cur[9] = eventDate; cur[10] = sub.estimated ? 'Y' : ''; }
+  if (idx >= 0) sh.getRange(idx + 2, 1, 1, SUB_HEADERS.length).setValues([cur]);
+  else sh.appendRow(cur);
+}
+
+function readSubs_() {
+  var sh = ss_().getSheetByName(SHEET_SUBS);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, SUB_HEADERS.length).getValues().filter(function (r) { return r[0]; }).map(function (r) {
+    var d = function (v) { return v instanceof Date ? v.toISOString() : (v ? new Date(v).toISOString() : null); };
+    return { key: r[0], service: r[1], status: r[2], amount: Number(r[3]) || 0, currency: r[4] || '', period: r[5] || '월',
+      nextDate: d(r[6]), endDate: d(r[7]), note: r[8] || '', eventDate: d(r[9]), estimated: r[10] === 'Y' };
+  });
+}
+
+/** 매일 아침: 2일 안에 결제되거나 끝나는 구독이 있으면 메일로 알려줌 */
+function dailyBrief() {
+  var c = getConfig_();
+  var today = new Date(); today.setHours(0, 0, 0, 0);
+  var lines = [];
+  readSubs_().forEach(function (s) {
+    var end = s.endDate ? new Date(s.endDate) : null, next = s.nextDate ? new Date(s.nextDate) : null;
+    var dd = function (d) { return Math.round((d.getTime() - today.getTime()) / 86400000); };
+    var md = function (d) { return (d.getMonth() + 1) + '/' + d.getDate(); };
+    var when = function (n) { return n === 0 ? '오늘' : n === 1 ? '내일' : n + '일 뒤'; };
+    if (s.status === '해지예정' && end && dd(end) >= 0 && dd(end) <= 2) lines.push('⏳ ' + s.service + ' 구독이 ' + when(dd(end)) + '(' + md(end) + ') 끝나요.');
+    else if (s.status === '활성' && next && dd(next) >= 0 && dd(next) <= 2) lines.push('💳 ' + s.service + ' ' + when(dd(next)) + '(' + md(next) + ') 결제 예정' + (s.amount ? ' · ₩' + s.amount.toLocaleString() : '') + (s.note ? ' · ' + s.note : ''));
+  });
+  if (!lines.length) return 0;
+  MailApp.sendEmail(c.myEmail, '[우리집 가계부] 구독 알림 ' + lines.length + '건', lines.join('\n') + '\n\n가계부: ' + ScriptApp.getService().getUrl() + '?k=' + c.meKey);
+  return lines.length;
+}
+
+/** 새 버전에서 추가된 자동 실행이 없으면 만들기 */
+function ensureTriggers_() {
+  if (props_().getProperty('TRIGGERS_V2')) return;
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'dailyBrief'; });
+  if (!has) ScriptApp.newTrigger('dailyBrief').timeBased().everyDays(1).atHour(8).create();
+  props_().setProperty('TRIGGERS_V2', '1');
 }
 
 /* 수집로그: 메일 원문 보관(가계부 점검·규칙 개선용) */
@@ -679,6 +749,7 @@ function apiLoad(key) {
       '#Intent;scheme=ledgersync;package=com.ourhome.ledger;end',
     privateAccounts: Object.keys(c.privateAccounts).filter(function (a) { return c.privateAccounts[a] === viewer.name; }),
     aliases: c.aliases,
+    subs: viewer.role === 'me' ? readSubs_() : [],
     categories: ALL_CATEGORIES,
     version: props_().getProperty('VERSION') || '0',
     lastScan: Number(props_().getProperty('LAST_GMAIL_SCAN') || 0) * 1000
