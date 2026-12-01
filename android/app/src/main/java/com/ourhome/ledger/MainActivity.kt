@@ -1,0 +1,143 @@
+package com.ourhome.ledger
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.widget.Button
+import android.widget.EditText
+import android.widget.RadioButton
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+class MainActivity : Activity() {
+    private lateinit var prefs: Prefs
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        prefs = Prefs(this)
+
+        val url = findViewById<EditText>(R.id.url)
+        val key = findViewById<EditText>(R.id.key)
+        val me = findViewById<RadioButton>(R.id.whoMe)
+        val partner = findViewById<RadioButton>(R.id.whoPartner)
+        val swPush = findViewById<Switch>(R.id.swPush)
+        val swSms = findViewById<Switch>(R.id.swSms)
+
+        url.setText(prefs.url)
+        key.setText(prefs.key)
+        if (prefs.who == "남편") partner.isChecked = true else me.isChecked = true
+        swPush.isChecked = prefs.pushOn
+        swSms.isChecked = prefs.smsOn
+        swPush.setOnCheckedChangeListener { _, v -> prefs.pushOn = v }
+        swSms.setOnCheckedChangeListener { _, v -> prefs.smsOn = v }
+
+        findViewById<Button>(R.id.save).setOnClickListener {
+            prefs.url = url.text.toString().substringBefore("?")
+            prefs.key = key.text.toString()
+            prefs.who = if (partner.isChecked) "남편" else "나"
+            if (!prefs.configured) {
+                toast("웹 앱 주소(https://…/exec)와 웹훅 키를 입력하세요"); return@setOnClickListener
+            }
+            testSend()
+        }
+        findViewById<Button>(R.id.btnPush).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            toast("목록에서 「${getString(R.string.app_name)}」을 켜세요")
+        }
+        findViewById<Button>(R.id.btnSms).setOnClickListener {
+            requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS), 1)
+        }
+        findViewById<Button>(R.id.btnBattery).setOnClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+        findViewById<Button>(R.id.btnRestricted).setOnClickListener { showRestrictedHelp() }
+        findViewById<Button>(R.id.clear).setOnClickListener { prefs.clearLog(); refresh() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) showRestrictedHelp()
+        refresh()
+    }
+
+    private fun pushGranted(): Boolean {
+        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
+        val me = ComponentName(this, PushListenerService::class.java).flattenToString()
+        return flat.split(":").any { it == me }
+    }
+
+    private fun smsGranted() = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+    private fun batteryOk() = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    private fun refresh() {
+        fun line(id: Int, ok: Boolean, label: String, fix: String) {
+            findViewById<TextView>(id).text = if (ok) "✅  $label" else "⚠️  $label — $fix"
+        }
+        line(R.id.stPush, pushGranted(), "앱 푸시 알림 읽기", "① 버튼으로 허용하세요")
+        line(R.id.stSms, smsGranted(), "문자 수신", "② 버튼으로 허용하세요")
+        line(R.id.stBattery, batteryOk(), "백그라운드 실행", "③ 버튼으로 제외하세요")
+        line(R.id.stConfig, prefs.configured, "가계부 연결", "주소와 키를 입력하세요")
+
+        val logs = prefs.logs()
+        findViewById<TextView>(R.id.log).text = if (logs.isEmpty()) "아직 보낸 내역이 없어요.\n카드를 쓰면 여기에 기록돼요."
+        else logs.joinToString("\n") { "${it.optString("t")}  ${it.optString("s")}\n   [${it.optString("src")}] ${it.optString("x")}" }
+    }
+
+    private fun testSend() {
+        val now = SimpleDateFormat("MM/dd HH:mm", Locale.KOREA).format(Date())
+        val sample = "[가계부 연결 테스트] 승인 1원 $now 연결테스트"
+        toast("테스트 전송 중…")
+        thread {
+            val msg = try {
+                val r = Sender.post(prefs.url, JSONObject().put("key", prefs.key).put("text", sample)
+                    .put("who", prefs.who).put("source", "알림"))
+                if (r.optBoolean("ok")) {
+                    prefs.addLog("✓ 연결 성공", "테스트", sample)
+                    "연결 성공! 대시보드에 「연결테스트 1원」이 보이면 삭제해도 돼요."
+                } else "웹훅 키가 틀렸어요. setup 실행 로그의 「웹훅 키」를 확인하세요."
+            } catch (e: Exception) {
+                "연결 실패: ${e.message}\n주소가 …/exec 로 끝나는지, 웹 앱 액세스가 「모든 사용자」인지 확인하세요."
+            }
+            runOnUiThread {
+                refresh()
+                AlertDialog.Builder(this).setMessage(msg).setPositiveButton("확인", null).show()
+            }
+        }
+    }
+
+    private fun showRestrictedHelp() {
+        val msg = "Play 스토어 밖에서 설치한 앱은 안드로이드 13부터 알림 접근·문자 권한이 막혀(회색) 있어요.\n\n" +
+            "1. 아래 [앱 정보 열기]\n2. 오른쪽 위 ⋮ 메뉴 → 「제한된 설정 허용」\n3. 다시 이 앱으로 돌아와 ①, ② 버튼을 누르세요."
+        AlertDialog.Builder(this).setTitle("권한이 막혀 있을 때").setMessage(msg)
+            .setPositiveButton("앱 정보 열기") { _, _ ->
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+}

@@ -171,7 +171,7 @@ function addTransaction_(t, meta) {
     var sh = ss_().getSheetByName(SHEET_TX);
     var rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues() : [];
     var when = t.date instanceof Date ? t.date : new Date(t.date);
-    var who = t.who || (meta.who === c.partner || meta.who === 'partner' ? c.partner : c.me);
+    var who = t.who || (meta.who === c.partner || meta.who === 'partner' || meta.who === '남편' ? c.partner : c.me);
 
     for (var i = rows.length - 1; i >= 0 && i >= rows.length - 300; i--) {
       var r = rows[i];

@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="@color/text"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="카드·은행·페이 문자와 알림을 가계부로 자동 전송합니다"
+            android:textColor="@color/text2"
+            android:textSize="14sp" />
+
+        <!-- 상태 -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="상태" />
+            <TextView android:id="@+id/stPush" style="@style/Status" />
+            <TextView android:id="@+id/stSms" style="@style/Status" />
+            <TextView android:id="@+id/stBattery" style="@style/Status" />
+            <TextView android:id="@+id/stConfig" style="@style/Status" />
+        </LinearLayout>
+
+        <!-- 연결 설정 -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="가계부 연결" />
+            <TextView style="@style/Label" android:text="웹 앱 주소 (…/exec)" />
+            <EditText
+                android:id="@+id/url"
+                style="@style/Input"
+                android:hint="https://script.google.com/macros/s/…/exec"
+                android:inputType="textUri" />
+            <TextView style="@style/Label" android:text="웹훅 키" />
+            <EditText
+                android:id="@+id/key"
+                style="@style/Input"
+                android:hint="setup 실행 로그의 웹훅 키"
+                android:inputType="textVisiblePassword" />
+            <TextView style="@style/Label" android:text="이 폰은 누구 거예요?" />
+            <RadioGroup
+                android:id="@+id/who"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <RadioButton android:id="@+id/whoMe" style="@style/Radio" android:text="나" />
+                <RadioButton android:id="@+id/whoPartner" style="@style/Radio" android:text="남편" />
+            </RadioGroup>
+            <Switch android:id="@+id/swPush" style="@style/Sw" android:text="앱 푸시 알림 보내기" />
+            <Switch android:id="@+id/swSms" style="@style/Sw" android:text="문자 보내기" />
+            <Button android:id="@+id/save" style="@style/BtnPrimary" android:text="저장하고 테스트 전송" />
+        </LinearLayout>
+
+        <!-- 권한 -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="권한 켜기 (처음 한 번)" />
+            <Button android:id="@+id/btnPush" style="@style/Btn" android:text="① 알림 접근 허용" />
+            <Button android:id="@+id/btnSms" style="@style/Btn" android:text="② 문자 수신 허용" />
+            <Button android:id="@+id/btnBattery" style="@style/Btn" android:text="③ 배터리 최적화 제외" />
+            <Button android:id="@+id/btnRestricted" style="@style/Btn" android:text="권한이 회색으로 막혀 있다면" />
+        </LinearLayout>
+
+        <!-- 기록 -->
+        <LinearLayout style="@style/Card">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    style="@style/CardTitle"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="최근 전송 기록" />
+                <Button
+                    android:id="@+id/clear"
+                    style="@style/BtnText"
+                    android:text="지우기" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/log"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="6dp"
+                android:textColor="@color/text"
+                android:textIsSelectable="true"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

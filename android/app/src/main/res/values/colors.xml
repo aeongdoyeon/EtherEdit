@@ -1,0 +1,11 @@
+<resources>
+    <color name="bg">#F5F4F0</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface2">#F0EFEA</color>
+    <color name="text">#191919</color>
+    <color name="text2">#666666</color>
+    <color name="primary">#191919</color>
+    <color name="onPrimary">#FFFFFF</color>
+    <color name="accent">#257DE0</color>
+    <color name="icon_bg">#257DE0</color>
+</resources>
