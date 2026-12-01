@@ -1,0 +1,57 @@
+// 실행: node tests/parser.test.js
+const assert = require('assert');
+const { parseMessage, parseEmail, categorize } = require('../apps-script/Parser.gs');
+
+const now = new Date(2026, 11, 1, 20, 0);
+const cases = [
+  ['[Web발신]\n신한카드(1234)승인 홍*동 12,500원(일시불)12/01 13:45 스타벅스 강남점 누적1,234,567원',
+    { type: '지출', amount: 12500, merchant: '스타벅스 강남점', cat: '카페/간식' }],
+  ['[Web발신]\nKB국민카드1234승인\n홍*동님\n38,000원 일시불\n12/01 19:02\n배달의민족\n누적 512,300원',
+    { type: '지출', amount: 38000, merchant: '배달의민족', cat: '식비' }],
+  ['삼성카드 승인 1234 4,800원 일시불 12/01 08:10 GS25 역삼점',
+    { type: '지출', amount: 4800, merchant: 'GS25 역삼점', cat: '편의점' }],
+  ['[Web발신]\n현대카드 M 승인\n홍*동\n89,900원 3개월\n11/30 21:33\n쿠팡\n누적1,000,000원',
+    { type: '지출', amount: 89900, merchant: '쿠팡', cat: '온라인쇼핑' }],
+  ['[Web발신]\n[카카오뱅크] 홍*동(1234) 12/01 09:00 입금 3,200,000원 급여 잔액 4,000,000원',
+    { type: '수입', amount: 3200000, merchant: '급여', cat: '수입' }],
+  ['[Web발신]\n롯데카드 승인취소 홍*동 12,500원 12/01 14:00 스타벅스',
+    { type: '취소', amount: 12500, merchant: '스타벅스' }],
+  ['[Web발신]\n하나카드(5678) 승인 김*수 55,000원 일시불 12.01 18:20 GS칼텍스 역삼주유소 누적 300,000원',
+    { type: '지출', amount: 55000, cat: '자동차' }],
+  ['[신한은행] 12/01 10:11 출금 150,000원 관리비 잔액 2,000,000원',
+    { type: '지출', amount: 150000, merchant: '관리비', cat: '주거/공과금' }],
+];
+
+let pass = 0;
+for (const [text, exp] of cases) {
+  const r = parseMessage(text, { now });
+  try {
+    assert(r, 'parse returned null');
+    assert.strictEqual(r.type, exp.type);
+    assert.strictEqual(r.amount, exp.amount);
+    if (exp.merchant) assert.strictEqual(r.merchant, exp.merchant);
+    if (exp.cat) assert.strictEqual(categorize(r.merchant, r.type, []), exp.cat);
+    pass++;
+  } catch (e) {
+    console.error('FAIL:', JSON.stringify(text), '\n  got', r, '\n ', e.message);
+  }
+}
+
+// 무시해야 하는 문자
+assert.strictEqual(parseMessage('[Web발신] 인증번호 [123456]을 입력해주세요', { now }), null); pass++;
+assert.strictEqual(parseMessage('(광고) 이번 주 특가 9,900원! 무료수신거부 080', { now }), null); pass++;
+
+// 메일
+const em = parseEmail('[신한카드] 승인 안내', '이용가맹점: 이마트 성수점\n승인금액: 87,650원\n승인일시: 2026.12.01 18:30', '신한카드', { now });
+assert.strictEqual(em.amount, 87650); assert.strictEqual(em.merchant, '이마트 성수점');
+assert.strictEqual(categorize(em.merchant, em.type, []), '장보기'); pass++;
+const em2 = parseEmail('주문하신 상품의 결제가 완료되었습니다', '총 결제금액 32,400원\n배송지 ...', '쿠팡', { now });
+assert.strictEqual(em2.amount, 32400); assert.strictEqual(em2.merchant, '쿠팡'); pass++;
+
+// 학습 규칙이 기본 규칙보다 우선
+assert.strictEqual(categorize('쿠팡', '지출', [['쿠팡', '장보기']]), '장보기'); pass++;
+assert.strictEqual(categorize('CUBE 카페', '지출', []), '카페/간식'); pass++; // CU 오탐 방지
+
+const total = cases.length + 6;
+console.log(`${pass}/${total} passed`);
+process.exit(pass === total ? 0 : 1);
