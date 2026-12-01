@@ -73,6 +73,29 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnRestricted).setOnClickListener { showRestrictedHelp() }
         findViewById<Button>(R.id.clear).setOnClickListener { prefs.clearLog(); refresh() }
         if (!prefs.consented) showConsent()
+        handleSetupLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleSetupLink(intent)
+    }
+
+    /** 가계부 설정 화면의 「폰 앱 연결」 링크(ledgersync://setup?url=…&key=…&who=…)로 한 번에 설정 */
+    private fun handleSetupLink(i: Intent?) {
+        if (i == null) return
+        val d = i.data ?: return
+        if (d.scheme != "ledgersync" || d.host != "setup") return
+        val u = d.getQueryParameter("url") ?: return
+        val k = d.getQueryParameter("key") ?: return
+        prefs.url = u; prefs.key = k
+        prefs.who = if (d.getQueryParameter("who") == "남편") "남편" else "나"
+        findViewById<EditText>(R.id.url).setText(prefs.url)
+        findViewById<EditText>(R.id.key).setText(prefs.key)
+        if (prefs.who == "남편") findViewById<RadioButton>(R.id.whoPartner).isChecked = true
+        else findViewById<RadioButton>(R.id.whoMe).isChecked = true
+        i.data = null
+        if (prefs.consented) testSend() else toast("동의 후 「저장하고 테스트 전송」을 눌러주세요")
     }
 
     /** 처음 실행 시 수집·전송 항목 고지 및 동의 */

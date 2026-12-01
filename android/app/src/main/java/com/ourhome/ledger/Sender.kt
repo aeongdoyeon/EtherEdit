@@ -19,12 +19,13 @@ import java.util.concurrent.TimeUnit
  * WorkManager를 써서 인터넷이 끊겨 있어도 연결되면 자동 재전송되고, 재부팅 후에도 유지됩니다.
  */
 object Sender {
-    fun enqueue(context: Context, text: String, source: String, from: String) {
+    fun enqueue(context: Context, text: String, source: String, from: String, pkg: String = "") {
         val req = OneTimeWorkRequestBuilder<SendWorker>()
             .setInputData(Data.Builder()
                 .putString("text", text.take(4000))
                 .putString("source", source)
                 .putString("from", from)
+                .putString("pkg", pkg)
                 .build())
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
@@ -79,7 +80,8 @@ class SendWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             val res = Sender.post(prefs.url, JSONObject()
                 .put("key", prefs.key).put("text", text)
                 .put("who", prefs.who).put("source", source)
-                .put("app", inputData.getString("from")))
+                .put("app", inputData.getString("from"))
+                .put("pkg", inputData.getString("pkg") ?: ""))
             if (!res.optBoolean("ok")) {
                 prefs.addLog("✕ 키 오류", source, text)
                 return Result.failure()

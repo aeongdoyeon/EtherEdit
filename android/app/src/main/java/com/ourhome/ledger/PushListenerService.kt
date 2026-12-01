@@ -24,7 +24,7 @@ class PushListenerService : NotificationListenerService() {
         val text = "$title\n$body".trim()
         // 같은 알림이 갱신되며 여러 번 오는 경우 방지
         if (!Dedup.firstSeen(text)) return
-        Sender.enqueue(this, text, "알림", appLabel(sbn.packageName))
+        Sender.enqueue(this, text, "알림", appLabel(sbn.packageName), sbn.packageName)
     }
 
     private fun appLabel(pkg: String): String = try {

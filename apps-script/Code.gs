@@ -27,6 +27,9 @@ var GMAIL_QUERY = '(승인 OR 결제 OR 입금 OR 출금 OR 영수증 OR 주문 
 var DUP_WINDOW_MS = 10 * 60 * 1000;
 var PAIR_WINDOW_MS = 60 * 60 * 1000;   // 통장 간 이동: 같은 금액 출금↔입금 1시간 이내
 var EXCLUDED_CATS = { '내부이동': 1, '카드대금': 1 };
+var CHAT_PKGS = ['com.kakao.talk', 'jp.naver.line.android', 'org.telegram.messenger'];
+// 카톡 알림톡 중 받아들일 채널 이름 (제목에 이 단어가 있어야 함)
+var FIN_CHANNEL = /카드|은행|뱅크|페이|pay|Pay|PAY|모니모|monimo|증권|금고|신협|우체국|토스|보험|캐피탈|저축/;
 
 /* ───────────── 설정 ───────────── */
 
@@ -159,6 +162,7 @@ function jsonApi_(prm) {
     case 'log': return { ok: true, log: readLog_(Number(prm.n) || 200, prm.result) };
     case 'raw': return { ok: true, raw: apiRaw(k, prm.id) };
     case 'rescan': return { ok: true, result: rescanGmail(Number(prm.days) || 30) };
+    case 'delete': return { ok: apiDelete(k, prm.id) };
     case 'relink': return { ok: true, result: relinkAll_() };
     case 'private': {
       var pm = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
@@ -211,15 +215,27 @@ function doPost(e) {
   var key = body.key || (e.parameter && e.parameter.key);
   if (key !== getConfig_().hookKey) return json_({ ok: false, error: 'bad key' });
 
+  ensureSheets_();
   var texts = body.texts || [body.text];
   var results = texts.filter(Boolean).map(function (text) {
-    var parsed = parseMessage(text, { fx: getFx_() });
-    if (!parsed) return { ok: false, reason: '거래 문자가 아님' };
-    return addTransaction_(parsed, {
-      who: body.who, source: body.source || '핸드폰',
-      sourceId: 'm:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(text) + (body.who || '')))
-    });
+    var res;
+    // 카톡 등 메신저: 제목(채널명)이 금융 채널일 때만 (친구 대화의 "5만원 이체해줘" 같은 것 제외)
+    var title = String(text).split('\n')[0];
+    if (CHAT_PKGS.indexOf(String(body.pkg || '')) >= 0 && !FIN_CHANNEL.test(title)) {
+      res = { ok: false, reason: '일반 대화(금융 채널 아님)' };
+    } else {
+      var parsed = parseMessage(text, { fx: getFx_() });
+      if (parsed && !parsed.account && body.app) parsed.account = String(body.app);
+      res = !parsed ? { ok: false, reason: '거래 문자가 아님' } : addTransaction_(parsed, {
+        who: body.who, source: body.source || '핸드폰',
+        sourceId: 'm:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(text) + (body.who || '')))
+      });
+    }
+    appendLog_([new Date(), '앱:' + (body.app || body.pkg || '') + ' / ' + (body.who || ''), '(' + (body.source || '알림') + ') ' + title.slice(0, 80),
+      String(text).slice(0, 1500), res.ok ? '등록 ' + res.type + ' ' + res.amount + ' ' + res.merchant : (res.reason || '실패'), '']);
+    return res;
   });
+  flushLog_();
   return json_({ ok: true, results: results });
 }
 
@@ -616,6 +632,10 @@ function apiLoad(key) {
     txs: txs, budgets: budgets, me: c.me, partner: c.partner, ownNames: c.ownNames,
     excludedAccounts: c.excludedAccounts,
     viewer: viewer.role, viewerName: viewer.name,
+    // 크롬에서 앱을 여는 intent 링크 (ledgersync://setup?...)
+    appLink: viewer.role === 'shared' ? '' : 'intent://setup?url=' + encodeURIComponent(ScriptApp.getService().getUrl()) +
+      '&key=' + c.hookKey + '&who=' + encodeURIComponent(viewer.role === 'partner' ? '남편' : '나') +
+      '#Intent;scheme=ledgersync;package=com.ourhome.ledger;end',
     privateAccounts: Object.keys(c.privateAccounts).filter(function (a) { return c.privateAccounts[a] === viewer.name; }),
     categories: ALL_CATEGORIES,
     version: props_().getProperty('VERSION') || '0',
