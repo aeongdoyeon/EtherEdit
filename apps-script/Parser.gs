@@ -94,7 +94,7 @@ function extractBankAccount_(text) {
 
 /** 계좌번호·날짜·시간·안내문구를 지운 텍스트 */
 function stripBankNoise_(s) {
-  return String(s || '')
+  return String(s || '').replace(/\(주\)|㈜|주식회사/g, ' ')
     .replace(/\d{2,6}-[\d*]{2,8}-[\d*]{2,8}(-\d{1,4})?/g, ' ')
     .replace(/(20)?\d{2}\s*[.\-\/년]\s*\d{1,2}\s*[.\-\/월]\s*\d{1,2}\s*일?\.?/g, ' ')
     .replace(/\d{1,2}:\d{2}(:\d{2})?/g, ' ')

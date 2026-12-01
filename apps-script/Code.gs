@@ -61,7 +61,8 @@ function getConfig_() {
     goalAccount: p.GOAL_ACCOUNT || '',                    // 목표를 채우는 저축 계좌 이름(별명)
     // 잔액 보여줄 통장: [{name, match(정규식), kind:'main'|'saving'|'private', owner}]
     accounts: JSON.parse(p.ACCOUNTS || '[]'),
-    balances: JSON.parse(p.BALANCES || '{}'),             // 직접 맞춘 잔액 { 이름: {amount, at} }
+    balances: JSON.parse(p.BALANCES || '{}'),
+    fixedManual: JSON.parse(p.FIXED_MANUAL || '[]'),        // 직접 등록한 고정지출 [{name, amount, day, account, category, match}]             // 직접 맞춘 잔액 { 이름: {amount, at} }
     ssId: p.SPREADSHEET_ID
   };
 }
@@ -199,6 +200,7 @@ function jsonApi_(prm) {
       bump_();
       return { ok: true };
     }
+    case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
     case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
     case 'accounts': {
       var pp = props_();
@@ -538,8 +540,8 @@ function autoCategory_(t, rules, c) {
   if (t.type === '수입' && isSavingsAcct_(t.account, c)) return '저축/투자';          // 저축 계좌로 들어온 돈
   if (t.type === '지출' && c && c.savingsRe && c.savingsRe.test(text)) return '저축/투자';  // 저축 계좌로 보낸 돈
   if (t.type === '지출' || t.type === '취소') {
-    if (/카드\s*(대금|결제|값)|결제\s*대금|카드출금/.test(text + ' ' + String(t.raw || '').slice(0, 300)) ||
-        (isBankAccount_(t.account) && /카드/.test(text))) return '카드대금';
+    // 카드대금 = 통장에서 카드값이 빠져나간 것만 (영수증의 "신용카드 결제" 문구는 제외)
+    if (isBankAccount_(t.account) && (/카드/.test(text) || /카드\s*(대금|값)|결제\s*대금|카드\s*출금/.test(String(t.raw || '').slice(0, 300)))) return '카드대금';
     if (c && c.ownNames.length && isBankAccount_(t.account) &&
         c.ownNames.some(function (n) { return text.indexOf(n) >= 0; })) return '내부이동';
   }
@@ -808,6 +810,7 @@ function apiLoad(key) {
     aliases: c.aliases,
     subs: viewer.role === 'me' ? readSubs_() : [],
     notices: readNotices_(),
+    fixedManual: c.fixedManual,
     cycleStart: c.cycleStart, savingsGoal: c.savingsGoal, goalAccount: c.goalAccount,
     accounts: c.accounts.filter(function (a) { return !a.owner || a.owner === viewer.name; }),
     balances: (function () { var b = {}; c.accounts.forEach(function (a) { if ((!a.owner || a.owner === viewer.name) && c.balances[a.name]) b[a.name] = c.balances[a.name]; }); return b; })(),
@@ -919,6 +922,18 @@ function apiSetSettings(key, s) {
   if (s.me) p.setProperty('ME_NAME', String(s.me));
   if (s.partner) p.setProperty('PARTNER_NAME', String(s.partner));
   relinkAll_();
+  bump_();
+  return true;
+}
+
+/** 직접 등록한 고정지출 저장 (전체 목록을 받음) */
+function apiSetFixed(key, list) {
+  auth_(key);
+  var clean = (list || []).filter(function (f) { return f && f.name && Number(f.amount) > 0; }).map(function (f) {
+    return { name: String(f.name).slice(0, 30), amount: Number(f.amount), day: Math.min(31, Math.max(1, Number(f.day) || 1)),
+      account: String(f.account || ''), category: String(f.category || '주거/공과금'), match: String(f.match || '') };
+  });
+  props_().setProperty('FIXED_MANUAL', JSON.stringify(clean));
   bump_();
   return true;
 }

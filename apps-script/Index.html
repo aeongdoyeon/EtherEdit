@@ -364,6 +364,13 @@ function detectRecurring() {
       day: days[Math.floor(days.length / 2)], amount: Math.round(amts.reduce(function (s, a) { return s + a; }, 0) / amts.length),
       confidence: monthly ? '매달' : '추정', months: g.months });
   });
+  // 직접 등록한 고정지출: 같은 곳이 이미 찾아졌으면 등록값으로 덮고, 없으면 추가
+  (S.data.fixedManual || []).forEach(function (f) {
+    var key = 'out:' + normKey(f.match || f.name);
+    var ex = out.filter(function (r) { return r.key === key; })[0];
+    var item = { key: key, name: f.name, category: f.category, type: '지출', who: S.data.me, account: f.account, day: f.day, amount: f.amount, confidence: '등록', manual: true, match: f.match };
+    if (ex) Object.assign(ex, item); else out.push(item);
+  });
   return out.sort(function (a, b) { return a.day - b.day; });
 }
 
@@ -371,7 +378,12 @@ function detectRecurring() {
 function planFor(ym) {
   var y = Math.floor(ym / 100), m = ym % 100, st = cstart(), today = new Date(); today.setHours(0, 0, 0, 0);
   return S.recurring.filter(function (r) { return S.who === '전체' || r.who === S.who; }).map(function (r) {
-    var hit = S.data.txs.filter(function (t) { return inYm(t, ym) && (t.type === '수입' ? 'in:' : 'out:') + normKey(t.merchant) === r.key; });
+    var kw = r.manual ? String(r.match || r.name).toLowerCase() : '';
+    var hit = S.data.txs.filter(function (t) {
+      if (!inYm(t, ym)) return false;
+      if ((t.type === '수입' ? 'in:' : 'out:') + normKey(t.merchant) === r.key) return true;
+      return kw && t.type === '지출' && (t.merchant + ' ' + (t.counterparty || '') + ' ' + (t.memo || '')).toLowerCase().indexOf(kw) >= 0;
+    });
     var date = st > 1 && r.day >= st ? new Date(y, m - 2, r.day) : new Date(y, m - 1, Math.min(r.day, daysIn(ym)));
     if (hit.length) date = hit[0].d;
     var amt = hit.length ? hit.reduce(function (s, t) { return s + t.amount; }, 0) : r.amount;
@@ -663,9 +675,11 @@ function renderPlan() {
     h += '<div class="meter"><i style="width:' + (tot ? paid / tot * 100 : 0) + '%"></i></div><div class="meta-row"><span>나감 ' + manW(paid) + '</span><span>남음 ' + manW(tot - paid) + '</span></div><div style="margin-top:12px"></div>';
     h += outs.map(function (p) {
       var st = p.paid ? '<span class="pill ok">✓ 나감</span>' : p.late ? '<span class="pill">안 나감?</span>' : '<span class="pill soon">' + md(p.date) + ' 예정</span>';
-      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤 · ' + esc(p.category) + ' · ' + esc(alias(p.account) || '') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? ' 추정' : '') + '</small></div></div>';
+      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤 · ' + esc(p.category) + ' · ' + esc(alias(p.account) || '') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? ' 추정' : p.manual ? ' 등록' : '') + '</small></div></div>';
     }).join('');
   } else h += '<div class="empty">아직 반복되는 지출을 못 찾았어요. 한 달쯤 쌓이면 자동으로 보여요.</div>';
+  h += '<button class="btn" style="width:100%;margin-top:12px" data-fixedadd="1">+ 고정지출 직접 등록 (폰 요금·관리비·대출 등)</button>';
+  if ((S.data.fixedManual || []).length) h += '<div class="note">직접 등록: ' + S.data.fixedManual.map(function (f, i) { return esc(f.name) + ' <a href="#" data-fixeddel="' + i + '">삭제</a>'; }).join(' · ') + '</div>';
   h += '<div class="note">「추정」은 한 번만 봤지만 보험·공과금·구독·저축처럼 매달 나갈 가능성이 큰 항목이에요.</div></section>';
   return h;
 }
@@ -882,6 +896,24 @@ function openAdd() {
   };
 }
 
+function openFixedAdd() {
+  var cats = ['통신', '주거/공과금', '보험/금융', '구독', '교육', '저축/투자', '용돈/기타'];
+  openSheet('<h3>고정지출 등록</h3><div class="sub">매달 나가는 돈을 미리 알려주세요. 실제로 나가면 자동으로 「✓ 나감」 표시돼요.</div>' +
+    '<div class="field"><label>이름</label><input id="fName" placeholder="예: 폰 요금, 관리비, 대출 원리금"></div>' +
+    '<div class="grid2"><div class="field"><label>금액</label><input id="fAmt" type="number" inputmode="numeric"></div>' +
+    '<div class="field"><label>매달 며칠</label><input id="fDay" type="number" min="1" max="31" inputmode="numeric"></div></div>' +
+    '<div class="grid2"><div class="field"><label>종류</label><select id="fCat">' + cats.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label>나가는 곳 (카드·통장)</label><input id="fAcct" placeholder="예: 삼성카드, 월급통장"></div></div>' +
+    '<div class="field"><label>문자에 찍히는 이름 (선택 — 예: SKT, 관리비)</label><input id="fMatch" placeholder="비우면 이름으로 찾아요"></div>' +
+    '<div class="actions"><button class="btn" id="fCancel">취소</button><button class="btn primary" id="fSave">등록</button></div>');
+  $('fCancel').onclick = closeSheet;
+  $('fSave').onclick = async function () {
+    var f = { name: $('fName').value.trim(), amount: Number($('fAmt').value), day: Number($('fDay').value) || 1, category: $('fCat').value, account: $('fAcct').value.trim(), match: $('fMatch').value.trim() };
+    if (!f.name || !f.amount) { toast('이름과 금액을 넣어주세요'); return; }
+    closeSheet(); setSync('busy', '저장 중'); await call('apiSetFixed', (S.data.fixedManual || []).concat([f])); await load(true); toast(f.name + ' 등록했어요');
+  };
+}
+
 function openSettings() {
   openSheet('<h3>설정</h3>' +
     '<div class="field"><label>우리 가족 이름 (쉼표로 구분) — 이 이름으로 보낸·받은 돈은 「통장끼리 이동」으로 처리</label><input id="sNames" value="' + esc((S.data.ownNames || []).join(', ')) + '" placeholder="예: 김도연, 홍길동"></div>' +
@@ -907,7 +939,7 @@ function openSettings() {
 
 /* ───── 이벤트 ───── */
 document.addEventListener('click', async function (e) {
-  var el = e.target.closest('[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
+  var el = e.target.closest('[data-fixedadd],[data-fixeddel],[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
   if (!el) return;
   var ds = el.dataset;
   if (ds.pickWho) { el.parentNode.dataset.val = ds.pickWho; el.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('sel', b === el); }); return; }
@@ -931,6 +963,13 @@ document.addEventListener('click', async function (e) {
   }
   if (ds.cat || ds.catLink) { e.preventDefault(); S.catFilter = ds.cat || ds.catLink; S.kindFilter = 'all'; S.acctFilter = null; go('list'); return; }
   if (ds.day) { S.selDay = S.selDay === ds.day ? null : ds.day; render(); return; }
+  if (ds.fixedadd) { openFixedAdd(); return; }
+  if (ds.fixeddel) {
+    e.preventDefault();
+    var fl = (S.data.fixedManual || []).slice(), gone = fl.splice(+ds.fixeddel, 1)[0];
+    if (!confirm((gone && gone.name) + ' 를 고정지출 등록에서 뺄까요?')) return;
+    setSync('busy', '저장 중'); await call('apiSetFixed', fl); await load(true); return;
+  }
   if (ds.balance) {
     var b0 = (S.data.accounts || []).filter(function (a) { return a.name === ds.balance; })[0], cur0 = b0 ? acctBalance(b0) : null;
     var v0 = prompt(ds.balance + '\n지금 실제 잔액을 입력하세요 (원)', cur0 ? Math.round(cur0.amount) : '');
@@ -998,6 +1037,7 @@ var Demo = (function () {
     apiDelete: function (id) { data.txs = data.txs.filter(function (t) { return t.id !== id; }); v = String(Date.now()); return true; },
     apiSetBudget: function (k, a) { data.budgets[k] = a; v = String(Date.now()); return true; },
     apiSetSettings: function (s) { if (s.cycleStart) data.cycleStart = s.cycleStart; if (s.savingsGoal != null) data.savingsGoal = s.savingsGoal; if (s.ownNames != null) data.ownNames = s.ownNames.split(','); if (s.excludedAccounts) data.excludedAccounts = s.excludedAccounts; if (s.me) data.me = s.me; if (s.partner) data.partner = s.partner; v = String(Date.now()); return true; },
+    apiSetFixed: function (l) { data.fixedManual = l; v = String(Date.now()); return true; },
     apiSetBalance: function (n, a) { data.balances = data.balances || {}; data.balances[n] = { amount: a, at: new Date().toISOString() }; v = String(Date.now()); return true; },
     apiSetPrivate: function (a, on) { data.privateAccounts = data.privateAccounts || []; if (on) data.privateAccounts.push(a); else data.privateAccounts = data.privateAccounts.filter(function (x) { return x !== a; }); data.txs.forEach(function (t) { if (t.account === a) t.priv = !!on; }); v = String(Date.now()); return true; },
     apiScanNow: function () { return 0; }
