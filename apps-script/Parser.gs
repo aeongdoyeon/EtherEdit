@@ -80,9 +80,10 @@ function cleanMerchant_(s) {
     .replace(/(누적|잔액|한도|가용).*$/, ' ')
     .replace(/[가-힣A-Za-z]\*[가-힣A-Za-z]{0,2}(님)?/g, ' ')          // 홍*동 같은 마스킹 이름
     .replace(/\(?(일시불|\d+\s*개월|할부)\)?/g, ' ')
+    .replace(/(했어요|했습니다|되었습니다|됐어요|보냈어요|받았어요)/g, ' ')
     .replace(/(승인\s*취소|결제\s*취소|승인|결제|출금|입금|이체|체크|사용|취소|완료|자동이체|국내|해외)/g, ' ')
     .replace(/\(\d{4}\)/g, ' ')
-    .replace(/^[\s|:·,\-\/]+|[\s|:·,\-\/]+$/g, '')
+    .replace(/^[\s|:·,\-\/→>]+|[\s|:·,\-\/→>]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -113,7 +114,10 @@ function parseMessage(text, opts) {
 
   // 가맹점: ① 날짜/시간 뒤 텍스트 → ② 금액 뒤 텍스트 → ③ 남은 줄 중 마지막 의미있는 줄
   var merchant = '';
-  if (dt.found) {
+  // 앱 푸시 문장형: "스타벅스에서 12,500원 결제했어요", "김철수님에게 30,000원 보냈어요"
+  var sent = /([^\n|:]{1,30}?)\s*(?:에서|님?에게|님?께|으로부터|님?으로부터)\s*[\d,]+\s*원/.exec(t);
+  if (sent) merchant = cleanMerchant_(sent[1].replace(/^.*(카카오페이|네이버페이|토스|페이코|KB Pay|SOL페이)\s*/, ''));
+  if (!merchant && dt.found) {
     var after = t.slice(dt.index + dt.length).split(/\n/);
     for (var i = 0; i < after.length && !merchant; i++) {
       if (NOISE_LINE.test(after[i].trim())) continue;
