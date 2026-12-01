@@ -42,8 +42,18 @@ function getConfig_() {
     ownNames: (p.OWN_NAMES || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean),
     // 가계 지출에서 뺄 결제수단(법인카드 등). 설정 전에는 이름에 '법인'이 들어간 카드를 자동 제외
     excludedAccounts: p.EXCLUDED_ACCOUNTS != null ? p.EXCLUDED_ACCOUNTS.split('|').filter(Boolean) : null,
+    meKey: p.ME_KEY, partnerKey: p.PARTNER_KEY,
+    // 개인 결제수단: { "하나카드(체크)": "나" } → 주인의 개인 링크에서만 보임
+    privateAccounts: JSON.parse(p.PRIVATE_ACCOUNTS || '{}'),
     ssId: p.SPREADSHEET_ID
   };
+}
+
+/** 개인 링크 키가 없으면 만들기 */
+function ensurePersonalKeys_() {
+  var p = props_();
+  if (!p.getProperty('ME_KEY')) p.setProperty('ME_KEY', randomKey_());
+  if (!p.getProperty('PARTNER_KEY')) p.setProperty('PARTNER_KEY', randomKey_());
 }
 
 function ss_() {
@@ -124,17 +134,18 @@ function doGet(e) {
     if (!props_().getProperty('VIEW_KEY') || !props_().getProperty('SPREADSHEET_ID')) setup();
     return setupPage_();
   }
+  ensurePersonalKeys_();
   var c = getConfig_();
-  if (prm.k !== c.viewKey) {
+  if (!viewerOf_(prm.k)) {
     return HtmlService.createHtmlOutput('<p style="font-family:sans-serif;padding:24px">링크가 올바르지 않습니다. 가계부 주소 전체(…?k=키)를 사용하세요.</p>');
   }
   // JSON API (점검·관리용): ?k=…&api=load|log|raw|rescan|relink
-  if (prm.api) {
+  if (prm.api && prm.k === c.viewKey) {
     try { return json_(jsonApi_(prm)); }
     catch (err) { return json_({ ok: false, error: String(err && err.message || err) }); }
   }
   var t = HtmlService.createTemplateFromFile('Index');
-  t.viewKey = c.viewKey;
+  t.viewKey = prm.k;
   return t.evaluate()
     .setTitle('우리집 가계부')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover')
@@ -149,12 +160,22 @@ function jsonApi_(prm) {
     case 'raw': return { ok: true, raw: apiRaw(k, prm.id) };
     case 'rescan': return { ok: true, result: rescanGmail(Number(prm.days) || 30) };
     case 'relink': return { ok: true, result: relinkAll_() };
+    case 'private': {
+      var pm = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
+      var cc = getConfig_();
+      var owner = prm.owner === 'partner' ? cc.partner : cc.me;
+      if (pm[prm.account]) return { ok: false, error: '이미 개인 항목' };   // 공용 키로는 개인 지정만 가능(해제 불가)
+      pm[prm.account] = owner;
+      props_().setProperty('PRIVATE_ACCOUNTS', JSON.stringify(pm)); bump_();
+      return { ok: true, accounts: Object.keys(pm).length };
+    }
     case 'settings': return { ok: apiSetSettings(k, { ownNames: prm.ownNames, me: prm.me, partner: prm.partner }) };
     default: return { ok: false, error: 'unknown api' };
   }
 }
 
 function setupPage_() {
+  ensurePersonalKeys_();
   var c = getConfig_();
   var url = ScriptApp.getService().getUrl();
   var dash = url + '?k=' + c.viewKey;
@@ -169,7 +190,9 @@ function setupPage_() {
     '<h1>✅ 가계부 설치 완료</h1><p>칸을 누르면 복사돼요.</p>' +
     row('📱 앱에 넣을 「웹 앱 주소」', url) +
     row('🔑 앱에 넣을 「웹훅 키」', c.hookKey) +
-    row('📊 가계부 화면 주소 (홈 화면에 추가 · 남편에게 공유)', dash, '이 주소는 두 사람만 알고 있어야 해요.') +
+    row('📊 공용 가계부 주소 (개인 항목 없이 공용만)', dash, '이 주소는 두 사람만 알고 있어야 해요.') +
+    row('🔒 ' + c.me + ' 개인 링크 (공용 + ' + c.me + '의 개인 카드·계좌)', url + '?k=' + c.meKey, c.me + '만 쓰세요.') +
+    row('🔒 ' + c.partner + ' 개인 링크 (공용 + ' + c.partner + '의 개인 카드·계좌)', url + '?k=' + c.partnerKey, c.partner + '에게만 보내세요.') +
     '<a class="b" href="' + dash + '" target="_top">가계부 열기</a>' +
     '<p style="font-size:12px;color:#888;margin-top:20px">원본 데이터: <a href="' + ssUrl + '" target="_top">우리집 가계부 스프레드시트</a></p>' +
     '<script>function cp(el){var ok=function(){el.style.background="#d8ecd9";setTimeout(function(){el.style.background=""},700)};' +
@@ -510,8 +533,50 @@ function bump_() { props_().setProperty('VERSION', String(Date.now())); }
 
 /* ───────────── 대시보드 API (google.script.run) ───────────── */
 
+/** @return {null|{role:'shared'|'me'|'partner', name:string}} */
+function viewerOf_(key) {
+  var c = getConfig_();
+  if (!key) return null;
+  if (key === c.viewKey) return { role: 'shared', name: '' };
+  if (key === c.meKey) return { role: 'me', name: c.me };
+  if (key === c.partnerKey) return { role: 'partner', name: c.partner };
+  return null;
+}
+
 function auth_(key) {
-  if (key !== getConfig_().viewKey) throw new Error('권한 없음');
+  var v = viewerOf_(key);
+  if (!v) throw new Error('권한 없음');
+  return v;
+}
+
+/** 개인 결제수단 거래는 주인에게만 보임 */
+function canSee_(viewer, account, c) {
+  var owner = c.privateAccounts[account];
+  return !owner || owner === viewer.name;
+}
+
+function findRow_(sh, id) {
+  var ids = sh.getRange(2, COL['ID'] + 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) if (ids[i][0] === id) return i + 2;
+  return -1;
+}
+
+function assertCanSee_(viewer, sh, row, c) {
+  if (row < 0) throw new Error('거래를 찾을 수 없음');
+  if (!canSee_(viewer, String(sh.getRange(row, COL['결제수단'] + 1).getValue()), c)) throw new Error('거래를 찾을 수 없음');
+}
+
+/** 결제수단을 나만 보기로/공용으로 */
+function apiSetPrivate(key, account, on) {
+  var v = auth_(key);
+  if (v.role === 'shared') throw new Error('개인 링크에서만 바꿀 수 있어요');
+  var p = props_();
+  var map = JSON.parse(p.getProperty('PRIVATE_ACCOUNTS') || '{}');
+  if (map[account] && map[account] !== v.name) throw new Error('다른 사람의 개인 항목이에요');
+  if (on) map[account] = v.name; else delete map[account];
+  p.setProperty('PRIVATE_ACCOUNTS', JSON.stringify(map));
+  bump_();
+  return true;
 }
 
 function apiVersion(key) {
@@ -525,15 +590,18 @@ var ALL_CATEGORIES = ['식비', '카페/간식', '장보기', '편의점', '온�
 
 /** 최근 13개월 거래 + 예산 + 설정 */
 function apiLoad(key) {
-  auth_(key);
+  var viewer = auth_(key);
   ensureSheets_();
   var c = getConfig_();
   var ss = ss_();
   var sh = ss.getSheetByName(SHEET_TX);
   var since = new Date(); since.setMonth(since.getMonth() - 13); since.setDate(1);
   var rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues() : [];
-  var txs = rows.filter(function (r) { return r[COL['ID']] && new Date(r[COL['일시']]) >= since; }).map(function (r) {
+  var txs = rows.filter(function (r) {
+    return r[COL['ID']] && new Date(r[COL['일시']]) >= since && canSee_(viewer, String(r[COL['결제수단']]), c);
+  }).map(function (r) {
     return {
+      priv: !!c.privateAccounts[String(r[COL['결제수단']])],
       id: r[COL['ID']], date: new Date(r[COL['일시']]).toISOString(), type: r[COL['구분']], amount: Number(r[COL['금액']]) || 0,
       merchant: String(r[COL['가맹점']]), category: String(r[COL['카테고리']]), who: String(r[COL['누구']]),
       account: String(r[COL['결제수단']]), source: String(r[COL['출처']]), memo: String(r[COL['메모']]),
@@ -547,6 +615,8 @@ function apiLoad(key) {
   return {
     txs: txs, budgets: budgets, me: c.me, partner: c.partner, ownNames: c.ownNames,
     excludedAccounts: c.excludedAccounts,
+    viewer: viewer.role, viewerName: viewer.name,
+    privateAccounts: Object.keys(c.privateAccounts).filter(function (a) { return c.privateAccounts[a] === viewer.name; }),
     categories: ALL_CATEGORIES,
     version: props_().getProperty('VERSION') || '0',
     lastScan: Number(props_().getProperty('LAST_GMAIL_SCAN') || 0) * 1000
@@ -554,16 +624,16 @@ function apiLoad(key) {
 }
 
 function apiRaw(key, id) {
-  auth_(key);
+  var v = auth_(key);
   var sh = ss_().getSheetByName(SHEET_TX);
-  var ids = sh.getRange(2, COL['ID'] + 1, sh.getLastRow() - 1, 1).getValues();
-  for (var i = 0; i < ids.length; i++) if (ids[i][0] === id) return String(sh.getRange(i + 2, COL['원문'] + 1).getValue());
-  return '';
+  var row = findRow_(sh, id);
+  assertCanSee_(v, sh, row, getConfig_());
+  return String(sh.getRange(row, COL['원문'] + 1).getValue());
 }
 
 /** 수정. 카테고리를 바꾸면 그 가맹점 규칙을 학습하고 같은 가맹점 거래에도 적용 */
 function apiUpdate(key, id, patch) {
-  auth_(key);
+  var viewer = auth_(key);
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     var sh = ss_().getSheetByName(SHEET_TX);
@@ -571,6 +641,7 @@ function apiUpdate(key, id, patch) {
     var idx = -1;
     for (var i = 0; i < data.length; i++) if (data[i][COL['ID']] === id) { idx = i; break; }
     if (idx < 0) throw new Error('거래를 찾을 수 없음');
+    assertCanSee_(viewer, sh, idx + 2, getConfig_());
     var map = { category: '카테고리', who: '누구', memo: '메모', merchant: '가맹점', amount: '금액', type: '구분', account: '결제수단' };
     Object.keys(patch).forEach(function (k) {
       if (map[k]) sh.getRange(idx + 2, COL[map[k]] + 1).setValue(k === 'amount' ? Number(patch[k]) : patch[k]);
@@ -616,13 +687,14 @@ function apiAdd(key, t) {
 }
 
 function apiDelete(key, id) {
-  auth_(key);
+  var v = auth_(key);
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     var sh = ss_().getSheetByName(SHEET_TX);
-    var ids = sh.getRange(2, COL['ID'] + 1, sh.getLastRow() - 1, 1).getValues();
-    for (var i = 0; i < ids.length; i++) if (ids[i][0] === id) { sh.deleteRow(i + 2); bump_(); return true; }
-    return false;
+    var row = findRow_(sh, id);
+    assertCanSee_(v, sh, row, getConfig_());
+    sh.deleteRow(row); bump_();
+    return true;
   } finally { lock.releaseLock(); }
 }
 
