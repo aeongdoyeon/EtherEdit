@@ -19,7 +19,7 @@ var SHEET_TX = '거래';
 var SHEET_RULES = '분류규칙';
 var SHEET_BUDGET = '예산';
 var SHEET_LOG = '수집로그';
-var TX_HEADERS = ['ID', '일시', '구분', '금액', '가맹점', '카테고리', '누구', '결제수단', '출처', '메모', '원문', '소스ID', '등록시각', '잔액', '상대', '수정됨'];
+var TX_HEADERS = ['ID', '일시', '구분', '금액', '가맹점', '카테고리', '누구', '결제수단', '출처', '메모', '원문', '소스ID', '등록시각', '잔액', '상대', '수정됨', '연결'];
 var COL = {}; TX_HEADERS.forEach(function (h, i) { COL[h] = i; });
 var LOG_HEADERS = ['일시', '보낸사람', '제목', '본문', '결과', '메시지ID'];
 
@@ -48,6 +48,10 @@ function getConfig_() {
     meKey: p.ME_KEY, partnerKey: p.PARTNER_KEY,
     // 개인 결제수단: { "하나카드(체크)": "나" } → 주인의 개인 링크에서만 보임
     privateAccounts: JSON.parse(p.PRIVATE_ACCOUNTS || '{}'),
+    // 저축 계좌: 이 계좌로 들어간 돈 = 저축. 정규식 (예: "애큐온|저축은행|57403")
+    savingsRe: p.SAVINGS_ACCOUNTS ? new RegExp(p.SAVINGS_ACCOUNTS) : null,
+    // 결제수단 별명: { "하나은행 ·07507": "월급통장" }
+    aliases: JSON.parse(p.ACCOUNT_ALIASES || '{}'),
     ssId: p.SPREADSHEET_ID
   };
 }
@@ -172,6 +176,13 @@ function jsonApi_(prm) {
       pm[prm.account] = owner;
       props_().setProperty('PRIVATE_ACCOUNTS', JSON.stringify(pm)); bump_();
       return { ok: true, accounts: Object.keys(pm).length };
+    }
+    case 'accounts': {
+      var pp = props_();
+      if (prm.savings) pp.setProperty('SAVINGS_ACCOUNTS', prm.savings);
+      if (prm.aliases) pp.setProperty('ACCOUNT_ALIASES', JSON.stringify(Object.assign(JSON.parse(pp.getProperty('ACCOUNT_ALIASES') || '{}'), JSON.parse(prm.aliases))));
+      bump_();
+      return { ok: true };
     }
     case 'settings': return { ok: apiSetSettings(k, { ownNames: prm.ownNames, me: prm.me, partner: prm.partner }) };
     default: return { ok: false, error: 'unknown api' };
@@ -377,7 +388,7 @@ function updateParsed_(ex, t) {
   r[COL['원문']] = String(t.raw || '').slice(0, 1800);
   r[COL['잔액']] = t.balance || '';
   r[COL['상대']] = t.counterparty || '';
-  if (r[COL['수정됨']] !== 'Y') r[COL['카테고리']] = autoCategory_(t, getRules_(), getConfig_());
+  if (r[COL['수정됨']] !== 'Y') { r[COL['카테고리']] = autoCategory_(t, getRules_(), getConfig_()); r[COL['연결']] = ''; }
   sh.getRange(ex.row, 1, 1, TX_HEADERS.length).setValues([r]);
 }
 
@@ -409,8 +420,12 @@ function isBankAccount_(account) {
   return /은행|뱅크|금고|신협|우체국|수협|농협(?!카드)|\d{3,}-|\*{2,}/.test(String(account || '')) && !/카드/.test(String(account || ''));
 }
 
+function isSavingsAcct_(a, c) { return !!(c && c.savingsRe && c.savingsRe.test(String(a || ''))); }
+
 function autoCategory_(t, rules, c) {
   var text = String(t.merchant || '') + ' ' + String(t.counterparty || '');
+  if (t.type === '수입' && isSavingsAcct_(t.account, c)) return '저축/투자';          // 저축 계좌로 들어온 돈
+  if (t.type === '지출' && c && c.savingsRe && c.savingsRe.test(text)) return '저축/투자';  // 저축 계좌로 보낸 돈
   if (t.type === '지출' || t.type === '취소') {
     if (/카드\s*(대금|결제|값)|결제\s*대금|카드출금/.test(text + ' ' + String(t.raw || '').slice(0, 300)) ||
         (isBankAccount_(t.account) && /카드/.test(text))) return '카드대금';
@@ -485,25 +500,39 @@ function addTransaction_(t, meta) {
 }
 
 /**
- * rows[idx] 와 금액이 같고 방향이 반대인 은행 거래(1시간 이내)를 찾아 둘 다 「내부이동」으로.
- * @return {boolean}
+ * 같은 금액의 출금↔입금(1시간 이내, 둘 다 통장)을 한 쌍으로 묶고 성격을 정합니다.
+ *  - 저축 계좌로 입금    → 입금 쪽 「저축/투자」, 출금 쪽 「내부이동」 (저축은 한 번만 계산)
+ *  - 공용 → 개인 계좌   → 공용 쪽 「용돈/기타」(용돈 지급), 개인 쪽 「내부이동」
+ *  - 개인 → 공용 계좌   → 공용 쪽 「기타수입」(생활비 입금), 개인 쪽 「내부이동」
+ *  - 그 외 내 통장끼리  → 둘 다 「내부이동」
  */
 function linkTransfer_(sh, rows, idx) {
   var a = rows[idx];
-  if (a[COL['구분']] !== '지출' && a[COL['구분']] !== '수입') return false;
-  if (!isBankAccount_(a[COL['결제수단']]) || a[COL['수정됨']] === 'Y') return false;
-  if (a[COL['카테고리']] === '카드대금' || a[COL['카테고리']] === '내부이동') return false;
+  if (a[COL['연결']] || (a[COL['구분']] !== '지출' && a[COL['구분']] !== '수입')) return false;
+  if (!isBankAccount_(a[COL['결제수단']]) || a[COL['수정됨']] === 'Y' || a[COL['카테고리']] === '카드대금') return false;
+  var c = getConfig_();
   var want = a[COL['구분']] === '지출' ? '수입' : '지출';
   var ta = new Date(a[COL['일시']]).getTime();
   for (var i = rows.length - 1; i >= 0; i--) {
     if (i === idx) continue;
     var b = rows[i];
-    if (b[COL['구분']] !== want || Number(b[COL['금액']]) !== Number(a[COL['금액']])) continue;
-    if (!isBankAccount_(b[COL['결제수단']]) || b[COL['수정됨']] === 'Y' || b[COL['카테고리']] === '내부이동') continue;
+    if (b[COL['연결']] || b[COL['구분']] !== want || Number(b[COL['금액']]) !== Number(a[COL['금액']])) continue;
+    if (!isBankAccount_(b[COL['결제수단']]) || b[COL['수정됨']] === 'Y' || b[COL['카테고리']] === '카드대금') continue;
+    if (b[COL['결제수단']] === a[COL['결제수단']]) continue;
     if (Math.abs(new Date(b[COL['일시']]).getTime() - ta) > PAIR_WINDOW_MS) continue;
-    a[COL['카테고리']] = '내부이동'; b[COL['카테고리']] = '내부이동';
-    sh.getRange(idx + 2, COL['카테고리'] + 1).setValue('내부이동');
-    sh.getRange(i + 2, COL['카테고리'] + 1).setValue('내부이동');
+    var out = a[COL['구분']] === '지출' ? { r: a, i: idx } : { r: b, i: i };
+    var inn = a[COL['구분']] === '지출' ? { r: b, i: i } : { r: a, i: idx };
+    var outPriv = !!privateOwner_(out.r[COL['결제수단']], c), inPriv = !!privateOwner_(inn.r[COL['결제수단']], c);
+    var catOut = '내부이동', catIn = '내부이동';
+    if (isSavingsAcct_(inn.r[COL['결제수단']], c)) catIn = '저축/투자';
+    else if (inPriv && !outPriv) catOut = '용돈/기타';
+    else if (outPriv && !inPriv) catIn = '기타수입';
+    var pair = out.r[COL['ID']] + '↔' + inn.r[COL['ID']];
+    [[out, catOut], [inn, catIn]].forEach(function (x) {
+      x[0].r[COL['카테고리']] = x[1]; x[0].r[COL['연결']] = pair;
+      sh.getRange(x[0].i + 2, COL['카테고리'] + 1).setValue(x[1]);
+      sh.getRange(x[0].i + 2, COL['연결'] + 1).setValue(pair);
+    });
     return true;
   }
   return false;
@@ -566,8 +595,19 @@ function auth_(key) {
 }
 
 /** 개인 결제수단 거래는 주인에게만 보임 */
+/** 개인 결제수단 주인 찾기: 이름이 같거나, "·40307"처럼 계좌 끝자리가 같으면 같은 계좌로 봄 */
+function privateOwner_(account, c) {
+  account = String(account || '');
+  if (c.privateAccounts[account]) return c.privateAccounts[account];
+  for (var k in c.privateAccounts) {
+    var tail = /·\s*(\d{4,6})$/.exec(k);
+    if (tail && account.indexOf(tail[1]) >= 0) return c.privateAccounts[k];
+  }
+  return '';
+}
+
 function canSee_(viewer, account, c) {
-  var owner = c.privateAccounts[account];
+  var owner = privateOwner_(account, c);
   return !owner || owner === viewer.name;
 }
 
@@ -617,7 +657,7 @@ function apiLoad(key) {
     return r[COL['ID']] && new Date(r[COL['일시']]) >= since && canSee_(viewer, String(r[COL['결제수단']]), c);
   }).map(function (r) {
     return {
-      priv: !!c.privateAccounts[String(r[COL['결제수단']])],
+      priv: !!privateOwner_(r[COL['결제수단']], c),
       id: r[COL['ID']], date: new Date(r[COL['일시']]).toISOString(), type: r[COL['구분']], amount: Number(r[COL['금액']]) || 0,
       merchant: String(r[COL['가맹점']]), category: String(r[COL['카테고리']]), who: String(r[COL['누구']]),
       account: String(r[COL['결제수단']]), source: String(r[COL['출처']]), memo: String(r[COL['메모']]),
@@ -637,6 +677,7 @@ function apiLoad(key) {
       '&key=' + c.hookKey + '&who=' + encodeURIComponent(viewer.role === 'partner' ? '남편' : '나') +
       '#Intent;scheme=ledgersync;package=com.ourhome.ledger;end',
     privateAccounts: Object.keys(c.privateAccounts).filter(function (a) { return c.privateAccounts[a] === viewer.name; }),
+    aliases: c.aliases,
     categories: ALL_CATEGORIES,
     version: props_().getProperty('VERSION') || '0',
     lastScan: Number(props_().getProperty('LAST_GMAIL_SCAN') || 0) * 1000

@@ -260,6 +260,13 @@ document.addEventListener('visibilitychange', function () { if (!document.hidden
 /* ───── 거래 종류 ─────
  * spend: 실제 지출   income: 실제 수입   saving: 저축/투자
  * move: 내 통장끼리 이동   cardbill: 카드값 출금(카드 결제와 중복이라 제외)   excluded: 법인카드 등 제외 결제수단 */
+/** 결제수단 별명 (예: 하나은행 ·07507 → 월급통장) */
+function alias(a) {
+  var m = (S.data && S.data.aliases) || {};
+  if (m[a]) return m[a];
+  for (var k in m) { var tl = /·\s*(\d{4,6})$/.exec(k); if (tl && String(a || '').indexOf(tl[1]) >= 0) return m[k]; }
+  return a;
+}
 function isExcludedAcct(a) {
   var list = S.data.excludedAccounts;
   return list ? list.indexOf(a) >= 0 : /법인/.test(a || '');
@@ -269,8 +276,8 @@ function kindOf(t) {
   if (t.category === '내부이동') return 'move';
   if (t.category === '카드대금') return 'cardbill';
   if (isExcludedAcct(t.account)) return 'excluded';
-  if (t.type === '수입') return 'income';
   if (t.category === '저축/투자') return 'saving';
+  if (t.type === '수입') return 'income';
   return 'spend';
 }
 function signed(t) { return t.type === '취소' ? -t.amount : t.amount; }
@@ -294,7 +301,7 @@ function summarize(ym, uptoDay, ignoreWho) {
         r.income += t.amount;
         if (t.category === '월급') { r.salary += t.amount; r.salaries.push(t); }
         break;
-      case 'saving': r.saving += v; break;
+      case 'saving': r.saving += t.type === '수입' ? t.amount : v; break;
       case 'move': if (t.type !== '수입') r.move += t.amount; break;
       case 'cardbill': r.cardbill += v; break;
       case 'excluded': r.excluded += v; break;
@@ -428,7 +435,7 @@ function planRow(p) {
   var now = new Date(), dd = p.ym === ymOf(now) ? p.day - now.getDate() : daysIn(ymOf(now)) - now.getDate() + p.day;
   var when = dd === 0 ? '오늘' : dd === 1 ? '내일' : 'D-' + dd;
   return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div>' +
-    '<div class="s">' + (p.ym % 100) + '/' + p.day + ' · ' + esc(p.category) + ' · ' + esc(p.account || p.who) + '</div></div>' +
+    '<div class="s">' + (p.ym % 100) + '/' + p.day + ' · ' + esc(p.category) + ' · ' + esc(alias(p.account) || p.who) + '</div></div>' +
     '<div class="v' + (p.type === '수입' ? ' amt in' : '') + '">' + (p.type === '수입' ? '+' : '') + manW(p.amount) + '<small><span class="pill soon">' + when + '</span>' + (p.confidence === '추정' ? '추정' : '매달') + '</small></div></div>';
 }
 function catBar(c, v, max, total, bud) {
@@ -500,7 +507,7 @@ function renderPlan() {
     h += '<div class="meter"><i style="width:' + (tot ? paid / tot * 100 : 0) + '%"></i></div><div class="meta-row"><span>나감 ' + manW(paid) + '</span><span>남음 ' + manW(tot - paid) + '</span></div><div style="margin-top:12px"></div>';
     h += outs.map(function (p) {
       var st = p.paid ? '<span class="pill ok">✓ 나감</span>' : p.late ? '<span class="pill">안 나감?</span>' : '<span class="pill soon">예정</span>';
-      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤 · ' + esc(p.category) + ' · ' + esc(p.account || '') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? '추정' : '') + '</small></div></div>';
+      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤 · ' + esc(p.category) + ' · ' + esc(alias(p.account) || '') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? '추정' : '') + '</small></div></div>';
     }).join('');
   } else h += '<div class="empty">아직 반복되는 지출을 못 찾았어요. 한 달쯤 쌓이면 자동으로 보여요.</div>';
   h += '<div class="note">「추정」은 한 번만 봤지만 보험·공과금·구독·저축처럼 매달 나갈 가능성이 큰 항목이에요.</div></section>';
@@ -550,8 +557,8 @@ function renderFlow() {
   var moves = S.data.txs.filter(function (t) { return inYm(t, ym) && whoOk(t) && (t.k === 'move' || t.k === 'cardbill' || t.k === 'saving'); }).sort(function (a, b) { return b.d - a.d; });
   h += '<section class="card"><h2>🔄 통장 간 이동 · 카드대금 · 저축 <small>' + manW(m.move + m.cardbill + m.saving) + '</small></h2>';
   h += moves.length ? moves.map(function (t) {
-    var from = t.type === '수입' ? (t.counterparty || t.merchant) : (t.account || '내 통장');
-    var to = t.type === '수입' ? (t.account || '내 통장') : (t.counterparty || t.merchant);
+    var from = t.type === '수입' ? (t.counterparty || t.merchant) : (alias(t.account) || '내 통장');
+    var to = t.type === '수입' ? (alias(t.account) || '내 통장') : (t.counterparty || t.merchant);
     var lbl = { move: '이동', cardbill: '카드대금', saving: '저축' }[t.k];
     return '<div class="row clickable" data-id="' + esc(t.id) + '"><div class="badge">' + (CAT_ICON[t.category] || '🔄') + '</div><div class="grow"><div class="t">' + esc(from) + ' → ' + esc(to) + '</div><div class="s">' + (t.d.getMonth() + 1) + '/' + t.d.getDate() + ' ' + hhmm(t.d) + ' · <span class="pill">' + lbl + '</span>' + esc(t.who) + '</div></div><div class="v' + (t.type === '수입' ? ' amt in' : '') + '">' + (t.type === '수입' ? '+' : '') + won(t.amount) + '</div></div>';
   }).join('') : '<div class="empty">이동 기록이 없어요</div>';
@@ -598,7 +605,7 @@ function renderAcct() {
   h += cards.length ? cards.map(function (c) {
     var target = S.data.budgets['카드:' + c.name] || 0, ex = isExcludedAcct(c.name), pv = (S.data.privateAccounts || []).indexOf(c.name) >= 0;
     var top = Object.keys(c.merchants).sort(function (a, b) { return c.merchants[b] - c.merchants[a]; }).slice(0, 3);
-    var r = '<div class="bar-row" style="cursor:default"><div class="bar-top"><span>' + esc(c.name) + (pv ? ' <span class="pill">🔒 나만 보기</span>' : ex ? ' <span class="pill">가계 제외</span>' : '') + '</span><b>' + won(c.spend) + '</b></div>';
+    var r = '<div class="bar-row" style="cursor:default"><div class="bar-top"><span>' + esc(alias(c.name)) + (pv ? ' <span class="pill">🔒 나만 보기</span>' : ex ? ' <span class="pill">가계 제외</span>' : '') + '</span><b>' + won(c.spend) + '</b></div>';
     if (target) {
       var pct = c.spend / target;
       r += '<div class="meter ' + (pct >= 1 ? '' : 'warn') + '"><i style="width:' + Math.min(100, pct * 100) + '%"></i></div><div class="meta-row"><span>전월실적 ' + manW(target) + ' 중 ' + Math.round(pct * 100) + '%</span><span>' + (pct >= 1 ? '<span class="status ok">✓ 달성</span>' : manW(target - c.spend) + ' 더 쓰면 달성') + '</span></div>';
@@ -611,7 +618,7 @@ function renderAcct() {
   h += '<section class="card"><h2>🏦 통장</h2>';
   h += banks.length ? banks.map(function (b) {
     var bpv = (S.data.privateAccounts || []).indexOf(b.name) >= 0;
-    return '<div class="row clickable" data-acct="' + esc(b.name) + '"><div class="badge">' + (bpv ? '🔒' : '🏦') + '</div><div class="grow"><div class="t">' + esc(b.name) + (S.data.viewer !== 'shared' ? ' ' + privBtn(b.name) : '') + '</div><div class="s">' + ymLabel(ym) + ' 들어옴 ' + manW(b.inflow) + ' · 나감 ' + manW(b.outflow) + '</div></div><div class="v">' + (b.balance != null ? won(b.balance) + '<small>마지막 잔액 · ' + new Date(b.balAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) + '</small>' : '<small>잔액 정보 없음</small>') + '</div></div>';
+    return '<div class="row clickable" data-acct="' + esc(b.name) + '"><div class="badge">' + (bpv ? '🔒' : '🏦') + '</div><div class="grow"><div class="t">' + esc(alias(b.name)) + (alias(b.name) !== b.name ? ' <span class="pill">' + esc(b.name) + '</span>' : '') + (S.data.viewer !== 'shared' ? ' ' + privBtn(b.name) : '') + '</div><div class="s">' + ymLabel(ym) + ' 들어옴 ' + manW(b.inflow) + ' · 나감 ' + manW(b.outflow) + '</div></div><div class="v">' + (b.balance != null ? won(b.balance) + '<small>마지막 잔액 · ' + new Date(b.balAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) + '</small>' : '<small>잔액 정보 없음</small>') + '</div></div>';
   }).join('') : '<div class="empty">통장 기록이 없어요</div>';
   var totalBal = banks.reduce(function (s, b) { return s + (b.balance || 0); }, 0);
   if (totalBal) h += '<div class="meta-row" style="font-size:13px;color:var(--text)"><span>잔액이 확인된 통장 합계</span><b>' + won(totalBal) + '</b></div>';
@@ -630,7 +637,7 @@ function txRow(t) {
   var cls = t.type === '수입' ? (t.k === 'move' ? 'muted' : 'in') : t.type === '취소' ? 'cancel' : (t.k === 'move' || t.k === 'cardbill' || t.k === 'excluded' || t.k === 'private') ? 'muted' : '';
   var tag = { move: '이동', cardbill: '카드대금', excluded: '제외', saving: '저축', private: '🔒 나만' }[t.k];
   return '<div class="tx" data-id="' + esc(t.id) + '"><div class="badge">' + (CAT_ICON[t.category] || '•') + '</div><div class="mid"><div class="m">' + esc(t.merchant) + '</div>' +
-    '<div class="s"><span class="pill' + (t.category === '미분류' ? ' un' : '') + '">' + esc(t.category) + '</span>' + (tag && tag !== t.category ? '<span class="pill">' + tag + '</span>' : '') + esc(t.who) + ' · ' + hhmm(t.d) + ' · ' + esc(t.account || t.source) + (t.memo ? ' · ' + esc(t.memo) : '') + '</div></div>' +
+    '<div class="s"><span class="pill' + (t.category === '미분류' ? ' un' : '') + '">' + esc(t.category) + '</span>' + (tag && tag !== t.category ? '<span class="pill">' + tag + '</span>' : '') + esc(t.who) + ' · ' + hhmm(t.d) + ' · ' + esc(alias(t.account) || t.source) + (t.memo ? ' · ' + esc(t.memo) : '') + '</div></div>' +
     '<div class="amt ' + cls + '">' + (t.type === '수입' ? '+' : t.type === '취소' ? '' : '-') + won(t.amount) + '</div></div>';
 }
 function renderList() {
@@ -671,7 +678,7 @@ function whoButtons(sel) { return [S.data.me, S.data.partner].map(function (w) {
 
 function openEdit(id) {
   var t = S.data.txs.filter(function (x) { return x.id === id; })[0]; if (!t) return;
-  openSheet('<h3>' + esc(t.merchant) + '</h3><div class="sub">' + t.d.toLocaleString('ko-KR') + ' · ' + esc(t.account || t.source) + (t.balance != null ? ' · 잔액 ' + won(t.balance) : '') + '</div>' +
+  openSheet('<h3>' + esc(t.merchant) + '</h3><div class="sub">' + t.d.toLocaleString('ko-KR') + ' · ' + esc(alias(t.account) || t.source) + (t.balance != null ? ' · 잔액 ' + won(t.balance) : '') + '</div>' +
     '<div class="field"><label>빠른 분류</label><div class="seg">' +
       [['내부이동', '🔄 내 통장끼리'], ['저축/투자', '🐷 저축'], ['카드대금', '💳 카드값']].map(function (q) { return '<button type="button" class="btn small' + (t.category === q[0] ? ' sel' : '') + '" data-quick="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div></div>' +
     '<div class="field"><label>카테고리 (바꾸면 이 가게는 다음부터 자동 분류)</label><select id="eCat">' + catOptions(t.category) + '</select></div>' +
