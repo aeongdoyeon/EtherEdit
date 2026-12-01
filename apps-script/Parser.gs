@@ -391,6 +391,29 @@ function categorize(merchant, type, learnedRules) {
 }
 
 
+/* ───────────── 예정 알림 (카드 결제예정금액, 자동납부 예정) ───────────── */
+
+/**
+ * "12월 01일 결제예정금액은 100,400원", "오늘 메리츠화재 외 2곳에서 107,338원 출금할 예정" 같은 예고 알림
+ * @return {null|{kind:'카드대금'|'자동납부', name, amount, dueDate}}
+ */
+function parseNotice(text, ref) {
+  var t = String(text || '').replace(/\s+/g, ' ');
+  ref = ref || new Date();
+  var m;
+  if ((m = /(\S*카드)[^.]{0,40}?(\d{1,2})월\s*(\d{1,2})일\s*결제\s*예정\s*금액은?\s*([\d,]+)\s*원/.exec(t)) ||
+      (m = /(\S*카드)\s*결제\s*예정\s*금액[^\d]{0,30}?(\d{1,2})월\s*(\d{1,2})일[^\d]{0,20}?([\d,]+)\s*원/.exec(t))) {
+    var due = new Date(ref.getFullYear(), +m[2] - 1, +m[3]);
+    if (due.getTime() < ref.getTime() - 60 * 86400000) due.setFullYear(due.getFullYear() + 1);
+    return { kind: '카드대금', name: m[1].replace(/^\[|\]$/g, ''), amount: toNumber_(m[4]), dueDate: due };
+  }
+  if ((m = /(오늘|내일)\s*(.+?)에서\s*([\d,]+)\s*원[을를]?\s*출금할\s*예정/.exec(t))) {
+    var d2 = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + (m[1] === '내일' ? 1 : 0));
+    return { kind: '자동납부', name: m[2].trim(), amount: toNumber_(m[3]), dueDate: d2 };
+  }
+  return null;
+}
+
 /* ───────────── 구독 비서: 구독 시작·갱신·해지 메일 해석 ───────────── */
 
 var EN_MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -486,6 +509,6 @@ function parseSubscription(subject, body, fromName, msgDate) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseMessage: parseMessage, parseEmail: parseEmail, categorize: categorize, parseSubscription: parseSubscription,
+  module.exports = { parseMessage: parseMessage, parseEmail: parseEmail, categorize: categorize, parseSubscription: parseSubscription, parseNotice: parseNotice, unwrapForwardedSms: unwrapForwardedSms,
     parseAnyDate: parseAnyDate, subKey: subKey, DEFAULT_CATEGORY_RULES: DEFAULT_CATEGORY_RULES };
 }

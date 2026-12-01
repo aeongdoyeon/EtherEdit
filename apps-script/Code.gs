@@ -23,6 +23,8 @@ var TX_HEADERS = ['ID', '일시', '구분', '금액', '가맹점', '카테고리
 var COL = {}; TX_HEADERS.forEach(function (h, i) { COL[h] = i; });
 var LOG_HEADERS = ['일시', '보낸사람', '제목', '본문', '결과', '메시지ID'];
 var SHEET_SUBS = '구독';
+var SHEET_NOTICE = '예정';
+var NOTICE_HEADERS = ['종류', '이름', '금액', '예정일', '받은시각'];
 var SUB_HEADERS = ['키', '서비스', '상태', '금액', '통화', '주기', '다음결제일', '종료일', '메모', '이벤트일', '추정'];
 
 var GMAIL_QUERY = '(승인 OR 결제 OR 입금 OR 출금 OR 영수증 OR 주문 OR 이용내역 OR 취소 OR 이체 OR 송금 OR 급여 OR 자동이체 OR 구독 OR 갱신 OR 플랜 OR 멤버십 OR 종료 OR subscription OR renew OR renewal OR receipt OR invoice) -in:spam -in:trash';
@@ -54,6 +56,12 @@ function getConfig_() {
     savingsRe: p.SAVINGS_ACCOUNTS ? new RegExp(p.SAVINGS_ACCOUNTS) : null,
     // 결제수단 별명: { "하나은행 ·07507": "월급통장" }
     aliases: JSON.parse(p.ACCOUNT_ALIASES || '{}'),
+    cycleStart: Number(p.CYCLE_START || 25),              // 가계부 한 달 시작일 (월급일)
+    savingsGoal: Number(p.SAVINGS_GOAL || 0),             // 한 달 저축 목표
+    goalAccount: p.GOAL_ACCOUNT || '',                    // 목표를 채우는 저축 계좌 이름(별명)
+    // 잔액 보여줄 통장: [{name, match(정규식), kind:'main'|'saving'|'private', owner}]
+    accounts: JSON.parse(p.ACCOUNTS || '[]'),
+    balances: JSON.parse(p.BALANCES || '{}'),             // 직접 맞춘 잔액 { 이름: {amount, at} }
     ssId: p.SPREADSHEET_ID
   };
 }
@@ -122,6 +130,7 @@ function ensureSheets_() {
   ensureSheet_(ss, SHEET_BUDGET, ['카테고리', '월예산']);
   ensureSheet_(ss, SHEET_LOG, LOG_HEADERS);
   ensureSheet_(ss, SHEET_SUBS, SUB_HEADERS);
+  ensureSheet_(ss, SHEET_NOTICE, NOTICE_HEADERS);
   sheetsChecked_ = true;
 }
 
@@ -184,6 +193,13 @@ function jsonApi_(prm) {
       props_().setProperty('PRIVATE_ACCOUNTS', JSON.stringify(pm)); bump_();
       return { ok: true, accounts: Object.keys(pm).length };
     }
+    case 'config': {
+      var pc = props_();
+      ['ACCOUNTS', 'CYCLE_START', 'SAVINGS_GOAL', 'GOAL_ACCOUNT'].forEach(function (k2) { if (prm[k2] != null) pc.setProperty(k2, prm[k2]); });
+      bump_();
+      return { ok: true };
+    }
+    case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
     case 'accounts': {
       var pp = props_();
       if (prm.savings) pp.setProperty('SAVINGS_ACCOUNTS', prm.savings);
@@ -315,6 +331,9 @@ function processMessage_(msg, c, existing) {
   if (sub && whoForMsg_(msg, c) === c.me) upsertSub_(sub, msg.getDate());
   if (!parsed) {
     result = '파싱안됨';
+    var fw = unwrapForwardedSms(subject, body);
+    var nt = parseNotice(fw ? fw.text : subject + ' ' + body, msg.getDate());
+    if (nt) { upsertNotice_(nt, msg.getDate()); result = '예정 ' + nt.kind + ' ' + nt.amount; }
     var stale = existing && existing['g:' + msg.getId()];
     if (stale && stale.data[COL['수정됨']] !== 'Y') { staleRows_.push(stale.row); result = '파싱안됨(삭제)'; }
   } else {
@@ -391,10 +410,9 @@ function rescanGmail(days) {
 function updateParsed_(ex, t) {
   var sh = ss_().getSheetByName(SHEET_TX);
   var r = ex.data;
+  var edited = r[COL['수정됨']] === 'Y';     // 직접 고친 거래는 이름·금액·구분·분류를 덮어쓰지 않음
   r[COL['일시']] = t.date;
-  r[COL['구분']] = t.type;
-  r[COL['금액']] = t.amount;
-  r[COL['가맹점']] = t.merchant;
+  if (!edited) { r[COL['구분']] = t.type; r[COL['금액']] = t.amount; r[COL['가맹점']] = t.merchant; }
   if (t.memo && !r[COL['메모']]) r[COL['메모']] = t.memo;
   r[COL['결제수단']] = t.account || r[COL['결제수단']];
   r[COL['원문']] = String(t.raw || '').slice(0, 1800);
@@ -402,6 +420,28 @@ function updateParsed_(ex, t) {
   r[COL['상대']] = t.counterparty || '';
   if (r[COL['수정됨']] !== 'Y') { r[COL['카테고리']] = autoCategory_(t, getRules_(), getConfig_()); r[COL['연결']] = ''; }
   sh.getRange(ex.row, 1, 1, TX_HEADERS.length).setValues([r]);
+}
+
+/* ───────────── 예정 알림 ───────────── */
+
+function upsertNotice_(n, at) {
+  var sh = ss_().getSheetByName(SHEET_NOTICE);
+  var rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, NOTICE_HEADERS.length).getValues() : [];
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i][0] === n.kind && rows[i][1] === n.name && new Date(rows[i][3]).toDateString() === n.dueDate.toDateString()) {
+      sh.getRange(i + 2, 1, 1, NOTICE_HEADERS.length).setValues([[n.kind, n.name, n.amount, n.dueDate, at]]); return;
+    }
+  }
+  sh.appendRow([n.kind, n.name, n.amount, n.dueDate, at]);
+}
+
+function readNotices_() {
+  var sh = ss_().getSheetByName(SHEET_NOTICE);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var since = Date.now() - 70 * 86400000;
+  return sh.getRange(2, 1, sh.getLastRow() - 1, NOTICE_HEADERS.length).getValues()
+    .filter(function (r) { return r[0] && new Date(r[3]).getTime() > since; })
+    .map(function (r) { return { kind: r[0], name: r[1], amount: Number(r[2]) || 0, dueDate: new Date(r[3]).toISOString() }; });
 }
 
 /* ───────────── 구독 비서 ───────────── */
@@ -636,6 +676,23 @@ function relinkAll_() {
   var rows = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues();
   var n = 0;
   for (var i = 0; i < rows.length; i++) if (linkTransfer_(sh, rows, i)) n++;
+  // 저축으로 보냈던 돈이 같은 통장으로 다시 들어오면(해지·인출) 「저축인출」
+  for (var j = 0; j < rows.length; j++) {
+    var r = rows[j];
+    if (r[COL['구분']] !== '수입' || r[COL['수정됨']] === 'Y' || r[COL['카테고리']] === '저축인출' || r[COL['카테고리']] === '월급') continue;
+    for (var k = rows.length - 1; k >= 0; k--) {
+      var o = rows[k];
+      if (o[COL['구분']] === '지출' && o[COL['카테고리']] === '저축/투자' && Number(o[COL['금액']]) === Number(r[COL['금액']]) &&
+          o[COL['결제수단']] === r[COL['결제수단']] && new Date(r[COL['일시']]) > new Date(o[COL['일시']]) &&
+          new Date(r[COL['일시']]) - new Date(o[COL['일시']]) < 3 * 86400000 && !o[COL['연결']]) {
+        r[COL['카테고리']] = '저축인출'; r[COL['연결']] = String(o[COL['ID']]) + '↩' + String(r[COL['ID']]); o[COL['연결']] = r[COL['연결']];
+        sh.getRange(j + 2, COL['카테고리'] + 1).setValue('저축인출');
+        sh.getRange(j + 2, COL['연결'] + 1).setValue(r[COL['연결']]);
+        sh.getRange(k + 2, COL['연결'] + 1).setValue(r[COL['연결']]);
+        n++; break;
+      }
+    }
+  }
   return n;
 }
 
@@ -713,7 +770,7 @@ function apiVersion(key) {
 
 var ALL_CATEGORIES = ['식비', '카페/간식', '장보기', '편의점', '온라인쇼핑', '교통', '자동차', '주거/공과금', '통신', '구독',
   '의료/건강', '생활/쇼핑', '문화/여가', '교육', '경조사/선물', '보험/금융', '용돈/기타', '미분류',
-  '저축/투자', '카드대금', '내부이동', '월급', '이자/환급', '기타수입'];
+  '저축/투자', '저축인출', '카드대금', '내부이동', '월급', '이자/환급', '기타수입'];
 
 /** 최근 13개월 거래 + 예산 + 설정 */
 function apiLoad(key) {
@@ -750,6 +807,10 @@ function apiLoad(key) {
     privateAccounts: Object.keys(c.privateAccounts).filter(function (a) { return c.privateAccounts[a] === viewer.name; }),
     aliases: c.aliases,
     subs: viewer.role === 'me' ? readSubs_() : [],
+    notices: readNotices_(),
+    cycleStart: c.cycleStart, savingsGoal: c.savingsGoal, goalAccount: c.goalAccount,
+    accounts: c.accounts.filter(function (a) { return !a.owner || a.owner === viewer.name; }),
+    balances: (function () { var b = {}; c.accounts.forEach(function (a) { if ((!a.owner || a.owner === viewer.name) && c.balances[a.name]) b[a.name] = c.balances[a.name]; }); return b; })(),
     categories: ALL_CATEGORIES,
     version: props_().getProperty('VERSION') || '0',
     lastScan: Number(props_().getProperty('LAST_GMAIL_SCAN') || 0) * 1000
@@ -852,10 +913,25 @@ function apiSetSettings(key, s) {
   auth_(key);
   var p = props_();
   if (s.ownNames != null) p.setProperty('OWN_NAMES', String(s.ownNames));
+  if (s.cycleStart) p.setProperty('CYCLE_START', String(Math.min(28, Math.max(1, Number(s.cycleStart)))));
+  if (s.savingsGoal != null) p.setProperty('SAVINGS_GOAL', String(Number(s.savingsGoal) || 0));
   if (s.excludedAccounts != null) p.setProperty('EXCLUDED_ACCOUNTS', [].concat(s.excludedAccounts).join('|'));
   if (s.me) p.setProperty('ME_NAME', String(s.me));
   if (s.partner) p.setProperty('PARTNER_NAME', String(s.partner));
   relinkAll_();
+  bump_();
+  return true;
+}
+
+/** 통장 잔액 직접 맞추기 (문자로 잔액이 안 오는 통장용) */
+function apiSetBalance(key, name, amount) {
+  var v = auth_(key);
+  var c = getConfig_();
+  var acct = c.accounts.filter(function (a) { return a.name === name; })[0];
+  if (!acct || (acct.owner && acct.owner !== v.name)) throw new Error('통장을 찾을 수 없음');
+  var b = JSON.parse(props_().getProperty('BALANCES') || '{}');
+  b[name] = { amount: Number(amount) || 0, at: new Date().toISOString() };
+  props_().setProperty('BALANCES', JSON.stringify(b));
   bump_();
   return true;
 }
