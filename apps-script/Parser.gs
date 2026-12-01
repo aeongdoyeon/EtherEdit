@@ -83,6 +83,8 @@ function extractBalance_(text) {
 function extractBankAccount_(text) {
   var m = /(\d{2,6})-[\d*]{2,8}-([\d*]{2,8})(?:-(\d{1,4}))?/.exec(text);
   if (!m) return '';
+  // 사업자등록번호·전화번호 등은 제외: 마스킹(*)이 있거나 입출금 문맥일 때만 계좌로 봄
+  if (m[0].indexOf('*') < 0 && !/입금|출금|이체|송금|잔액/.test(text)) return '';
   var tail = (m[3] || m[2]).replace(/\*/g, '').slice(-5);
   var bank = '';
   var bm = /(카카오뱅크|토스뱅크|케이뱅크|[가-힣A-Z]{1,6}은행|새마을금고|신협|우체국|농협|수협)/.exec(text);
@@ -101,7 +103,7 @@ function stripBankNoise_(s) {
 }
 
 function cleanMerchant_(s) {
-  return String(s || '')
+  return String(s || '').replace(/\(주\)|㈜|주식회사/g, ' ')
     .replace(/(-?[\d]{1,3}(?:,\d{3})+|-?\d+)\s*원/g, ' ')
     .replace(/(누적|잔액|한도|가용).*$/, ' ')
     .replace(/[가-힣A-Za-z]\*[가-힣A-Za-z]{0,2}(님)?/g, ' ')          // 홍*동 같은 마스킹 이름
@@ -291,11 +293,14 @@ function parseEmail(subject, body, fromName, opts) {
   if (/(광고|newsletter|뉴스레터|이벤트 안내|혜택 안내|unsubscribe)/i.test(subject || '') &&
       !/(승인|결제|영수증|주문|입금|출금)/.test(subject || '')) return null;
 
-  var amountRe = /(?:총\s*결제\s*금액|최종\s*결제\s*금액|결제\s*금액|승인\s*금액|이용\s*금액|거래\s*금액|청구\s*금액|입금\s*금액|출금\s*금액|이체\s*금액|송금\s*금액|입금액|출금액|주문\s*금액|합계)\s*[:：]?\s*(?:KRW\s*)?([\d,]+)\s*원?/;
+  var amountRe = /(?:총\s*결제\s*금액|최종\s*결제\s*금액|결제\s*금액|승인\s*금액|이용\s*금액|거래\s*금액|청구\s*금액|입금\s*금액|출금\s*금액|이체\s*금액|송금\s*금액|입금액|출금액|주문\s*금액|합계)\s*[:：*]?\s*\*?\s*(?:KRW|₩)?\s*([\d,]+)\s*원?/;
   var am = amountRe.exec(text);
   if (am && toNumber_(am[1]) > 0) {
-    var merchantRe = /(?:이용\s*가맹점|가맹점\s*명|가맹점|상호\s*명|상호|판매자|사용처|받는\s*분|받는\s*사람|보낸\s*분|보낸\s*사람|입금자\s*명?|입금\s*인|예금주|적요|거래\s*내용|내용|상대\s*계좌\s*예금주|거래처)\s*[:：]?\s*([^\n]{1,40})/;
-    var mm = merchantRe.exec(text);
+    // 라벨 우선순위대로 찾기 (가맹점·판매자가 먼저)
+    var labels = ['이용\\s*가맹점', '가맹점\\s*명', '가맹점', '판매자', '상호\\s*명', '상호', '사용처', '받는\\s*분', '받는\\s*사람', '보낸\\s*분', '보낸\\s*사람',
+      '입금자\\s*명?', '입금\\s*인', '예금주', '적요', '거래\\s*내용', '상대\\s*계좌\\s*예금주', '거래처', '구매\\s*상품', '상품명'];
+    var mm = null;
+    for (var li = 0; li < labels.length && !mm; li++) mm = new RegExp('(?:^|[\\s\\n])' + labels[li] + '\\s*[:：]?\\s*([^\\n<]{1,40})').exec(text);
     var dt = extractDateTime_(text, opts.now);
     var subj = String(subject || '');
     var firstIn = text.search(/입금/), firstOut = text.search(/출금|이체|송금|자동이체|납부/);
@@ -306,8 +311,9 @@ function parseEmail(subject, body, fromName, opts) {
     var merchant = mm ? cleanMerchant_(stripBankNoise_(mm[1])) : '';
     if (!merchant) merchant = String(fromName || '').replace(/["<>]/g, '').replace(/\s*(고객센터|알림|no-?reply).*$/i, '').trim();
     var bankAcct = extractBankAccount_(text);
-    var issuer = extractIssuer_(text);
-    var account = (issuer && /카드/.test(issuer)) ? issuer : (bankAcct || issuer || String(fromName || ''));
+    var payCard = /결제\s*카드\s*[:：]?\s*([^\s\n]{2,15})/.exec(text);
+    var issuer = payCard ? payCard[1] : extractIssuer_(text);
+    var account = (issuer && (/카드|VISA|MASTER|AMEX/i.test(issuer) || payCard)) ? issuer : (bankAcct || issuer || String(fromName || ''));
     var isBank = !/카드/.test(account);
     return {
       type: type, amount: toNumber_(am[1]), date: dt.date,
