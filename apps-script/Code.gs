@@ -200,6 +200,13 @@ function jsonApi_(prm) {
       bump_();
       return { ok: true };
     }
+    case 'balance': {
+      var bb = JSON.parse(props_().getProperty('BALANCES') || '{}');
+      bb[prm.name] = { amount: Number(prm.amount) || 0, at: prm.at || new Date().toISOString() };
+      props_().setProperty('BALANCES', JSON.stringify(bb)); bump_();
+      return { ok: true };
+    }
+    case 'add': return apiAdd(k, JSON.parse(prm.tx));
     case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
     case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
     case 'accounts': {
@@ -325,7 +332,7 @@ function processMessage_(msg, c, existing) {
   var fromName = from.replace(/<.*>/, '').replace(/"/g, '').trim();
   var subject = msg.getSubject();
   var body = emailText_(msg);
-  var parsed = parseEmail(subject, body, fromName, { fx: getFx_() });
+  var parsed = parseEmail(subject, body, fromName, { fx: getFx_(), now: msg.getDate() });   // 본문에 날짜가 없으면 메일 받은 시각
   var raw = (subject + '\n' + body).slice(0, 1800);
   var result;
   var sub = null;

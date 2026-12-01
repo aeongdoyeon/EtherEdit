@@ -293,6 +293,8 @@ function parseEmail(subject, body, fromName, opts) {
   if (/(광고|newsletter|뉴스레터|이벤트 안내|혜택 안내|unsubscribe)/i.test(subject || '') &&
       !/(승인|결제|영수증|주문|입금|출금)/.test(subject || '')) return null;
 
+  // 앱스토어 영수증은 카드 결제 문자로 이미 잡히므로 거래로 넣지 않음 (구독 정보로만 사용)
+  if (/Google Play|App Store|앱스토어/.test(String(fromName || '') + ' ' + String(subject || '')) && /영수증|receipt|정기 결제|구독/i.test(text)) return null;
   var amountRe = /(?:총\s*결제\s*금액|최종\s*결제\s*금액|결제\s*금액|승인\s*금액|이용\s*금액|거래\s*금액|청구\s*금액|입금\s*금액|출금\s*금액|이체\s*금액|송금\s*금액|입금액|출금액|주문\s*금액|합계)\s*[:：*]?\s*\*?\s*(?:KRW|₩)?\s*([\d,]+)\s*원?/;
   var am = amountRe.exec(text);
   if (am && toNumber_(am[1]) > 0) {
@@ -304,7 +306,8 @@ function parseEmail(subject, body, fromName, opts) {
     var dt = extractDateTime_(text, opts.now);
     var subj = String(subject || '');
     var firstIn = text.search(/입금/), firstOut = text.search(/출금|이체|송금|자동이체|납부/);
-    var type = CANCEL_WORDS.test(text) ? '취소'
+    var isCancel = /취소|환불/.test(subj) || /(승인|결제|주문)\s*취소\s*(완료|되었|됐)|환불\s*(완료|되었|됐|처리)/.test(text);
+    var type = isCancel ? '취소'
       : /입금|급여|환급/.test(subj) && !/출금/.test(subj) ? '수입'
       : /출금|이체|송금|결제|승인/.test(subj) ? '지출'
       : (firstIn >= 0 && (firstOut < 0 || firstIn < firstOut)) ? '수입' : '지출';
