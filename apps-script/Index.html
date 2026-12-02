@@ -221,7 +221,7 @@ var VIEW_KEY = '<?= viewKey ?>';
 var TABS = [['home', '홈'], ['plan', '일정'], ['flow', '돈의 흐름'], ['cat', '카테고리'], ['acct', '카드·계좌'], ['list', '내역']];
 var CAT_ICON = { '식비':'🍚','카페/간식':'☕','장보기':'🛒','편의점':'🏪','온라인쇼핑':'📦','교통':'🚇','자동차':'🚗','주거/공과금':'🏠','통신':'📱','구독':'🔁',
   '의료/건강':'💊','생활/쇼핑':'🧴','문화/여가':'🎬','교육':'📚','경조사/선물':'🎁','보험/금융':'🛡️','용돈/기타':'👛','미분류':'❓',
-  '저축/투자':'🐷','카드대금':'💳','내부이동':'🔄','월급':'💰','이자/환급':'↩️','기타수입':'➕' };
+  '저축/투자':'🐷','저축인출':'↩️','카드대금':'💳','내부이동':'🔄','월급':'💰','이자/환급':'↩️','기타수입':'➕' };
 var FIXED_SPEND = { '보험/금융':1, '주거/공과금':1, '통신':1, '구독':1, '교육':1 };
 function isFixedTx(t) {
   if (FIXED_SPEND[t.category]) return true;
@@ -560,7 +560,7 @@ function expList(key, txs, extra, mode) {
     var list = groups[g], sum = list.reduce(function (a, t) { return a + val(t); }, 0);
     var all = S.exp[key + '|' + g] === 'all', shown = all ? list : list.slice(0, 6);
     return '<div class="grp"><span>' + esc(g) + '<small>' + list.length + '건</small></span><span>' + (sum >= 0 ? '+' : '−') + won(Math.abs(sum)) + '</span></div>' +
-      shown.map(function (t) { return txRow(t, mode); }).join('') +
+      shown.map(function (t) { return txRow(t, mode, true); }).join('') +
       (list.length > shown.length ? '<a href="#" class="exp-more" data-expall="' + esc(key + '|' + g) + '">' + (list.length - shown.length) + '건 더 보기</a>' : '');
   }).join('');
   return '<div class="exp">' + (extra || '') + (body || (extra ? '' : '<div class="empty">내역이 없어요</div>')) + '</div>';
@@ -908,12 +908,15 @@ function privBtn(name) {
 }
 
 /* ── 내역 ── */
-function txRow(t, mode) {
+function txRow(t, mode, grouped) {
   var cls = t.type === '수입' ? (t.k === 'move' ? 'muted' : 'in') : t.type === '취소' ? 'cancel' : (t.k === 'move' || t.k === 'cardbill' || t.k === 'excluded' || t.k === 'private') ? 'muted' : '';
   var tag = { move: '통장끼리 이동', cardbill: '카드값', excluded: '가계 제외', private: '🔒 나만' }[t.k];
   var title = txTitle(t);
+  if (grouped && title.indexOf(' → ') > 0) title = '→ ' + title.split(' → ').slice(1).join(' → ');   // 묶음 안에서는 보낸 통장 생략
+  else if (grouped && t.type === '지출' && (t.k === 'saving' || t.k === 'move') && !/^→/.test(title)) title = '→ ' + title;
   var memoShown = t.memo && title.indexOf(t.memo.split(' (')[0].replace(/^[→←]\s*/, '')) < 0 ? t.memo : '';
-  var sub = (t.d.getMonth() + 1) + '/' + t.d.getDate() + ' ' + hhmm(t.d) + ' · ' + esc(alias(t.account) || t.source) + ' · ' + esc(t.who) + (memoShown ? '<br>' + esc(memoShown) : '');
+  if (grouped && /^←/.test(memoShown)) memoShown = '';
+  var sub = (t.d.getMonth() + 1) + '/' + t.d.getDate() + ' ' + hhmm(t.d) + (grouped ? '' : ' · ' + esc(alias(t.account) || t.source)) + ' · ' + esc(t.who) + (memoShown ? '<br>' + esc(memoShown) : '');
   var amt, note = '';
   if (mode === 'saving') { var sg = savingSign(t); amt = (sg[0] > 0 ? '+' : '−') + won(t.amount); cls = sg[0] > 0 ? 'in' : ''; note = sg[1]; }
   else amt = (t.type === '수입' ? '+' : t.type === '취소' ? '' : '-') + won(t.amount);
