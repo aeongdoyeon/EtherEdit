@@ -203,6 +203,41 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
 .chev-s { color: var(--text-3); font-size: 12px; margin-left: 4px; display: inline-block; transition: transform .15s; }
 .open .chev-s { transform: rotate(180deg); }
 .sec-title { font-size: 13px; font-weight: 700; color: var(--text-2); margin: 22px 4px 0; }
+/* ===== 은행 앱 스타일 ===== */
+:root { --sep: #f2f4f6; --accent: #3182f6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sep: #0b0b0b; --accent: #4f95f7; } }
+:root[data-theme="dark"] { --sep: #0b0b0b; --accent: #4f95f7; }
+body { background: var(--surface); }
+header { background: var(--surface); border-bottom: 0; }
+.wrap { padding: 0; }
+.top { padding: 0 8px; }
+.chips { padding: 4px 20px 10px; }
+.chip { border: 0; background: var(--sep); }
+.card { background: transparent; border-radius: 0; margin: 0; padding: 24px 20px; border-bottom: 10px solid var(--sep); }
+.card h2 { font-size: 18px; margin-bottom: 14px; }
+.row { border-top: 0 !important; padding: 13px 0 !important; }
+.row .badge, .bank-row .badge { display: none; }
+.row .t { font-size: 16px; font-weight: 500; }
+.row .s { font-size: 13px; color: var(--text-3); margin-top: 2px; }
+.row .v { font-size: 16px; font-weight: 600; }
+.row .v small { font-size: 13px; }
+.bar-row { border-top: 0 !important; padding: 12px 0; }
+.meter { height: 6px; border-radius: 3px; }
+.meter > i { background: var(--accent); }
+.pill { background: none; padding: 0; margin-right: 6px; color: var(--text-3); font-size: 12px; }
+.pill.soon { color: var(--warn); } .pill.ok { color: var(--accent); }
+.exp { background: none; padding: 0 0 0 0; margin: 0 0 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.grp { border-top: 0; padding: 14px 0 0; color: var(--text-2); font-size: 13px; }
+.fold { border-radius: 0; margin: 0; padding: 18px 20px; border-bottom: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+.sec-title { margin: 0; padding: 22px 20px 6px; font-size: 18px; color: var(--text); border-top: 10px solid var(--sep); }
+.search { margin: 8px 20px 0; width: calc(100% - 40px); border: 0; background: var(--sep); }
+.list-wrap { padding: 4px 20px 40px; }
+.fab { background: var(--accent); color: #fff; border-radius: 50%; }
+.hero-label { font-size: 13px; color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
+.hero-big { font-size: 30px; font-weight: 800; margin-top: 6px; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+.hero-note { font-size: 13px; color: var(--text-3); margin-top: 6px; line-height: 1.5; }
+.amt-plus { color: var(--accent) !important; }
+.status.ok { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -305,6 +340,11 @@ async function load(silent) {
     S.version = S.data.version;
     if (!S.ym) S.ym = curCycle();
     S.recurring = detectRecurring();
+    S.after = {};
+    (S.data.accounts || []).forEach(function (a) {
+      var re = acctRe(a);
+      runningFor(a).list.forEach(function (x) { if (x.after != null && re.test(x.t.account)) S.after[x.t.id] = x.after; });
+    });
     render(); setSync('', '실시간');
   } catch (e) { setSync('err', '연결 오류'); console.error(e); }
 }
@@ -499,7 +539,7 @@ function render() {
     html += '<button class="fold' + (open ? ' open' : '') + '" id="sec-' + f[0] + '" data-fold="' + f[0] + '"><span>' + f[1] + (f[2] ? '<small>' + f[2] + '</small>' : '') + '</span><span class="chev">▾</span></button>';
     if (open) html += '<div class="fold-body">' + f[3]() + '</div>';
   });
-  html += '<div class="sec-title" id="sec-list">📒 전체 내역</div>' + renderList();
+  html += '<div class="sec-title" id="sec-list">전체 내역</div>' + renderList();
   $('view').innerHTML = html;
   $('fab').classList.remove('hidden');
 }
@@ -618,9 +658,10 @@ function upcomingItems(days) {
   return out.sort(function (a, b) { return a.date - b.date; });
 }
 function upRow(u) {
-  var dd = ddays(u.date), when = u.paid ? '✓ 나감' : dd === 0 ? '오늘' : dd === 1 ? '내일' : dd < 0 ? '지남' : 'D-' + dd;
-  return '<div class="row"><div class="badge">' + u.icon + '</div><div class="grow"><div class="t">' + esc(u.name) + '</div><div class="s">' + md(u.date) + ' · ' + esc(u.sub) + '</div></div>' +
-    '<div class="v">' + (u.amount ? manW(u.amount) : '') + '<small><span class="pill ' + (u.paid ? 'ok' : dd <= 3 ? 'soon' : '') + '">' + when + '</span></small></div></div>';
+  var dd = ddays(u.date), when = u.paid ? '나감' : dd === 0 ? '오늘' : dd === 1 ? '내일' : dd < 0 ? '지남' : 'D-' + dd;
+  return '<div class="bank-row" style="cursor:default"><div class="dt">' + (u.date.getMonth() + 1) + '.' + u.date.getDate() + '</div>' +
+    '<div><div class="nm">' + esc(u.name) + '</div><div class="tm">' + esc(u.sub) + '</div></div>' +
+    '<div><div class="am">' + (u.amount ? '-' + won(u.amount) : '') + '</div><div class="ab" style="' + (u.paid ? 'color:var(--accent)' : dd <= 3 ? 'color:var(--warn)' : '') + '">' + when + '</div></div></div>';
 }
 
 /** 눌렀을 때 그 자리에서 펼쳐지는 거래 목록 */
@@ -647,7 +688,7 @@ function expList(key, txs, extra, mode) {
     var list = groups[g], sum = list.reduce(function (a, t) { return a + val(t); }, 0);
     var all = S.exp[key + '|' + g] === 'all', shown = all ? list : list.slice(0, 6);
     return '<div class="grp"><span>' + esc(g) + '<small>' + list.length + '건</small></span><span>' + (sum >= 0 ? '+' : '−') + won(Math.abs(sum)) + '</span></div>' +
-      shown.map(function (t) { return txRow(t, mode, true); }).join('') +
+      rowsWithDates(shown, mode, true) +
       (list.length > shown.length ? '<a href="#" class="exp-more" data-expall="' + esc(key + '|' + g) + '">' + (list.length - shown.length) + '건 더 보기</a>' : '');
   }).join('');
   return '<div class="exp">' + (extra || '') + (body || (extra ? '' : '<div class="empty">내역이 없어요</div>')) + '</div>';
@@ -660,12 +701,17 @@ function renderHome() {
   var who = S.who === '전체' ? '우리집' : esc(S.who);
 
   // ① 이번 달 살림: 자금 → 저축 → 생활비 → 남은 돈
-  var h = '<section class="card"><h2>💰 ' + who + ' ' + ymLabel(ym) + ' 살림 <small>' + (cstart() > 1 ? cycleLabel(ym) : '') + '</small></h2>';
+  var left0 = m.income - m.saving - m.spend;
+  var h = '<section class="card"><div class="hero-label">' + who + ' ' + ymLabel(ym) + ' 살림 · ' + cycleLabel(ym) + '</div>' +
+    '<div class="hero-big"' + (left0 < 0 ? ' style="color:var(--bad)"' : '') + '>' + (left0 < 0 ? '-' : '') + won(Math.abs(left0)) + '</div>' +
+    '<div class="hero-note">이번 달 남은 돈 = 들어온 돈 − 저축 − 고정지출 − 생활비' +
+    (left0 < 0 ? '<br>쓰고 남은 돈 ' + won(m.income - m.fixed - m.variable) + '보다 저축을 ' + won(m.saving) + ' 해서 모자라요. 통장에 원래 있던 돈이나 다음 달 카드값으로 메워져요.' : '') +
+    '</div><div style="height:14px"></div>';
   var salaryTxt = m.incomeTx.length ? m.incomeTx.slice().sort(function (a, b) { return b.amount - a.amount; }).slice(0, 3).map(function (t) { return esc(t.merchant) + ' ' + md(t.d); }).join(', ') : '아직 안 들어왔어요';
   var line = function (sign, label, v, sub, key, strong, txs, extra, mode) {
     var open = !!S.exp[key];
     return '<div class="row clickable' + (open ? ' open' : '') + '" data-exp="' + key + '"><div class="grow"><div class="t" style="font-weight:' + (strong ? 800 : 600) + '">' + label + (txs ? '<span class="chev-s">▾</span>' : '') + '</div><div class="s">' + sub + '</div></div>' +
-      '<div class="v" style="font-size:' + (strong ? 20 : 16) + 'px">' + sign + won(v) + '</div></div>' + (txs ? expList(key, txs, extra, mode) : '');
+      '<div class="v' + (sign === '' ? ' amt-plus' : '') + '" style="font-size:' + (strong ? 20 : 16) + 'px">' + (sign ? '-' : '') + won(v) + '</div></div>' + (txs ? expList(key, txs, extra, mode) : '');
   };
   h += line('', '들어온 돈 (이번 달 자금)', m.income, salaryTxt, 'h:income', false, m.incomeTx);
   var sIn = m.savingTx.filter(function (t) { return savingSign(t)[0] > 0; }).reduce(function (a, t) { return a + t.amount; }, 0);
@@ -675,19 +721,14 @@ function renderHome() {
   var dueHtml = dueFixed.length ? '<div class="label" style="padding-top:8px">아직 안 나간 고정지출</div>' + dueFixed.map(function (p) { return upRow({ date: p.date, name: p.name, amount: p.amount, icon: CAT_ICON[p.category] || '🔁', sub: p.category, paid: false }); }).join('') + '<div class="label" style="padding-top:8px">이미 나간 것</div>' : '';
   h += line('− ', '고정지출', m.fixed, (m.fixedTx.length ? m.fixedTx.slice(0, 3).map(function (t) { return esc(t.merchant); }).join(', ') + (m.fixedTx.length > 3 ? ' 외 ' + (m.fixedTx.length - 3) + '건' : '') : '아직 없어요') + (dueSum ? ' · <b>' + manW(dueSum) + ' 더 나갈 예정</b>' : ''), 'h:fixed', false, m.fixedTx, dueHtml);
   h += line('− ', '생활비 (그때그때 쓴 돈)', m.variable, m.variableTx.length + '건 · 지난달 같은 기간 ' + manW(prevSame.variable), 'h:living', false, m.variableTx);
-  var afterLiving = m.income - m.fixed - m.variable;
-  h += '<div class="row"><div class="grow"><div class="t" style="font-weight:800">= 남은 돈</div><div class="s">' +
-    (left >= 0
-      ? (dueSum ? '아직 나갈 고정지출 ' + manW(dueSum) + '까지 빼면 <b>' + won(left - dueSum) + '</b>' : '이번 달 자금에서 아직 안 쓴 돈')
-      : '쓰고 남은 돈 <b>' + won(afterLiving) + '</b>보다 <b>' + won(m.saving) + '</b>을 저축해서 모자라요. 모자란 만큼은 통장에 원래 있던 돈이나 다음 달 카드값으로 메워져요.') +
-    '</div></div><div class="v" style="font-size:20px;' + (left < 0 ? 'color:var(--bad)' : '') + '">' + (left < 0 ? '−' : '') + won(Math.abs(left)) + '</div></div>';
+
   h += '<div class="note">내 통장끼리 옮긴 돈 · 카드값 출금 · 법인카드 · 개인 용돈 카드는 빼고 계산해요.</div></section>';
 
   // ② 저축 목표
   var g = goalProgress(ym);
   if (g && S.who === '전체') {
     var pct = g.sum / g.goal, daysLeft = cur ? cycleDays(ym) - dayN + 1 : 0;
-    h += '<section class="card"><h2>🐷 ' + esc(g.name) + ' 목표 <small>월 ' + manW(g.goal) + '</small></h2>' +
+    h += '<section class="card"><h2>' + esc(g.name) + ' 목표 <small>월 ' + manW(g.goal) + '</small></h2>' +
       '<div class="bar-top"><span>' + won(g.sum) + ' 모음</span><b>' + Math.round(pct * 100) + '%</b></div>' +
       '<div class="meter ' + (pct >= 1 ? '' : cur && pct < dayN / cycleDays(ym) - 0.15 ? 'warn' : '') + '"><i style="width:' + Math.min(100, Math.max(0, pct) * 100) + '%"></i></div>' +
       '<div class="meta-row"><span>' + (pct >= 1 ? '<span class="status ok">✓ 이번 달 목표 달성!</span>' : manW(g.goal - g.sum) + ' 더 모으면 달성') + '</span><span>' + (cur && pct < 1 ? daysLeft + '일 남음' : '') + '</span></div>' +
@@ -698,7 +739,7 @@ function renderHome() {
   // ③ 통장 잔액
   var accts = S.data.accounts || [];
   if (accts.length) {
-    h += '<section class="card"><h2>🏦 통장 잔액 <small>지금 얼마 있나</small></h2>' + accts.map(function (a) {
+    h += '<section class="card"><h2>통장 잔액</h2>' + accts.map(function (a) {
       var b = acctBalance(a);
       var icon = a.kind === 'saving' ? '🐷' : a.kind === 'private' ? '🔒' : '🏦';
       var sub = b ? (b.kind === '문자' ? '은행 문자 잔액 ' + md(b.at) + ' ' + hhmm(b.at) : '직접 입력 ' + md(b.at)) + (b.estimated && b.kind === '문자' ? ' 이후 입출금 반영' : b.estimated ? ' + 이후 입출금 반영(추정)' : '') : '잔액 정보가 없어요';
@@ -711,7 +752,7 @@ function renderHome() {
 
   // ④ 곧 나갈 돈
   var up = upcomingItems(14);
-  h += '<section class="card"><h2>📅 곧 나갈 돈 <small>2주 안 · ' + manW(up.filter(function (u) { return !u.paid; }).reduce(function (s2, u) { return s2 + (u.amount || 0); }, 0)) + '</small></h2>' +
+  h += '<section class="card"><h2>곧 나갈 돈 <small>2주 안 · ' + manW(up.filter(function (u) { return !u.paid; }).reduce(function (s2, u) { return s2 + (u.amount || 0); }, 0)) + '</small></h2>' +
     (up.length ? up.map(upRow).join('') : '<div class="empty">2주 안에 예정된 돈이 없어요</div>') +
     '<div class="note">카드사 「결제예정금액」 문자, 자동납부 예정 알림, 매달 나가는 돈, 구독을 모았어요.</div></section>';
 
@@ -732,7 +773,7 @@ function renderHome() {
 
   // ⑦ 어디에 썼나
   var cats = Object.keys(m.byCat).filter(function (k) { return m.byCat[k] > 0; }).sort(function (a, b) { return m.byCat[b] - m.byCat[a]; });
-  h += '<section class="card"><h2>어디에 썼나 <small>누르면 내역이 펼쳐져요</small></h2>' +
+  h += '<section class="card"><h2>어디에 썼나</h2>' +
     (cats.length ? cats.map(function (c) {
       var key = 'c:' + c;
       return catBar(c, m.byCat[c], m.byCat[cats[0]], m.spend, 0).replace('class="bar-row"', 'class="bar-row' + (S.exp[key] ? ' open' : '') + '"').replace('data-cat="' + esc(c) + '"', 'data-exp="' + esc(key) + '"') +
@@ -995,30 +1036,36 @@ function privBtn(name) {
 }
 
 /* ── 내역 ── */
-function txRow(t, mode, grouped) {
-  var cls = t.type === '수입' ? (t.k === 'move' ? 'muted' : 'in') : t.type === '취소' ? 'cancel' : (t.k === 'move' || t.k === 'cardbill' || t.k === 'excluded' || t.k === 'private') ? 'muted' : '';
-  var tag = { move: '통장끼리 이동', cardbill: '카드값', excluded: '가계 제외', private: '🔒 나만' }[t.k];
-  var title = txTitle(t);
-  var sender = '';
+function txRow(t, mode, grouped, dateLabel) {
+  var title = txTitle(t), sender = '';
   if (grouped) {
-    // 묶음 안에서는 모든 줄을 「→ 돈이 간 곳」 한 가지 방식으로
     if (t.type === '수입') {
       var from = title.indexOf(' → ') > 0 ? title.split(' → ')[0] : t.merchant;
       title = '→ ' + (alias(t.account) || '내 통장');
-      if (from && from !== srcAcct(t)) sender = '보낸 곳: ' + from;
-    } else {
-      title = '→ ' + (title.indexOf(' → ') > 0 ? title.split(' → ').slice(1).join(' → ') : title.replace(/^→\s*/, ''));
-    }
+      if (from && from !== srcAcct(t)) sender = from + '에서';
+    } else title = '→ ' + (title.indexOf(' → ') > 0 ? title.split(' → ').slice(1).join(' → ') : title.replace(/^→\s*/, ''));
   }
-  var memoShown = t.memo && title.indexOf(t.memo.split(' (')[0].replace(/^[→←]\s*/, '')) < 0 ? t.memo : '';
-  if (grouped && /^←/.test(memoShown)) memoShown = '';
-  var sub = (t.d.getMonth() + 1) + '/' + t.d.getDate() + ' ' + hhmm(t.d) + (grouped ? '' : ' · ' + esc(alias(t.account) || t.source)) + ' · ' + esc(t.who) + (sender ? ' · ' + esc(sender) : '') + (memoShown ? '<br>' + esc(memoShown) : '');
-  var amt, note = '';
-  if (mode === 'saving') { var sg = savingSign(t); amt = (sg[0] > 0 ? '+' : '−') + won(t.amount); cls = sg[0] > 0 ? 'in' : ''; note = sg[1]; }
-  else amt = (t.type === '수입' ? '+' : t.type === '취소' ? '' : '-') + won(t.amount);
-  return '<div class="tx" data-id="' + esc(t.id) + '"><div class="badge">' + (CAT_ICON[t.category] || '•') + '</div><div class="mid"><div class="m">' + esc(title) + '</div>' +
-    '<div class="s"><span class="pill' + (t.category === '미분류' ? ' un' : '') + '">' + esc(t.category) + '</span>' + (tag ? '<span class="pill">' + tag + '</span>' : '') + sub + '</div></div>' +
-    '<div class="amt ' + cls + '">' + amt + (note ? '<small>' + note + '</small>' : '') + '</div></div>';
+  var memo = t.memo && !/^[→←]/.test(t.memo) ? t.memo : '';
+  var tag = { move: '통장끼리 이동', cardbill: '카드값', excluded: '가계 제외', private: '🔒 나만' }[t.k];
+  var meta = [hhmm(t.d), t.category === '미분류' ? '<span style="color:var(--accent)">분류하기</span>' : esc(t.category)];
+  if (tag && !(t.k === 'move' && t.category === '내부이동') && !(t.k === 'cardbill' && t.category === '카드대금')) meta.push(tag);
+  if (!grouped) meta.push(esc(alias(t.account) || t.source));
+  if (sender) meta.push(esc(sender));
+  var plus, amtTxt, under = '';
+  if (mode === 'saving') { var sg = savingSign(t); plus = sg[0] > 0; amtTxt = (plus ? '' : '-') + won(t.amount); under = sg[1]; }
+  else { plus = t.type === '수입'; amtTxt = (t.type === '수입' || t.type === '취소' ? '' : '-') + won(t.amount); }
+  var after = S.after && S.after[t.id];
+  if (!under && after != null) under = won(after);
+  var muted = t.k === 'move' || t.k === 'cardbill' || t.k === 'excluded' || t.type === '취소';
+  return '<div class="bank-row" data-id="' + esc(t.id) + '"><div class="dt">' + (dateLabel || '') + '</div>' +
+    '<div><div class="nm">' + esc(title) + '</div><div class="tm">' + meta.join(' · ') + (memo ? '<br>' + esc(memo) : '') + '</div></div>' +
+    '<div><div class="am' + (plus ? ' plus' : '') + '"' + (muted ? ' style="color:var(--text-3)' + (t.type === '취소' ? ';text-decoration:line-through' : '') + '"' : '') + '>' + amtTxt + '</div>' +
+    (under ? '<div class="ab">' + under + '</div>' : '') + '</div></div>';
+}
+/** 날짜가 바뀔 때만 왼쪽에 날짜 표시 */
+function rowsWithDates(list, mode, grouped) {
+  var last = '';
+  return list.map(function (t) { var d = (t.d.getMonth() + 1) + '.' + t.d.getDate(), lab = d !== last ? d : ''; last = d; return txRow(t, mode, grouped, lab); }).join('');
 }
 
 function renderList() {
@@ -1033,21 +1080,14 @@ function renderList() {
     if (q && (t.merchant + ' ' + t.category + ' ' + t.account + ' ' + t.memo + ' ' + t.amount).toLowerCase().indexOf(q) < 0) return false;
     return true;
   }).sort(function (a, b) { return b.d - a.d; });
-  var h = '<input class="search" id="search" placeholder="🔍 가게·카테고리·카드·금액 검색" value="' + esc(S.q) + '">';
-  h += '<div class="chips">' + kinds.map(function (k) { return '<button class="chip' + (S.kindFilter === k[0] ? ' on' : '') + '" data-kind="' + k[0] + '">' + k[1] + '</button>'; }).join('') +
+  var h = '<input class="search" id="search" placeholder="가게·카테고리·카드·금액 검색" value="' + esc(S.q) + '">';
+  h += '<div class="chips" style="padding-top:10px">' + kinds.map(function (k) { return '<button class="chip' + (S.kindFilter === k[0] ? ' on' : '') + '" data-kind="' + k[0] + '">' + k[1] + '</button>'; }).join('') +
     (S.catFilter ? '<button class="chip on" data-clear="cat">' + esc(S.catFilter) + ' ✕</button>' : '') +
     (S.acctFilter ? '<button class="chip on" data-clear="acct">' + esc(S.acctFilter) + ' ✕</button>' : '') + '</div>';
-  var sum = txs.reduce(function (s, t) { return s + (t.type === '수입' ? t.amount : -signed(t)); }, 0);
-  h += '<section class="card"><h2>' + txs.length + '건 <small>합계 ' + (sum >= 0 ? '+' : '') + won(sum) + '</small></h2>';
-  if (!txs.length) return h + '<div class="empty">거래가 없어요</div></section>';
-  var last = '', dayTot = {};
-  txs.forEach(function (t) { var k = t.d.toDateString(); if (t.k === 'spend') dayTot[k] = (dayTot[k] || 0) + signed(t); });
-  txs.forEach(function (t) {
-    var k = t.d.toDateString();
-    if (k !== last) { h += '<div class="day"><span>' + (t.d.getMonth() + 1) + '월 ' + t.d.getDate() + '일 (' + WK[t.d.getDay()] + ')</span><span>' + (dayTot[k] ? '지출 ' + won(dayTot[k]) : '') + '</span></div>'; last = k; }
-    h += txRow(t);
-  });
-  return h + '</section>';
+  var sum = txs.reduce(function (s2, t) { return s2 + (t.type === '수입' ? t.amount : -signed(t)); }, 0);
+  h += '<div class="list-wrap"><div class="meta-row" style="font-size:13px;padding:10px 0"><span>' + txs.length + '건</span><span>합계 ' + (sum >= 0 ? '+' : '-') + won(Math.abs(sum)) + '</span></div>';
+  if (!txs.length) return h + '<div class="empty">거래가 없어요</div></div>';
+  return h + rowsWithDates(txs) + '</div>';
 }
 
 /* ───── 편집 시트 ───── */
