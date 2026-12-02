@@ -737,9 +737,13 @@ function expList(key, txs, extra, mode) {
   var val = function (t) { return mode === 'saving' ? savingSign(t)[0] * t.amount : (t.type === '수입' ? t.amount : -signed(t)); };
   order.sort(function (a, b) { return groups[b].length - groups[a].length; });
   var body = order.map(function (g) {
-    var list = groups[g], sum = list.reduce(function (a, t) { return a + val(t); }, 0);
+    var all0 = groups[g], sum = all0.reduce(function (a, t) { return a + val(t); }, 0);
+    // 저축 목록: 저축통장에서 바로 낸 지출(예: 월세)은 고정지출에 이미 있으니 줄로는 빼고 제목에만 표시
+    var hidden = mode === 'saving' ? all0.filter(function (t) { return t.k === 'spend'; }) : [];
+    var list = all0.filter(function (t) { return hidden.indexOf(t) < 0; });
+    var note = hidden.length ? ' · ' + hidden.map(function (t) { return esc(t.merchant) + ' ' + manW(t.amount); }).join(', ') + ' 포함' : '';
     var all = S.exp[key + '|' + g] === 'all', shown = all ? list : list.slice(0, 6);
-    return '<div class="grp"><span>' + esc(g) + '<small>' + list.length + '건</small></span><span>' + (sum >= 0 ? '+' : '−') + won(Math.abs(sum)) + '</span></div>' +
+    return '<div class="grp"><span>' + esc(g) + '<small>' + list.length + '건' + note + '</small></span><span>' + (sum >= 0 ? '+' : '−') + won(Math.abs(sum)) + '</span></div>' +
       rowsWithDates(shown, mode, true, g) +
       (list.length > shown.length ? '<a href="#" class="exp-more" data-expall="' + esc(key + '|' + g) + '">' + (list.length - shown.length) + '건 더 보기</a>' : '');
   }).join('');
