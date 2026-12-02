@@ -146,9 +146,9 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
 .amt.cancel { color: var(--text-3); text-decoration: line-through; }
 .fab { position: fixed; right: max(16px, calc(50% - 364px)); bottom: calc(20px + env(safe-area-inset-bottom)); width: 56px; height: 56px;
   border-radius: 18px; border: 0; background: var(--text); color: var(--bg); font-size: 28px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.18); z-index: 10; }
-.sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; z-index: 20; }
+.sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; z-index: 26; }
 .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 760px; margin: 0 auto; background: var(--surface);
-  border-radius: 20px 20px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); z-index: 21; transform: translateY(110%); transition: transform .2s ease; max-height: 90vh; overflow-y: auto; }
+  border-radius: 20px 20px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); z-index: 27; transform: translateY(110%); transition: transform .2s ease; max-height: 90vh; overflow-y: auto; }
 .sheet.open { transform: none; }
 .sheet h3 { margin: 0 0 4px; font-size: 18px; word-break: break-all; }
 .field { margin-top: 12px; }
@@ -179,6 +179,23 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
 .exp .tx { padding: 8px 0; }
 .exp .tx .badge { background: var(--surface); }
 .exp .empty { padding: 12px 0; }
+.bank { position: fixed; inset: 0; z-index: 25; background: var(--surface); overflow-y: auto; display: none; }
+.bank.open { display: block; }
+.bank-top { position: sticky; top: 0; background: var(--surface); display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px; font-size: 17px; font-weight: 600; z-index: 1; }
+.bank-top button { border: 0; background: none; font-size: 24px; width: 44px; height: 44px; cursor: pointer; color: var(--text); }
+.bank-head { padding: 22px 20px 26px; }
+.bank-no { font-size: 13px; color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
+.bank-bal { font-size: 30px; font-weight: 800; margin-top: 6px; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+.bank-note { font-size: 12px; color: var(--text-3); margin-top: 6px; }
+.bank-bar { height: 10px; background: var(--surface-2); }
+.bank-list { padding: 8px 20px 40px; }
+.bank-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; padding: 14px 0; cursor: pointer; }
+.bank-row .dt { font-size: 13px; color: var(--text-2); padding-top: 2px; }
+.bank-row .nm { font-size: 16px; font-weight: 500; word-break: break-all; }
+.bank-row .tm { font-size: 13px; color: var(--text-3); margin-top: 3px; }
+.bank-row .am { text-align: right; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bank-row .am.plus { color: var(--accent); }
+.bank-row .ab { text-align: right; font-size: 13px; color: var(--text-3); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .grp { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; font-weight: 700; padding: 12px 0 2px; border-top: 1px solid var(--line); }
 .grp:first-child { border-top: 0; }
 .grp small { font-weight: 500; color: var(--text-2); margin-left: 4px; }
@@ -211,6 +228,7 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
 </main>
 
 <button class="fab" id="fab" aria-label="직접 입력">+</button>
+<div class="bank" id="bank"></div>
 <div class="sheet-bg" id="sheetBg"></div>
 <div class="sheet" id="sheet"></div>
 <div class="tip" id="tip"></div>
@@ -475,6 +493,63 @@ function render() {
 
 /* ── 통장 잔액 · 저축 목표 · 곧 나갈 돈 ── */
 function acctRe(a) { try { return new RegExp(a.match); } catch (e) { return /$^/; } }
+/** 이 거래가 그 통장 잔액에 주는 영향 (+들어옴 / −나감 / 0 상관없음) */
+function acctEffect(a, t, re) {
+  re = re || acctRe(a);
+  var txt = (t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '');
+  if (re.test(t.account)) return t.type === '수입' ? t.amount : -signed(t);
+  if (t.type === '지출' && !isCardAcct(t.account) && re.test(txt)) return t.amount;          // 다른 통장에서 이 통장으로 보냄
+  if (t.type === '수입' && /^←/.test(t.memo || '') && re.test(t.memo)) return -t.amount;    // 이 통장에서 꺼내 다른 통장으로
+  return 0;
+}
+/** 거래마다 「그 뒤 잔액」 계산 (은행 문자 잔액이 있으면 그 값, 없으면 맞춘 잔액에서 거꾸로) */
+function runningFor(a) {
+  var re = acctRe(a);
+  var list = S.data.txs.map(function (t) { return { t: t, eff: acctEffect(a, t, re) }; }).filter(function (x) { return x.eff !== 0; })
+    .sort(function (x, y) { return x.t.d - y.t.d; });
+  var b = acctBalance(a);
+  if (!b) return { list: list.reverse(), balance: null };
+  var sms = function (x) { return x.t.balance != null && re.test(x.t.account); };
+  var A = b.kind === '문자' ? b.at.getTime() : new Date(S.data.balances[a.name].at).getTime();
+  var V = b.kind === '문자' ? list.filter(function (x) { return sms(x) && x.t.d.getTime() === A; }).map(function (x) { return x.t.balance; })[0] : S.data.balances[a.name].amount;
+  var cur = V;
+  for (var i = list.length - 1; i >= 0; i--) {              // 기준 시각 이전: 거꾸로
+    var x = list[i]; if (x.t.d.getTime() > A) continue;
+    if (sms(x)) cur = x.t.balance;
+    x.after = cur; cur -= x.eff;
+  }
+  var bal = V;
+  list.forEach(function (x) { if (x.t.d.getTime() <= A) return; bal = sms(x) ? x.t.balance : bal + x.eff; x.after = bal; });   // 이후: 앞으로
+  return { list: list.reverse(), balance: b.amount };
+}
+/** 은행 앱처럼 보는 통장 화면 */
+function openBank(name) {
+  var a = (S.data.accounts || []).filter(function (x) { return x.name === name; })[0]; if (!a) return;
+  var r = runningFor(a), re = acctRe(a);
+  var label = (r.list.filter(function (x) { return re.test(x.t.account); })[0] || {}).t;
+  var no = label ? label.account : a.name;
+  var lastDay = '';
+  var rows = r.list.map(function (x) {
+    var t = x.t, day = (t.d.getMonth() + 1) + '.' + t.d.getDate(), showDay = day !== lastDay; lastDay = day;
+    // 상대 이름: 나간 돈은 받은 곳, 들어온 돈은 보낸 곳
+    var title = txTitle(t), nm;
+    if (x.eff < 0) nm = title.indexOf(' → ') > 0 ? title.split(' → ').slice(1).join(' → ') : t.merchant;
+    else nm = re.test(t.account) ? (title.indexOf(' → ') > 0 ? title.split(' → ')[0] : t.merchant) : (alias(t.account) || t.merchant);
+    return '<div class="bank-row" data-id="' + esc(t.id) + '"><div class="dt">' + (showDay ? day : '') + '</div>' +
+      '<div><div class="nm">' + esc(nm) + '</div><div class="tm">' + hhmm(t.d) + (t.memo && !/^[→←]/.test(t.memo) ? ' · ' + esc(t.memo) : '') + '</div></div>' +
+      '<div><div class="am' + (x.eff > 0 ? ' plus' : '') + '">' + (x.eff > 0 ? '' : '-') + won(Math.abs(x.eff)) + '</div>' +
+      (x.after != null ? '<div class="ab">' + won(x.after) + '</div>' : '') + '</div></div>';
+  }).join('');
+  $('bank').innerHTML = '<div class="bank-top"><button data-bankclose="1" aria-label="뒤로">←</button><span>' + esc(a.name) + '</span></div>' +
+    '<div class="bank-head"><div class="bank-no">' + esc(no) + '</div><div class="bank-bal">' + (r.balance != null ? won(r.balance) : '잔액 정보 없음') + '</div>' +
+    '<div class="bank-note">' + (r.balance != null ? '' : '「잔액 입력」을 하면 거래마다 잔액이 계산돼요') + '</div></div><div class="bank-bar"></div>' +
+    '<div class="bank-list">' + (rows || '<div class="empty">아직 기록이 없어요</div>') + '</div>';
+  $('bank').classList.add('open'); $('bank').scrollTop = 0;
+  try { history.pushState({ bank: 1 }, ''); } catch (e) {}
+}
+function closeBank() { $('bank').classList.remove('open'); }
+window.addEventListener('popstate', function () { if ($('bank').classList.contains('open')) closeBank(); });
+
 function acctBalance(a) {
   var re = acctRe(a), txs = S.data.txs;
   var sms = txs.filter(function (t) { return re.test(t.account) && t.balance != null; }).sort(function (x, y) { return y.d - x.d; })[0];
@@ -486,8 +561,7 @@ function acctBalance(a) {
   var after = 0;
   txs.forEach(function (t) {
     if (t.d <= at) return;
-    if (re.test(t.account)) { base += t.type === '수입' ? t.amount : -signed(t); after++; }
-    else if (t.type === '지출' && re.test((t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '')) && !isCardAcct(t.account)) { base += t.amount; after++; }
+    var ef = acctEffect(a, t, re); if (ef) { base += ef; after++; }
   });
   return { amount: base, at: at, kind: kind, estimated: after > 0 || kind === '직접 입력' };
 }
@@ -617,8 +691,8 @@ function renderHome() {
       var sub = b ? (b.kind === '문자' ? '은행 문자 잔액 ' + md(b.at) + ' ' + hhmm(b.at) : '직접 입력 ' + md(b.at)) + (b.estimated && b.kind === '문자' ? ' 이후 입출금 반영' : b.estimated ? ' + 이후 입출금 반영(추정)' : '') : '잔액 정보가 없어요';
       var re = acctRe(a), key = 'b:' + a.name;
       var atx = S.data.txs.filter(function (t) { return re.test(t.account) || (t.type === '지출' && re.test((t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '')) && !isCardAcct(t.account)); });
-      return '<div class="row clickable' + (S.exp[key] ? ' open' : '') + '" data-exp="' + esc(key) + '"><div class="badge">' + icon + '</div><div class="grow"><div class="t">' + esc(a.name) + '<span class="chev-s">▾</span></div><div class="s">' + sub + '</div></div>' +
-        '<div class="v">' + (b ? won(b.amount) : '') + '<small><button class="btn small" data-balance="' + esc(a.name) + '">' + (b ? '잔액 맞추기' : '잔액 입력') + '</button></small></div></div>' + expList(key, atx);
+      return '<div class="row clickable" data-bank="' + esc(a.name) + '"><div class="badge">' + icon + '</div><div class="grow"><div class="t">' + esc(a.name) + ' ›</div><div class="s">' + sub + '</div></div>' +
+        '<div class="v">' + (b ? won(b.amount) : '') + '<small><button class="btn small" data-balance="' + esc(a.name) + '">' + (b ? '잔액 맞추기' : '잔액 입력') + '</button></small></div></div>';
     }).join('') + '<div class="note">문자로 잔액이 오는 통장은 자동이에요. 애큐온·적금처럼 잔액이 안 오는 통장은 한 번만 「잔액 입력」 하면 그 뒤 입출금으로 계속 계산해요.</div></section>';
   }
 
@@ -1070,6 +1144,10 @@ function openSettings() {
 
 /* ───── 이벤트 ───── */
 document.addEventListener('click', async function (e) {
+  if (e.target.closest('[data-bankclose]')) { try { history.back(); } catch (x) {} closeBank(); return; }
+  var bk = e.target.closest('[data-bank]');
+  if (bk && !e.target.closest('[data-balance]')) { openBank(bk.dataset.bank); return; }
+  if (e.target.closest('.bank-row')) { openEdit(e.target.closest('.bank-row').dataset.id); return; }
   if (e.target.closest('[data-balance]')) { /* 잔액 버튼은 펼치기와 별개 */ }
   else {
     var ex = e.target.closest('[data-exp],[data-expall]');
