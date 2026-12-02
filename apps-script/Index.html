@@ -708,6 +708,21 @@ function expList(key, txs, extra, mode) {
   return '<div class="exp">' + (extra || '') + (body || (extra ? '' : '<div class="empty">내역이 없어요</div>')) + '</div>';
 }
 
+/** 이번 달 시작 시점의 생활 통장 잔액 (지난달에서 넘어온 돈) */
+function carryOver(ym) {
+  var start = cycleRange(ym)[0], parts = [], sum = 0;
+  (S.data.accounts || []).filter(function (a) { return a.kind === 'main'; }).forEach(function (a) {
+    var r = runningFor(a), list = r.list.slice().sort(function (x, y) { return x.t.d - y.t.d; });
+    if (r.balance == null || !list.length) return;
+    var before = list.filter(function (x) { return x.t.d < start && x.after != null; }).pop();
+    var firstIn = list.filter(function (x) { return x.t.d >= start && x.after != null; })[0];
+    var v = before ? before.after : firstIn ? firstIn.after - firstIn.eff : null;
+    if (v == null) return;
+    sum += v; parts.push({ name: a.name, amount: v });
+  });
+  return { sum: sum, parts: parts };
+}
+
 function renderHome() {
   var ym = S.ym, now = new Date(), cur = curCycle() === ym, dayN = cur ? dayIdx(now, ym) : cycleDays(ym);
   var m = summarize(ym), prevSame = summarize(prevYm(ym), dayN);
@@ -715,7 +730,9 @@ function renderHome() {
   var who = S.who === '전체' ? '우리집' : esc(S.who);
 
   // ① 이번 달 살림: 자금 → 저축 → 생활비 → 남은 돈
-  var left0 = m.income - m.saving - m.spend;
+  var carry = S.who === '전체' ? carryOver(ym) : { sum: 0, parts: [] };
+  var left0 = carry.sum + m.income - m.saving - m.spend;
+  left = left0;
   var h = '<section class="card"><div class="hero-label">' + who + ' ' + ymLabel(ym) + ' 살림 · ' + cycleLabel(ym) + '</div>' +
     '<div class="hero-big"' + (left0 < 0 ? ' style="color:var(--bad)"' : '') + '>' + (left0 < 0 ? '-' : '') + won(Math.abs(left0)) + '</div>' +
     '<div class="hero-note">이번 달 남은 돈</div><div style="height:10px"></div>';
@@ -725,6 +742,9 @@ function renderHome() {
     return '<div class="row clickable' + (open ? ' open' : '') + '" data-exp="' + key + '"><div class="grow"><div class="t" style="font-weight:' + (strong ? 800 : 600) + '">' + label + (txs ? '<span class="chev-s">▾</span>' : '') + '</div><div class="s">' + sub + '</div></div>' +
       '<div class="v' + (sign === '' ? ' amt-plus' : '') + '" style="font-size:' + (strong ? 20 : 16) + 'px">' + (sign ? '-' : '') + won(v) + '</div></div>' + (txs ? expList(key, txs, extra, mode) : '');
   };
+  if (carry.parts.length) {
+    h += '<div class="row"><div class="grow"><div class="t">지난달에서 넘어온 돈</div><div class="s">' + carry.parts.map(function (p) { return esc(p.name) + ' ' + manW(p.amount); }).join(' · ') + ' (' + md(cycleRange(ym)[0]) + ' 잔액)</div></div><div class="v amt-plus">' + won(carry.sum) + '</div></div>';
+  }
   h += line('', '들어온 돈', m.income, '', 'h:income', false, m.incomeTx);
   var sIn = m.savingTx.filter(function (t) { return savingSign(t)[0] > 0; }).reduce(function (a, t) { return a + t.amount; }, 0);
   h += line('− ', '저축', m.saving, '', 'h:saving', false, m.savingTx, '', 'saving');
