@@ -201,6 +201,8 @@ function parseMessage(text, opts) {
   var t = normalizeText_(raw);
   if (!t) return null;
   if (/(인증번호|승인번호\s*\d{6}\s*입력|광고|\(광고\)|무료수신거부|대출\s*가능|한도\s*조회)/.test(t) && !/승인\s+[\d,]+원/.test(t)) return null;
+  // 카드사의 「결제대금이 출금되었습니다」는 통장 출금 문자와 같은 돈 → 거래로 넣지 않음
+  if (/결제\s*대금[^\n]{0,30}(출금|결제)\s*(되었|됐|완료)|결제일\s*출금\s*내역/.test(t)) return null;
   // "결제예정금액", "출금할 예정이에요" 같은 예고 알림은 실제 거래가 아님
   if (/예정\s*(금액|이에요|입니다|돼요|일)|할\s*예정|될\s*예정|결제일을 알려/.test(t) && !/승인|완료|됐어요|되었습니다/.test(t)) return null;
   t = t.normalize ? t.normalize('NFKC') : t;
