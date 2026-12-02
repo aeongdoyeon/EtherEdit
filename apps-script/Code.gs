@@ -668,7 +668,8 @@ function linkTransfer_(sh, rows, idx) {
     var inn = a[COL['구분']] === '지출' ? { r: b, i: i } : { r: a, i: idx };
     var outPriv = !!privateOwner_(out.r[COL['결제수단']], c), inPriv = !!privateOwner_(inn.r[COL['결제수단']], c);
     var catOut = '내부이동', catIn = '내부이동';
-    if (isSavingsAcct_(inn.r[COL['결제수단']], c)) catIn = '저축/투자';
+    if (isSavingsAcct_(inn.r[COL['결제수단']], c) && !isSavingsAcct_(out.r[COL['결제수단']], c)) catIn = '저축/투자';
+    else if (isSavingsAcct_(out.r[COL['결제수단']], c) && !isSavingsAcct_(inn.r[COL['결제수단']], c)) catIn = '저축인출';   // 저축통장에서 꺼내 씀
     else if (inPriv && !outPriv) catOut = '용돈/기타';
     else if (outPriv && !inPriv) catIn = '기타수입';
     var pair = String(out.r[COL['ID']]) + '↔' + String(inn.r[COL['ID']]);
@@ -712,7 +713,7 @@ function relinkAll_() {
   // 저축으로 보냈던 돈이 같은 통장으로 다시 들어오면(해지·인출) 「저축인출」
   for (var j = 0; j < rows.length; j++) {
     var r = rows[j];
-    if (r[COL['구분']] !== '수입' || r[COL['수정됨']] === 'Y' || r[COL['카테고리']] === '저축인출' || r[COL['카테고리']] === '월급') continue;
+    if (r[COL['구분']] !== '수입' || r[COL['수정됨']] === 'Y' || r[COL['연결']] || r[COL['카테고리']] === '저축인출' || r[COL['카테고리']] === '월급') continue;
     for (var k = rows.length - 1; k >= 0; k--) {
       var o = rows[k];
       if (o[COL['구분']] === '지출' && o[COL['카테고리']] === '저축/투자' && Number(o[COL['금액']]) === Number(r[COL['금액']]) &&

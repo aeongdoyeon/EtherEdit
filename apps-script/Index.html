@@ -300,7 +300,8 @@ async function load(silent) {
   if (!silent) setSync('busy', '동기화 중');
   try {
     S.data = await call('apiLoad');
-    S.data.txs.forEach(function (t) { t.d = new Date(t.date); t.k = kindOf(t); });
+    S.byId = {};
+    S.data.txs.forEach(function (t) { t.d = new Date(t.date); t.k = kindOf(t); S.byId[String(t.id)] = t; });
     S.version = S.data.version;
     if (!S.ym) S.ym = curCycle();
     S.recurring = detectRecurring();
@@ -332,9 +333,21 @@ function isSavingsAcctC(a) {
 }
 function isOwnName(m) { return (S.data.ownNames || []).some(function (n) { return n && String(m).indexOf(n) >= 0; }) || /^\d{6,}$/.test(String(m)); }
 /** 거래 제목: 이체는 「어디 → 어디」로 */
+function txPartner(t) {
+  if (!t.link || !S.byId || t.link.indexOf('↔') < 0) return null;   // ↩(되돌아온 돈)는 이체 짝이 아님
+  var ids = t.link.split(/[↔↩]/);
+  var other = ids[0] === String(t.id) ? ids[1] : ids[0];
+  return S.byId[other] || null;
+}
 function txTitle(t) {
   var from = alias(t.account) || '';
   var memo = t.memo || '';
+  // 자동으로 짝지어진 이체: 메모 없이도 「보낸 통장 → 받은 통장」
+  var pt = txPartner(t);
+  if (pt && pt.account !== t.account) {
+    var out = t.type === '지출' ? t : pt, inn = t.type === '지출' ? pt : t;
+    return (alias(out.account) || '내 통장') + ' → ' + (alias(inn.account) || '내 통장');
+  }
   if (/^→/.test(memo)) return from + ' ' + memo.split(' (')[0];
   if (/^←/.test(memo)) return memo.replace(/^←\s*/, '').replace(/에서 꺼냄.*/, '') + ' → ' + from;
   if (isOwnName(t.merchant) && from) return t.type === '수입' ? (t.merchant + ' → ' + from) : (from + ' → ' + t.merchant);
