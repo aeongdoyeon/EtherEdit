@@ -823,7 +823,7 @@ function apiLoad(key) {
       merchant: String(r[COL['가맹점']]), category: String(r[COL['카테고리']]), who: String(r[COL['누구']]),
       account: String(r[COL['결제수단']]), source: String(r[COL['출처']]), memo: String(r[COL['메모']]),
       balance: r[COL['잔액']] === '' ? null : Number(r[COL['잔액']]), counterparty: String(r[COL['상대']] || ''),
-      raw: String(r[COL['원문']] || '').slice(0, 160)
+      raw: String(r[COL['원문']] || '').slice(0, 160), link: String(r[COL['연결']] || '')
     };
   });
   var bsh = ss.getSheetByName(SHEET_BUDGET);
