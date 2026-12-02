@@ -283,7 +283,7 @@ var VIEW_KEY = '<?= viewKey ?>';
 var TABS = [['home', '홈'], ['plan', '일정'], ['flow', '돈의 흐름'], ['cat', '카테고리'], ['acct', '카드·계좌'], ['list', '내역']];
 var CAT_ICON = { '식비':'🍚','카페/간식':'☕','장보기':'🛒','편의점':'🏪','온라인쇼핑':'📦','교통':'🚇','자동차':'🚗','주거/공과금':'🏠','통신':'📱','구독':'🔁',
   '의료/건강':'💊','생활/쇼핑':'🧴','문화/여가':'🎬','교육':'📚','경조사/선물':'🎁','보험/금융':'🛡️','용돈/기타':'👛','미분류':'❓',
-  '저축/투자':'🐷','저축인출':'↩️','카드대금':'💳','내부이동':'🔄','월급':'💰','이자/환급':'↩️','기타수입':'➕' };
+  '저축/투자':'🐷','저축인출':'↩️','카드대금':'💳','카드값':'💳','내부이동':'🔄','월급':'💰','이자/환급':'↩️','기타수입':'➕' };
 var FIXED_SPEND = { '보험/금융':1, '주거/공과금':1, '통신':1, '구독':1, '교육':1 };
 function isFixedTx(t) {
   if (FIXED_SPEND[t.category]) return true;
@@ -437,6 +437,8 @@ function savingSign(t) {
   if (t.k === 'spend' && isSavingsAcctC(t.account)) return [-1, '저축통장에서 씀'];
   return [1, t.type === '수입' ? '저축통장에 들어옴' : '저축으로 보냄'];
 }
+/** 신용카드 (체크카드 제외): 쓴 돈은 다음 달 카드값으로 나감 */
+function isCreditAcct(a) { a = String(a || ''); return /카드|VISA|MASTER|AMEX/i.test(a) && !/체크|은행|뱅크/.test(a); }
 function isExcludedAcct(a) {
   var list = S.data.excludedAccounts;
   return list ? list.indexOf(a) >= 0 : /법인/.test(a || '');
@@ -446,6 +448,7 @@ function kindOf(t) {
   if (t.category === '내부이동') return 'move';
   if (t.category === '카드대금') return 'cardbill';
   if (isExcludedAcct(t.account)) return 'excluded';
+  if (t.type !== '수입' && isCreditAcct(t.account)) return 'credit';     // 신용카드 사용 → 다음 달 카드값
   if (t.category === '저축/투자' || t.category === '저축인출') return 'saving';
   if (t.type === '수입') return 'income';
   return 'spend';
@@ -457,7 +460,7 @@ function isCardAcct(a) { return /카드|체크|법인|페이|pay/i.test(a || '')
 function normKey(m) { return String(m || '').replace(/[\s\d\-_.,()·]+$/g, '').replace(/\s+/g, '').slice(0, 12) || m; }
 
 function summarize(ym, uptoDay, ignoreWho) {
-  var r = { variableTx: [], fixed: 0, variable: 0, fixedTx: [], savingTx: [], incomeTx: [], priv: 0, privIn: 0, privTx: [], spend: 0, income: 0, salary: 0, saving: 0, move: 0, cardbill: 0, excluded: 0, byCat: {}, byWho: {}, byDay: {}, byMerchant: {}, byAcct: {}, salaries: [], count: 0, uncategorized: 0 };
+  var r = { credit: 0, creditTx: [], byCard: {}, variableTx: [], fixed: 0, variable: 0, fixedTx: [], savingTx: [], incomeTx: [], priv: 0, privIn: 0, privTx: [], spend: 0, income: 0, salary: 0, saving: 0, move: 0, cardbill: 0, excluded: 0, byCat: {}, byWho: {}, byDay: {}, byMerchant: {}, byAcct: {}, salaries: [], count: 0, uncategorized: 0 };
   S.data.txs.forEach(function (t) {
     if (!inYm(t, ym) || (!ignoreWho && !whoOk(t))) return;
     if (uptoDay && dayIdx(t.d, ym) > uptoDay) return;
@@ -477,7 +480,11 @@ function summarize(ym, uptoDay, ignoreWho) {
         if (t.type === '수입' && t.category === '저축/투자' && !t.link && isSavingsAcctC(t.account)) { r.income += t.amount; r.incomeTx.push(t); }
         break;
       case 'move': if (t.type !== '수입') r.move += t.amount; break;
-      case 'cardbill': r.cardbill += v; break;
+      case 'cardbill':      // 통장에서 카드값이 나간 달의 고정지출
+        r.cardbill += v; r.spend += v; r.fixed += v; r.fixedTx.push(t); r.count++;
+        r.byCat['카드값'] = (r.byCat['카드값'] || 0) + v; break;
+      case 'credit':
+        r.credit += v; r.creditTx.push(t); r.byCard[t.account] = (r.byCard[t.account] || 0) + v; break;
       case 'excluded': r.excluded += v; break;
       default:
         // 저축통장에서 바로 쓴 돈(예: 애큐온 → 월세)은 저축을 그만큼 깎음 (저축+지출 이중계산 방지)
@@ -776,11 +783,15 @@ function renderHome() {
   h += line('', '들어온 돈', m.income, '', 'h:income', false, m.incomeTx);
   var sIn = m.savingTx.filter(function (t) { return savingSign(t)[0] > 0; }).reduce(function (a, t) { return a + t.amount; }, 0);
   h += line('− ', '저축', m.saving, '', 'h:saving', false, m.savingTx, '', 'saving');
-  var dueFixed = cur ? planFor(ym).filter(function (p) { return p.type !== '수입' && !p.paid && p.due && p.category !== '저축/투자' && p.category !== '카드대금'; }) : [];
+  var dueFixed = cur ? planFor(ym).filter(function (p) { return p.type !== '수입' && !p.paid && p.due && p.category !== '저축/투자' && !isCreditAcct(p.account); }) : [];
   var dueSum = dueFixed.reduce(function (s2, p) { return s2 + p.amount; }, 0);
   var dueHtml = dueFixed.length ? '<div class="grp"><span>예정</span></div>' + dueFixed.map(function (p) { return upRow({ date: p.date, name: p.name, amount: p.amount, icon: '', sub: p.category, paid: false }); }).join('') : '';
   h += line('− ', '고정지출', m.fixed, dueSum ? manW(dueSum) + ' 나갈 예정' : '', 'h:fixed', false, m.fixedTx, dueHtml);
   h += line('− ', '생활비', m.variable, '', 'h:living', false, m.variableTx);
+  if (m.credit) {
+    var cardsTxt = Object.keys(m.byCard).sort(function (a, b) { return m.byCard[b] - m.byCard[a]; }).map(function (k) { return esc(alias(k)) + ' ' + manW(m.byCard[k]); }).join(' · ');
+    h += '<div class="row clickable" data-exp="h:credit" style="opacity:.75"><div class="grow"><div class="t">신용카드 사용</div><div class="s">다음 달 카드값으로 나가요 · ' + cardsTxt + '</div></div><div class="v">' + won(m.credit) + '</div></div>' + expList('h:credit', m.creditTx);
+  }
 
   h += '</section>';
 
