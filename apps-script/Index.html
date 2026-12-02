@@ -41,6 +41,7 @@ body { margin: 0; background: var(--bg); color: var(--text);
   -webkit-font-smoothing: antialiased; padding-bottom: 96px; }
 button { font: inherit; color: inherit; }
 .wrap { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+html { scroll-padding-top: 70px; }
 header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0 0; border-bottom: 1px solid var(--line); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .month { display: flex; align-items: center; gap: 2px; font-weight: 800; font-size: 19px; white-space: nowrap; }
@@ -166,6 +167,13 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 40; display: none; max-width: 90vw; }
 .note { font-size: 12px; color: var(--text-3); margin-top: 8px; }
 .hidden { display: none !important; }
+.fold { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 12px; padding: 16px 18px; border: 0; border-radius: 16px;
+  background: var(--surface); font-size: 16px; font-weight: 700; cursor: pointer; text-align: left; }
+.fold small { font-size: 12px; font-weight: 500; color: var(--text-2); margin-left: 6px; }
+.fold .chev { color: var(--text-3); transition: transform .15s; }
+.fold.open .chev { transform: rotate(180deg); }
+.fold-body > .card:first-child { margin-top: 6px; }
+.sec-title { font-size: 13px; font-weight: 700; color: var(--text-2); margin: 22px 4px 0; }
 </style>
 </head>
 <body>
@@ -181,7 +189,7 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
         <button class="icon-btn" id="scan" title="지금 메일 확인" aria-label="지금 메일 확인">↻</button>
         <button class="icon-btn" id="settings" title="설정" aria-label="설정">⚙︎</button></div>
     </div>
-    <nav class="tabs" id="tabs"></nav>
+    <nav class="tabs hidden" id="tabs"></nav>
   </div>
 </header>
 
@@ -213,7 +221,7 @@ function isFixedTx(t) {
   });
 }
 var FIXED_CATS = { '보험/금융':1, '주거/공과금':1, '통신':1, '구독':1, '저축/투자':1, '카드대금':1, '교육':1, '월급':1 };
-var S = { data: null, ym: null, who: '전체', tab: 'home', version: null, q: '', kindFilter: 'all', catFilter: null, acctFilter: null, selDay: null, showTable: {} };
+var S = { open: {}, data: null, ym: null, who: '전체', tab: 'home', version: null, q: '', kindFilter: 'all', catFilter: null, acctFilter: null, selDay: null, showTable: {} };
 try { var saved = localStorage.getItem('ledger.tab'); if (saved) S.tab = saved; } catch (e) {}
 
 /* ───── 서버 호출 ───── */
@@ -407,9 +415,25 @@ function render() {
   $('next').disabled = S.ym >= nextYm(curCycle());
   $('tabs').innerHTML = TABS.map(function (t) { return '<button class="tab' + (S.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('');
   $('whoChips').innerHTML = ['전체', S.data.me, S.data.partner].map(function (w) { return '<button class="chip' + (S.who === w ? ' on' : '') + '" data-who="' + esc(w) + '">' + esc(w) + '</button>'; }).join('');
-  var fn = { home: renderHome, plan: renderPlan, flow: renderFlow, cat: renderCat, acct: renderAcct, list: renderList }[S.tab] || renderHome;
-  $('view').innerHTML = fn();
-  $('fab').classList.toggle('hidden', S.tab !== 'list' && S.tab !== 'home');
+  // 한 페이지: 홈 요약 → (펼쳐 보기) 구독·달력·카드·카테고리·흐름 → 전체 내역
+  var subsHtml = renderSubs();
+  var folds = [
+    ['subs', '📺 구독 관리', subsHtml ? subList().filter(function (x) { return !x.ended; }).length + '개' : '', subsHtml ? function () { return subsHtml; } : null],
+    ['plan', '🗓️ 달력 · 매달 나가는 돈', '', renderPlan],
+    ['acct', '💳 카드·통장별 보기', '', renderAcct],
+    ['cat', '📊 카테고리 3개월 비교', '', renderCat],
+    ['flow', '🔄 돈의 흐름 · 6개월', '', renderFlow]
+  ];
+  var html = renderHome() + '<div class="sec-title">자세히 보기</div>';
+  folds.forEach(function (f) {
+    if (!f[3]) return;
+    var open = !!S.open[f[0]];
+    html += '<button class="fold' + (open ? ' open' : '') + '" id="sec-' + f[0] + '" data-fold="' + f[0] + '"><span>' + f[1] + (f[2] ? '<small>' + f[2] + '</small>' : '') + '</span><span class="chev">▾</span></button>';
+    if (open) html += '<div class="fold-body">' + f[3]() + '</div>';
+  });
+  html += '<div class="sec-title" id="sec-list">📒 전체 내역</div>' + renderList();
+  $('view').innerHTML = html;
+  $('fab').classList.remove('hidden');
 }
 
 /* ── 통장 잔액 · 저축 목표 · 곧 나갈 돈 ── */
@@ -652,8 +676,7 @@ function renderPlan() {
   var plan = planFor(ym), m = summarize(ym), rg = cycleRange(ym);
   var incomeDays = {};
   S.data.txs.forEach(function (t) { if (inYm(t, ym) && whoOk(t) && t.k === 'income') incomeDays[t.d.toDateString()] = (incomeDays[t.d.toDateString()] || 0) + t.amount; });
-  var h = renderSubs();
-  h += '<section class="card"><h2>' + ymLabel(ym) + ' 달력 <small>' + cycleLabel(ym) + ' · 칸을 누르면 그날 내역</small></h2><div class="cal">';
+  var h = '<section class="card"><h2>' + ymLabel(ym) + ' 달력 <small>' + cycleLabel(ym) + ' · 칸을 누르면 그날 내역</small></h2><div class="cal">';
   h += WK.split('').map(function (w) { return '<div class="wd">' + w + '</div>'; }).join('');
   for (var i = 0; i < rg[0].getDay(); i++) h += '<div class="d empty"></div>';
   for (var d = new Date(rg[0]); d < rg[1]; d.setDate(d.getDate() + 1)) {
@@ -949,7 +972,7 @@ function openSettings() {
 
 /* ───── 이벤트 ───── */
 document.addEventListener('click', async function (e) {
-  var el = e.target.closest('[data-fixedadd],[data-fixeddel],[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
+  var el = e.target.closest('[data-fold],[data-fixedadd],[data-fixeddel],[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
   if (!el) return;
   var ds = el.dataset;
   if (ds.pickWho) { el.parentNode.dataset.val = ds.pickWho; el.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('sel', b === el); }); return; }
@@ -973,6 +996,7 @@ document.addEventListener('click', async function (e) {
   }
   if (ds.cat || ds.catLink) { e.preventDefault(); S.catFilter = ds.cat || ds.catLink; S.kindFilter = 'all'; S.acctFilter = null; go('list'); return; }
   if (ds.day) { S.selDay = S.selDay === ds.day ? null : ds.day; render(); return; }
+  if (ds.fold) { S.open[ds.fold] = !S.open[ds.fold]; render(); var fe = $('sec-' + ds.fold); if (fe && S.open[ds.fold]) fe.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if (ds.fixedadd) { openFixedAdd(); return; }
   if (ds.fixeddel) {
     e.preventDefault();
@@ -986,8 +1010,8 @@ document.addEventListener('click', async function (e) {
     if (v0 === null) return;
     setSync('busy', '저장 중'); await call('apiSetBalance', ds.balance, Number(String(v0).replace(/[^\d-]/g, '')) || 0); await load(true); toast(ds.balance + ' 잔액을 맞췄어요'); return;
   }
-  if (ds.kind) { S.kindFilter = ds.kind; render(); return; }
-  if (ds.clear) { if (ds.clear === 'cat') S.catFilter = null; else S.acctFilter = null; render(); return; }
+  if (ds.kind) { S.kindFilter = ds.kind; render(); $('sec-list').scrollIntoView({ block: 'start' }); return; }
+  if (ds.clear) { if (ds.clear === 'cat') S.catFilter = null; else S.acctFilter = null; render(); $('sec-list').scrollIntoView({ block: 'start' }); return; }
   if (ds.table) { S.showTable[ds.table] = !S.showTable[ds.table]; render(); return; }
   if (ds.target) {
     var cur = S.data.budgets['카드:' + ds.target] || '';
@@ -1011,8 +1035,10 @@ document.addEventListener('input', function (e) {
   if (e.target.id === 'search') { S.q = e.target.value; var pos = e.target.selectionStart; render(); var s = $('search'); s.focus(); s.setSelectionRange(pos, pos); }
 });
 function go(tab) {
-  S.tab = tab; try { localStorage.setItem('ledger.tab', tab); } catch (e) {}
-  render(); window.scrollTo(0, 0);
+  if (tab === 'home') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (tab !== 'list') S.open[tab] = true;
+  render();
+  var el = $('sec-' + tab); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 $('prev').onclick = function () { S.ym = prevYm(S.ym); S.selDay = null; render(); };
 $('next').onclick = function () { S.ym = nextYm(S.ym); S.selDay = null; render(); };
