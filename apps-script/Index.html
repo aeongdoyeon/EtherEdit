@@ -696,6 +696,11 @@ function upcomingItems(days) {
       out.push({ date: p.date, name: p.name, amount: p.amount, icon: CAT_ICON[p.category] || '🔁', sub: p.category + ' · 지난달 기준 ' + (p.confidence === '추정' ? '추정' : '매달'), paid: false });
     });
   });
+  cardBills().forEach(function (b) {
+    if (!b.due || ddays(b.due) < 0 || ddays(b.due) > days) return;
+    if (out.some(function (o) { return o.amount === b.amount && Math.abs(o.date - b.due) < 2 * 86400000; })) return;
+    out.push({ date: b.due, name: alias(b.name) + ' 카드값', amount: b.amount, icon: '💳', sub: b.sure ? '청구 확정' : '예상 (지금까지 쓴 금액)', paid: false });
+  });
   subList().forEach(function (sb) {
     if (sb.ended || sb.status !== '활성' || !sb.nextDate) return;
     var dd = ddays(sb.nextDate); if (dd < 0 || dd > days) return;
@@ -739,6 +744,30 @@ function expList(key, txs, extra, mode) {
       (list.length > shown.length ? '<a href="#" class="exp-more" data-expall="' + esc(key + '|' + g) + '">' + (list.length - shown.length) + '건 더 보기</a>' : '');
   }).join('');
   return '<div class="exp">' + (extra || '') + (body || (extra ? '' : '<div class="empty">내역이 없어요</div>')) + '</div>';
+}
+
+/** 신용카드별 다음 결제일·카드값 (결제예정 알림이 있으면 확정, 없으면 지난 결제일 이후 사용액으로 예상) */
+function cardBills() {
+  var today = midnight(new Date()), names = {};
+  S.data.txs.forEach(function (t) { if (t.k === 'credit') names[t.account] = 1; });
+  Object.keys(S.data.cards || {}).forEach(function (n) { names[n] = 1; });
+  var short = function (n) { return String(n).replace(/\(.*\)/, '').replace(/카드$/, ''); };
+  return Object.keys(names).map(function (n) {
+    var cfg = (S.data.cards || {})[n] || {};
+    var notice = (S.data.notices || []).filter(function (x) { return x.kind === '카드대금' && short(x.name) && n.indexOf(short(x.name)) === 0; })
+      .sort(function (a, b) { return new Date(b.dueDate) - new Date(a.dueDate); })[0];
+    var payDay = cfg.payDay || (notice ? new Date(notice.dueDate).getDate() : 0);
+    var due = null, amount = 0, sure = false;
+    if (notice && new Date(notice.dueDate) >= today) { due = new Date(notice.dueDate); amount = notice.amount; sure = true; }
+    else if (payDay) {
+      due = new Date(today.getFullYear(), today.getMonth(), payDay);
+      if (due < today) due = new Date(today.getFullYear(), today.getMonth() + 1, payDay);
+    }
+    var since = due ? new Date(due.getFullYear(), due.getMonth() - 1, due.getDate()) : null;
+    var used = S.data.txs.filter(function (t) { return t.account === n && t.k === 'credit' && (!since || t.d >= since); });
+    if (!sure) amount = used.reduce(function (a, t) { return a + signed(t); }, 0);
+    return { name: n, payDay: payDay, due: due, amount: amount, sure: sure, used: used, cfg: !!cfg.payDay };
+  }).filter(function (b) { return b.amount > 0 || b.cfg; }).sort(function (a, b) { return (a.due || 9e15) - (b.due || 9e15); });
 }
 
 /** 이번 달 시작 시점의 생활 통장 잔액 (지난달에서 넘어온 돈) */
@@ -788,12 +817,20 @@ function renderHome() {
   var dueHtml = dueFixed.length ? '<div class="grp"><span>예정</span></div>' + dueFixed.map(function (p) { return upRow({ date: p.date, name: p.name, amount: p.amount, icon: '', sub: p.category, paid: false }); }).join('') : '';
   h += line('− ', '고정지출', m.fixed, dueSum ? manW(dueSum) + ' 나갈 예정' : '', 'h:fixed', false, m.fixedTx, dueHtml);
   h += line('− ', '생활비', m.variable, '', 'h:living', false, m.variableTx);
-  if (m.credit) {
-    var cardsTxt = Object.keys(m.byCard).sort(function (a, b) { return m.byCard[b] - m.byCard[a]; }).map(function (k) { return esc(alias(k)) + ' ' + manW(m.byCard[k]); }).join(' · ');
-    h += '<div class="row clickable" data-exp="h:credit" style="opacity:.75"><div class="grow"><div class="t">신용카드 사용</div><div class="s">다음 달 카드값으로 나가요 · ' + cardsTxt + '</div></div><div class="v">' + won(m.credit) + '</div></div>' + expList('h:credit', m.creditTx);
-  }
 
   h += '</section>';
+
+  // ①-2 카드값
+  var bills = S.who === '전체' ? cardBills() : [];
+  if (bills.length) {
+    h += '<section class="card"><h2>카드값 <small>' + manW(bills.reduce(function (a, b) { return a + b.amount; }, 0)) + '</small></h2>' + bills.map(function (b) {
+      var key = 'card:' + b.name, dd = b.due ? ddays(b.due) : null;
+      return '<div class="bank-row" data-exp="' + esc(key) + '"><div class="dt">' + (b.due ? (b.due.getMonth() + 1) + '.' + b.due.getDate() : '') + '</div>' +
+        '<div><div class="nm">' + esc(alias(b.name)) + '</div><div class="tm">' + (b.payDay ? '매달 ' + b.payDay + '일 · ' + (b.sure ? '청구 확정' : '지금까지 쓴 금액') : '<span data-cardday="' + esc(b.name) + '" style="color:var(--accent)">결제일 설정</span>') + '</div></div>' +
+        '<div><div class="am">-' + won(b.amount) + '</div><div class="ab">' + (dd == null ? '' : dd === 0 ? '오늘' : 'D-' + dd) + '</div></div></div>' +
+        expList(key, b.used);
+    }).join('') + '</section>';
+  }
 
   // ② 저축 목표
   var g = goalProgress(ym);
@@ -1269,10 +1306,16 @@ function openSettings() {
 
 /* ───── 이벤트 ───── */
 document.addEventListener('click', async function (e) {
+  var cd = e.target.closest('[data-cardday]');
+  if (cd) {
+    var dv = prompt(cd.dataset.cardday + ' 결제일 (매달 며칠?)', '');
+    if (dv === null) return;
+    setSync('busy', '저장 중'); await call('apiSetCard', cd.dataset.cardday, Number(String(dv).replace(/[^\d]/g, '')) || 0); await load(true); toast('결제일을 저장했어요'); return;
+  }
   if (e.target.closest('[data-bankclose]')) { try { history.back(); } catch (x) {} closeBank(); return; }
   var bk = e.target.closest('[data-bank]');
   if (bk && !e.target.closest('[data-balance]')) { openBank(bk.dataset.bank); return; }
-  if (e.target.closest('.bank-row') && e.target.closest('.bank-row').dataset.id) { openEdit(e.target.closest('.bank-row').dataset.id); return; }
+  if (e.target.closest('.bank-row') && e.target.closest('.bank-row').dataset.id && !e.target.closest('[data-exp]')) { openEdit(e.target.closest('.bank-row').dataset.id); return; }
   if (e.target.closest('[data-balance]')) { /* 아래 공통 처리로 */ }
   else {
     var ex = e.target.closest('[data-exp],[data-expall]');
@@ -1386,6 +1429,7 @@ var Demo = (function () {
     apiDelete: function (id) { data.txs = data.txs.filter(function (t) { return t.id !== id; }); v = String(Date.now()); return true; },
     apiSetBudget: function (k, a) { data.budgets[k] = a; v = String(Date.now()); return true; },
     apiSetSettings: function (s) { if (s.cycleStart) data.cycleStart = s.cycleStart; if (s.savingsGoal != null) data.savingsGoal = s.savingsGoal; if (s.ownNames != null) data.ownNames = s.ownNames.split(','); if (s.excludedAccounts) data.excludedAccounts = s.excludedAccounts; if (s.me) data.me = s.me; if (s.partner) data.partner = s.partner; v = String(Date.now()); return true; },
+    apiSetCard: function (n, d) { data.cards = data.cards || {}; data.cards[n] = { payDay: d }; v = String(Date.now()); return true; },
     apiSetFixed: function (l) { data.fixedManual = l; v = String(Date.now()); return true; },
     apiSetBalance: function (n, a) { data.balances = data.balances || {}; data.balances[n] = { amount: a, at: new Date().toISOString() }; v = String(Date.now()); return true; },
     apiSetPrivate: function (a, on) { data.privateAccounts = data.privateAccounts || []; if (on) data.privateAccounts.push(a); else data.privateAccounts = data.privateAccounts.filter(function (x) { return x !== a; }); data.txs.forEach(function (t) { if (t.account === a) t.priv = !!on; }); v = String(Date.now()); return true; },

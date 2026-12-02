@@ -67,7 +67,8 @@ function getConfig_() {
     balances: JSON.parse(p.BALANCES || '{}'),
     fixedManual: JSON.parse(p.FIXED_MANUAL || '[]'),
     // 자동 규칙: [{who:'상대·가맹점에 포함될 글자', amount:금액(0=아무거나), type:'지출', category, name, memo}]
-    smartRules: JSON.parse(p.SMART_RULES || '[]'),        // 직접 등록한 고정지출 [{name, amount, day, account, category, match}]             // 직접 맞춘 잔액 { 이름: {amount, at} }
+    smartRules: JSON.parse(p.SMART_RULES || '[]'),
+    cards: JSON.parse(p.CARDS || '{}'),                 // 신용카드 결제일 { "삼성카드(3682)": {payDay: 13} }        // 직접 등록한 고정지출 [{name, amount, day, account, category, match}]             // 직접 맞춘 잔액 { 이름: {amount, at} }
     ssId: p.SPREADSHEET_ID
   };
 }
@@ -213,6 +214,7 @@ function jsonApi_(prm) {
     }
     case 'add': return apiAdd(k, JSON.parse(prm.tx));
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
+    case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay) };
     case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
     case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
     case 'accounts': {
@@ -851,6 +853,7 @@ function apiLoad(key) {
     subs: viewer.role === 'me' ? readSubs_() : [],
     notices: readNotices_(),
     fixedManual: c.fixedManual,
+    cards: c.cards,
     cycleStart: c.cycleStart, savingsGoal: c.savingsGoal, goalAccount: c.goalAccount,
     accounts: c.accounts.filter(function (a) { return !a.owner || a.owner === viewer.name; }),
     balances: (function () { var b = {}; c.accounts.forEach(function (a) { if ((!a.owner || a.owner === viewer.name) && c.balances[a.name]) b[a.name] = c.balances[a.name]; }); return b; })(),
@@ -963,6 +966,15 @@ function apiSetSettings(key, s) {
   if (s.partner) p.setProperty('PARTNER_NAME', String(s.partner));
   relinkAll_();
   bump_();
+  return true;
+}
+
+/** 신용카드 결제일 저장 */
+function apiSetCard(key, name, payDay) {
+  auth_(key);
+  var m = JSON.parse(props_().getProperty('CARDS') || '{}');
+  if (Number(payDay) > 0) m[name] = { payDay: Math.min(31, Number(payDay)) }; else delete m[name];
+  props_().setProperty('CARDS', JSON.stringify(m)); bump_();
   return true;
 }
 
