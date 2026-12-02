@@ -325,10 +325,35 @@ function daysIn(ym) { return new Date(Math.floor(ym / 100), ym % 100, 0).getDate
 function ymLabel(ym) { return (ym % 100) + '월'; }
 /* 가계부 한 달 = 월급 주기. 시작일이 25일이면 「12월」 = 11/25 ~ 12/24 */
 function cstart() { return (S.data && S.data.cycleStart) || 1; }
-function cycleOf(d) { var ym = ymOf(d); return cstart() > 1 && d.getDate() >= cstart() ? nextYm(ym) : ym; }
-function cycleRange(ym) {
-  var y = Math.floor(ym / 100), m = ym % 100, st = cstart();
-  return st <= 1 ? [new Date(y, m - 1, 1), new Date(y, m, 1)] : [new Date(y, m - 2, st), new Date(y, m - 1, st)];
+/* 가계부 한 달 = 월급 들어온 날부터 다음 월급 전날까지.
+   월급(카테고리 「월급」, 100만원 이상)이 15일 이후에 들어오면 다음 달 자금 → 「12월」은 11/30 월급부터 */
+function salaryStarts() {
+  if (S._salary && S._salaryV === S.version) return S._salary;
+  var map = {}, lastDay = 0;
+  (S.data.txs || []).filter(function (t) { return t.category === '월급' && t.type === '수입' && t.amount >= 1000000; })
+    .sort(function (a, b) { return a.d - b.d; }).forEach(function (t) {
+      var ym = t.d.getDate() >= 15 ? nextYm(ymOf(t.d)) : ymOf(t.d);
+      var day0 = new Date(t.d.getFullYear(), t.d.getMonth(), t.d.getDate());
+      if (!map[ym] || day0 < map[ym]) map[ym] = day0;
+      lastDay = t.d.getDate();
+    });
+  S._salary = { map: map, day: lastDay }; S._salaryV = S.version;
+  return S._salary;
+}
+function startOf(ym) {
+  var sal = salaryStarts();
+  if (sal.map[ym]) return sal.map[ym];
+  var y = Math.floor(ym / 100), m = ym % 100;
+  var d = sal.day || cstart();
+  if (d <= 1) return new Date(y, m - 1, 1);
+  if (d >= 15) return new Date(y, m - 2, Math.min(d, new Date(y, m - 1, 0).getDate()));
+  return new Date(y, m - 1, d);
+}
+function cycleRange(ym) { return [startOf(ym), startOf(nextYm(ym))]; }
+function cycleOf(d) {
+  var ym0 = ymOf(d), c = [prevYm(ym0), ym0, nextYm(ym0)];
+  for (var i = 0; i < c.length; i++) { var r = cycleRange(c[i]); if (d >= r[0] && d < r[1]) return c[i]; }
+  return ym0;
 }
 function cycleLabel(ym) { var r = cycleRange(ym), e = new Date(r[1].getTime() - 86400000); return (r[0].getMonth() + 1) + '/' + r[0].getDate() + '~' + (e.getMonth() + 1) + '/' + e.getDate(); }
 function cycleDays(ym) { var r = cycleRange(ym); return Math.round((r[1] - r[0]) / 86400000); }
@@ -521,7 +546,8 @@ function planFor(ym) {
       if ((t.type === '수입' ? 'in:' : 'out:') + normKey(t.merchant) === r.key) return true;
       return kw && t.type === '지출' && (t.merchant + ' ' + (t.counterparty || '') + ' ' + (t.memo || '')).toLowerCase().indexOf(kw) >= 0;
     });
-    var date = st > 1 && r.day >= st ? new Date(y, m - 2, r.day) : new Date(y, m - 1, Math.min(r.day, daysIn(ym)));
+    var rg0 = cycleRange(ym), cand = [new Date(y, m - 2, r.day), new Date(y, m - 1, Math.min(r.day, daysIn(ym))), new Date(y, m, r.day)];
+    var date = cand.filter(function (c) { return c >= rg0[0] && c < rg0[1]; })[0] || cand[1];
     if (hit.length) date = hit[0].d;
     var amt = hit.length ? hit.reduce(function (s, t) { return s + t.amount; }, 0) : r.amount;
     return Object.assign({}, r, { ym: ym, date: date, day: date.getDate(), amount: amt, paid: hit.length > 0, due: !hit.length && date >= today, late: !hit.length && date < today });
@@ -530,7 +556,7 @@ function planFor(ym) {
 
 function render() {
   var now = new Date();
-  $('monthLabel').innerHTML = (S.ym % 100) + '월 <small style="font-size:12px;font-weight:500;color:var(--text-2)">' + (cstart() > 1 ? cycleLabel(S.ym) : Math.floor(S.ym / 100) + '년') + '</small>';
+  $('monthLabel').innerHTML = (S.ym % 100) + '월 <small style="font-size:12px;font-weight:500;color:var(--text-2)">' + cycleLabel(S.ym) + '</small>';
   $('syncText').title = S.data.viewer === 'shared' ? '공용 보기' : S.data.viewerName + ' 개인 보기';
   $('viewer').textContent = S.data.viewer === 'shared' ? '공용' : '🔒 ' + S.data.viewerName;
   $('next').disabled = S.ym >= nextYm(curCycle());
@@ -711,7 +737,9 @@ function expList(key, txs, extra, mode) {
 /** 이번 달 시작 시점의 생활 통장 잔액 (지난달에서 넘어온 돈) */
 function carryOver(ym) {
   var start = cycleRange(ym)[0], parts = [], sum = 0;
-  (S.data.accounts || []).filter(function (a) { return a.kind === 'main'; }).forEach(function (a) {
+  // 월급이 들어오는 통장만 (예: 월급통장)
+  var salTx = (S.data.txs || []).filter(function (t) { return t.category === '월급' && t.type === '수입'; });
+  (S.data.accounts || []).filter(function (a) { var re = acctRe(a); return salTx.some(function (t) { return re.test(t.account); }); }).forEach(function (a) {
     var r = runningFor(a), list = r.list.slice().sort(function (x, y) { return x.t.d - y.t.d; });
     if (r.balance == null || !list.length) return;
     var before = list.filter(function (x) { return x.t.d < start && x.after != null; }).pop();
@@ -743,7 +771,7 @@ function renderHome() {
       '<div class="v' + (sign === '' ? ' amt-plus' : '') + '" style="font-size:' + (strong ? 20 : 16) + 'px">' + (sign ? '-' : '') + won(v) + '</div></div>' + (txs ? expList(key, txs, extra, mode) : '');
   };
   if (carry.parts.length) {
-    h += '<div class="row"><div class="grow"><div class="t">지난달에서 넘어온 돈</div><div class="s">' + carry.parts.map(function (p) { return esc(p.name) + ' ' + manW(p.amount); }).join(' · ') + ' (' + md(cycleRange(ym)[0]) + ' 잔액)</div></div><div class="v amt-plus">' + won(carry.sum) + '</div></div>';
+    h += '<div class="row"><div class="grow"><div class="t">지난달에서 넘어온 돈</div><div class="s">' + carry.parts.map(function (p) { return esc(p.name); }).join(' · ') + ' 월급 전 잔액</div></div><div class="v amt-plus">' + won(carry.sum) + '</div></div>';
   }
   h += line('', '들어온 돈', m.income, '', 'h:income', false, m.incomeTx);
   var sIn = m.savingTx.filter(function (t) { return savingSign(t)[0] > 0; }).reduce(function (a, t) { return a + t.amount; }, 0);
