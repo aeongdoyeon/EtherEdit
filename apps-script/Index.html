@@ -85,8 +85,8 @@ header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 1
 .row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .row:first-of-type { border-top: 0; padding-top: 0; }
 .row .grow { flex: 1; min-width: 0; }
-.row .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row .s { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .t { font-weight: 600; line-height: 1.35; }
+.row .s { font-size: 12px; color: var(--text-2); line-height: 1.5; }
 .row .v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .row .v small { display: block; font-size: 11px; font-weight: 500; color: var(--text-3); }
 .clickable { cursor: pointer; }
@@ -565,8 +565,12 @@ function renderHome() {
   var dueHtml = dueFixed.length ? '<div class="label" style="padding-top:8px">아직 안 나간 고정지출</div>' + dueFixed.map(function (p) { return upRow({ date: p.date, name: p.name, amount: p.amount, icon: CAT_ICON[p.category] || '🔁', sub: p.category, paid: false }); }).join('') + '<div class="label" style="padding-top:8px">이미 나간 것</div>' : '';
   h += line('− ', '고정지출', m.fixed, (m.fixedTx.length ? m.fixedTx.slice(0, 3).map(function (t) { return esc(t.merchant); }).join(', ') + (m.fixedTx.length > 3 ? ' 외 ' + (m.fixedTx.length - 3) + '건' : '') : '아직 없어요') + (dueSum ? ' · <b>' + manW(dueSum) + ' 더 나갈 예정</b>' : ''), 'h:fixed', false, m.fixedTx, dueHtml);
   h += line('− ', '생활비 (그때그때 쓴 돈)', m.variable, m.variableTx.length + '건 · 지난달 같은 기간 ' + manW(prevSame.variable), 'h:living', false, m.variableTx);
-  if (left >= 0) h += line('= ', '남은 돈', left, dueSum ? '나갈 고정지출까지 빼면 <b>' + won(left - dueSum) + '</b>' : '이번 달 자금에서 아직 안 쓴 돈', 'h:left', true);
-  else h += '<div class="row"><div class="grow"><div class="t" style="font-weight:800">= 자금보다 더 나간 돈</div><div class="s">들어온 돈보다 <b>' + won(-left) + '</b> 더 저축하거나 썼어요. 통장에 원래 있던 돈에서 나간 거예요.</div></div><div class="v" style="font-size:20px;color:var(--warn)">' + won(-left) + '</div></div>';
+  var afterLiving = m.income - m.fixed - m.variable;
+  h += '<div class="row"><div class="grow"><div class="t" style="font-weight:800">= 남은 돈</div><div class="s">' +
+    (left >= 0
+      ? (dueSum ? '아직 나갈 고정지출 ' + manW(dueSum) + '까지 빼면 <b>' + won(left - dueSum) + '</b>' : '이번 달 자금에서 아직 안 쓴 돈')
+      : '쓰고 남은 돈 <b>' + won(afterLiving) + '</b>보다 <b>' + won(m.saving) + '</b>을 저축해서 모자라요. 모자란 만큼은 통장에 원래 있던 돈이나 다음 달 카드값으로 메워져요.') +
+    '</div></div><div class="v" style="font-size:20px;' + (left < 0 ? 'color:var(--bad)' : '') + '">' + (left < 0 ? '−' : '') + won(Math.abs(left)) + '</div></div>';
   h += '<div class="note">내 통장끼리 옮긴 돈 · 카드값 출금 · 법인카드 · 개인 용돈 카드는 빼고 계산해요.</div></section>';
 
   // ② 저축 목표
