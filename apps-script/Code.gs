@@ -62,7 +62,9 @@ function getConfig_() {
     // 잔액 보여줄 통장: [{name, match(정규식), kind:'main'|'saving'|'private', owner}]
     accounts: JSON.parse(p.ACCOUNTS || '[]'),
     balances: JSON.parse(p.BALANCES || '{}'),
-    fixedManual: JSON.parse(p.FIXED_MANUAL || '[]'),        // 직접 등록한 고정지출 [{name, amount, day, account, category, match}]             // 직접 맞춘 잔액 { 이름: {amount, at} }
+    fixedManual: JSON.parse(p.FIXED_MANUAL || '[]'),
+    // 자동 규칙: [{who:'상대·가맹점에 포함될 글자', amount:금액(0=아무거나), type:'지출', category, name, memo}]
+    smartRules: JSON.parse(p.SMART_RULES || '[]'),        // 직접 등록한 고정지출 [{name, amount, day, account, category, match}]             // 직접 맞춘 잔액 { 이름: {amount, at} }
     ssId: p.SPREADSHEET_ID
   };
 }
@@ -207,6 +209,7 @@ function jsonApi_(prm) {
       return { ok: true };
     }
     case 'add': return apiAdd(k, JSON.parse(prm.tx));
+    case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
     case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
     case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
     case 'accounts': {
@@ -427,7 +430,11 @@ function updateParsed_(ex, t) {
   r[COL['원문']] = String(t.raw || '').slice(0, 1800);
   r[COL['잔액']] = t.balance || '';
   r[COL['상대']] = t.counterparty || '';
-  if (r[COL['수정됨']] !== 'Y') { r[COL['카테고리']] = autoCategory_(t, getRules_(), getConfig_()); r[COL['연결']] = ''; }
+  if (r[COL['수정됨']] !== 'Y') {
+    if (applySmartRules_(t, getConfig_())) { r[COL['가맹점']] = t.merchant; r[COL['카테고리']] = t.category; r[COL['수정됨']] = 'Y'; if (t.memo) r[COL['메모']] = t.memo; }
+    else r[COL['카테고리']] = autoCategory_(t, getRules_(), getConfig_());
+    r[COL['연결']] = '';
+  }
   sh.getRange(ex.row, 1, 1, TX_HEADERS.length).setValues([r]);
 }
 
@@ -560,8 +567,25 @@ function autoCategory_(t, rules, c) {
   return categorize(text, t.type, rules);
 }
 
+/** 자동 규칙 적용: 예) 최령기에게 50만원 보냄 → 「시어머니 월세」 주거/공과금 */
+function applySmartRules_(t, c) {
+  var text = String(t.merchant || '') + ' ' + String(t.counterparty || '') + ' ' + String(t.raw || '').slice(0, 300);
+  for (var i = 0; i < (c.smartRules || []).length; i++) {
+    var r = c.smartRules[i];
+    if (r.type && r.type !== t.type) continue;
+    if (r.amount && Number(r.amount) !== Number(t.amount)) continue;
+    if (r.who && text.indexOf(r.who) < 0) continue;
+    t.category = r.category;
+    if (r.name) { t.counterparty = t.counterparty || t.merchant; t.merchant = r.name; }
+    if (r.memo) t.memo = r.memo;
+    return true;
+  }
+  return false;
+}
+
 function addTransaction_(t, meta) {
   ensureSheets_();
+  applySmartRules_(t, getConfig_());
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
