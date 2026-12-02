@@ -912,11 +912,20 @@ function txRow(t, mode, grouped) {
   var cls = t.type === '수입' ? (t.k === 'move' ? 'muted' : 'in') : t.type === '취소' ? 'cancel' : (t.k === 'move' || t.k === 'cardbill' || t.k === 'excluded' || t.k === 'private') ? 'muted' : '';
   var tag = { move: '통장끼리 이동', cardbill: '카드값', excluded: '가계 제외', private: '🔒 나만' }[t.k];
   var title = txTitle(t);
-  if (grouped && title.indexOf(' → ') > 0) title = '→ ' + title.split(' → ').slice(1).join(' → ');   // 묶음 안에서는 보낸 통장 생략
-  else if (grouped && t.type === '지출' && (t.k === 'saving' || t.k === 'move') && !/^→/.test(title)) title = '→ ' + title;
+  var sender = '';
+  if (grouped) {
+    // 묶음 안에서는 모든 줄을 「→ 돈이 간 곳」 한 가지 방식으로
+    if (t.type === '수입') {
+      var from = title.indexOf(' → ') > 0 ? title.split(' → ')[0] : t.merchant;
+      title = '→ ' + (alias(t.account) || '내 통장');
+      if (from && from !== srcAcct(t)) sender = '보낸 곳: ' + from;
+    } else {
+      title = '→ ' + (title.indexOf(' → ') > 0 ? title.split(' → ').slice(1).join(' → ') : title.replace(/^→\s*/, ''));
+    }
+  }
   var memoShown = t.memo && title.indexOf(t.memo.split(' (')[0].replace(/^[→←]\s*/, '')) < 0 ? t.memo : '';
   if (grouped && /^←/.test(memoShown)) memoShown = '';
-  var sub = (t.d.getMonth() + 1) + '/' + t.d.getDate() + ' ' + hhmm(t.d) + (grouped ? '' : ' · ' + esc(alias(t.account) || t.source)) + ' · ' + esc(t.who) + (memoShown ? '<br>' + esc(memoShown) : '');
+  var sub = (t.d.getMonth() + 1) + '/' + t.d.getDate() + ' ' + hhmm(t.d) + (grouped ? '' : ' · ' + esc(alias(t.account) || t.source)) + ' · ' + esc(t.who) + (sender ? ' · ' + esc(sender) : '') + (memoShown ? '<br>' + esc(memoShown) : '');
   var amt, note = '';
   if (mode === 'saving') { var sg = savingSign(t); amt = (sg[0] > 0 ? '+' : '−') + won(t.amount); cls = sg[0] > 0 ? 'in' : ''; note = sg[1]; }
   else amt = (t.type === '수입' ? '+' : t.type === '취소' ? '' : '-') + won(t.amount);
