@@ -179,6 +179,9 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
 .exp .tx { padding: 8px 0; }
 .exp .tx .badge { background: var(--surface); }
 .exp .empty { padding: 12px 0; }
+.grp { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; font-weight: 700; padding: 12px 0 2px; border-top: 1px solid var(--line); }
+.grp:first-child { border-top: 0; }
+.grp small { font-weight: 500; color: var(--text-2); margin-left: 4px; }
 .exp-more { display: block; text-align: center; font-size: 12px; color: var(--text-2); padding: 8px 0; }
 .chev-s { color: var(--text-3); font-size: 12px; margin-left: 4px; display: inline-block; transition: transform .15s; }
 .open .chev-s { transform: rotate(180deg); }
@@ -534,15 +537,35 @@ function upRow(u) {
 }
 
 /** 눌렀을 때 그 자리에서 펼쳐지는 거래 목록 */
+/** 돈이 「나간」 통장: 들어온 거래면 보낸 쪽(메모의 ←, 또는 바깥) */
+function srcAcct(t) {
+  if (t.type !== '수입') return alias(t.account) || t.source || '기타';
+  var m = /^←\s*(.+?)(에서|$)/.exec(t.memo || '');
+  if (m) return m[1].trim();
+  if (t.k === 'income' || (t.category === '저축/투자' && !t.link)) return '밖에서 들어온 돈';
+  return alias(t.account) || '기타';
+}
 function expList(key, txs, extra, mode) {
   if (!S.exp[key]) return '';
-  var list = txs.slice().sort(function (a, b) { return b.d - a.d; });
-  var shown = S.exp[key] === 'all' ? list : list.slice(0, 8);
-  return '<div class="exp">' + (extra || '') + (shown.length ? shown.map(function (t) { return txRow(t, mode); }).join('') : (extra ? '' : '<div class="empty">내역이 없어요</div>')) +
-    (list.length > shown.length ? '<a href="#" class="exp-more" data-expall="' + esc(key) + '">' + (list.length - shown.length) + '건 더 보기</a>' : '') + '</div>';
+  // 나간(들어온) 통장·카드별로 묶기
+  var groups = {}, order = [];
+  txs.slice().sort(function (a, b) { return b.d - a.d; }).forEach(function (t) {
+    var g = srcAcct(t);
+    if (!groups[g]) { groups[g] = []; order.push(g); }
+    groups[g].push(t);
+  });
+  var val = function (t) { return mode === 'saving' ? savingSign(t)[0] * t.amount : (t.type === '수입' ? t.amount : -signed(t)); };
+  order.sort(function (a, b) { return groups[b].length - groups[a].length; });
+  var body = order.map(function (g) {
+    var list = groups[g], sum = list.reduce(function (a, t) { return a + val(t); }, 0);
+    var all = S.exp[key + '|' + g] === 'all', shown = all ? list : list.slice(0, 6);
+    return '<div class="grp"><span>' + esc(g) + '<small>' + list.length + '건</small></span><span>' + (sum >= 0 ? '+' : '−') + won(Math.abs(sum)) + '</span></div>' +
+      shown.map(function (t) { return txRow(t, mode); }).join('') +
+      (list.length > shown.length ? '<a href="#" class="exp-more" data-expall="' + esc(key + '|' + g) + '">' + (list.length - shown.length) + '건 더 보기</a>' : '');
+  }).join('');
+  return '<div class="exp">' + (extra || '') + (body || (extra ? '' : '<div class="empty">내역이 없어요</div>')) + '</div>';
 }
 
-/* ── 홈 ── */
 function renderHome() {
   var ym = S.ym, now = new Date(), cur = curCycle() === ym, dayN = cur ? dayIdx(now, ym) : cycleDays(ym);
   var m = summarize(ym), prevSame = summarize(prevYm(ym), dayN);
