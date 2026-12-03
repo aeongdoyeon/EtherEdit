@@ -645,6 +645,11 @@ function addTransaction_(t, meta) {
     row[COL['상대']] = t.counterparty || '';
     row[COL['수정됨']] = t.category ? 'Y' : '';
     sh.appendRow(row);
+    // 법인카드는 회사 돈이라 처음 들어올 때 그 사람 전용(🔒)으로 자동 지정
+    if (/법인/.test(String(row[COL['결제수단']])) && !privateOwner_(row[COL['결제수단']], c)) {
+      var pm0 = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
+      pm0[row[COL['결제수단']]] = who; props_().setProperty('PRIVATE_ACCOUNTS', JSON.stringify(pm0));
+    }
     linkTransfer_(sh, rows.concat([row]), rows.length);
     bump_();
     return { ok: true, id: row[COL['ID']], type: t.type, amount: t.amount, merchant: t.merchant, category: category };
