@@ -214,6 +214,7 @@ function jsonApi_(prm) {
     }
     case 'add': return apiAdd(k, JSON.parse(prm.tx));
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
+    case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
     case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay) };
     case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
     case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
@@ -887,10 +888,11 @@ function apiUpdate(key, id, patch) {
     for (var i = 0; i < data.length; i++) if (String(data[i][COL['ID']]) === String(id)) { idx = i; break; }
     if (idx < 0) throw new Error('거래를 찾을 수 없음');
     assertCanSee_(viewer, sh, idx + 2, getConfig_());
-    var map = { category: '카테고리', who: '누구', memo: '메모', merchant: '가맹점', amount: '금액', type: '구분', account: '결제수단' };
+    var map = { category: '카테고리', who: '누구', memo: '메모', merchant: '가맹점', amount: '금액', type: '구분', account: '결제수단', date: '일시' };
     Object.keys(patch).forEach(function (k) {
-      if (map[k]) sh.getRange(idx + 2, COL[map[k]] + 1).setValue(k === 'amount' ? Number(patch[k]) : patch[k]);
+      if (map[k]) sh.getRange(idx + 2, COL[map[k]] + 1).setValue(k === 'amount' ? Number(patch[k]) : k === 'date' ? new Date(patch[k]) : patch[k]);
     });
+    if (patch.amount || patch.date) sh.getRange(idx + 2, COL['수정됨'] + 1).setValue('Y');
     if (patch.category) {
       sh.getRange(idx + 2, COL['수정됨'] + 1).setValue('Y');
       var merchant = String(patch.merchant || data[idx][COL['가맹점']]).trim();
