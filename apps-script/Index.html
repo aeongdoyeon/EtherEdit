@@ -268,6 +268,7 @@ main.wrap { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
 .insight .ic { color: var(--text-2); margin-top: 1px; }
 .badge { color: var(--text-2); }
 .icon-btn { color: var(--text-2); display: inline-grid; place-items: center; }
+a[data-recstop] { color: var(--text-3); text-decoration: none; border-bottom: 1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -1175,9 +1176,21 @@ function renderPlan() {
   h += '<section class="card"><h2>매달 나가는 돈 <small>월 ' + manW(tot) + '</small></h2>';
   if (outs.length) {
     h += '<div class="meter"><i style="width:' + (tot ? paid / tot * 100 : 0) + '%"></i></div><div class="meta-row"><span>나감 ' + manW(paid) + '</span><span>남음 ' + manW(tot - paid) + '</span></div><div style="margin-top:12px"></div>';
-    h += outs.map(function (p) {
+    var planRow2 = function (p) {
       var st = p.paid ? '<span class="pill ok">✓ 나감</span>' : p.late ? '<span class="pill">안 나감?</span>' : '<span class="pill soon">' + md(p.date) + ' 예정</span>';
       return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤 · ' + esc(p.category) + ' · ' + esc(alias(p.account) || '') + ' · ' + (p.until ? '<a href="#" data-recstop="' + esc(p.key) + '" data-on="0">' + (p.until % 100) + '월까지 · 되돌리기</a>' : '<a href="#" data-recstop="' + esc(p.key) + '" data-on="1">이번 달까지만</a>') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? ' 추정' : p.manual ? ' 등록' : '') + '</small></div></div>';
+    };
+    // 카테고리별로 묶고, 막대그래프(누르면 그 카테고리 항목 펼침)
+    var byC = {};
+    outs.forEach(function (p) { var c = p.category || '미분류'; (byC[c] = byC[c] || { sum: 0, list: [] }); byC[c].sum += p.amount; byC[c].list.push(p); });
+    var cats = Object.keys(byC).sort(function (x, y) { return byC[y].sum - byC[x].sum; }), max = byC[cats[0]].sum;
+    h += cats.map(function (c) {
+      var g = byC[c], key = 'rc:' + c, open = !!S.exp[key], pct = Math.round(g.sum / (tot || 1) * 100);
+      var left = g.list.filter(function (p) { return !p.paid; }).length;
+      return '<div class="hbar clickable' + (open ? ' open' : '') + '" data-exp="' + esc(key) + '">' +
+        '<div class="top"><span>' + (CAT_ICON[c] || '') + esc(c) + ' <small>' + g.list.length + '건' + (left ? ' · ' + left + '건 남음' : ' · 다 나감') + '</small></span><span><b>' + won(g.sum) + '</b><em>' + pct + '%</em></span></div>' +
+        '<div class="track"><i style="width:' + Math.max(1.5, g.sum / max * 100) + '%"></i></div></div>' +
+        (open ? '<div class="exp">' + g.list.map(planRow2).join('') + '</div>' : '');
     }).join('');
   } else h += '<div class="empty">아직 반복되는 지출을 못 찾았어요. 한 달쯤 쌓이면 자동으로 보여요.</div>';
   h += '<button class="btn" style="width:100%;margin-top:12px" data-fixedadd="1">+ 고정지출 직접 등록 (폰 요금·관리비·대출 등)</button>';
