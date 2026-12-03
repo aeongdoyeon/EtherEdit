@@ -282,7 +282,7 @@ header { background: var(--surface); border-bottom: 0; }
 var VIEW_KEY = '<?= viewKey ?>';
 var TABS = [['home', '홈'], ['plan', '일정'], ['flow', '돈의 흐름'], ['cat', '카테고리'], ['acct', '카드·계좌'], ['list', '내역']];
 var CAT_ICON = { '식비':'🍚','카페/간식':'☕','장보기':'🛒','편의점':'🏪','온라인쇼핑':'📦','교통':'🚇','자동차':'🚗','주거/공과금':'🏠','통신':'📱','구독':'🔁',
-  '의료/건강':'💊','생활/쇼핑':'🧴','문화/여가':'🎬','교육':'📚','경조사/선물':'🎁','보험/금융':'🛡️','용돈/기타':'👛','미분류':'❓',
+  '의료/건강':'💊','생활/쇼핑':'🧴','문화/여가':'🎬','교육':'📚','경조사/선물':'🎁','반려동물':'🐱','보험/금융':'🛡️','용돈/기타':'👛','미분류':'❓',
   '저축/투자':'🐷','저축인출':'↩️','카드대금':'💳','카드값':'💳','내부이동':'🔄','월급':'💰','이자/환급':'↩️','기타수입':'➕' };
 var FIXED_SPEND = { '보험/금융':1, '주거/공과금':1, '통신':1, '구독':1, '교육':1 };
 function isFixedTx(t) {
@@ -730,7 +730,7 @@ function expList(key, txs, extra, mode) {
   // 나간(들어온) 통장·카드별로 묶기
   var groups = {}, order = [];
   txs.slice().sort(function (a, b) { return b.d - a.d; }).forEach(function (t) {
-    var g = srcAcct(t);
+    var g = mode === 'bycat' ? (t.category || '미분류') : srcAcct(t);
     if (!groups[g]) { groups[g] = []; order.push(g); }
     groups[g].push(t);
   });
@@ -842,7 +842,7 @@ function renderHome() {
       return '<div class="bank-row" data-exp="' + esc(key) + '"><div class="dt">' + (b.due ? (b.due.getMonth() + 1) + '.' + b.due.getDate() : '') + '</div>' +
         '<div><div class="nm">' + esc(alias(b.name)) + '</div><div class="tm">' + (b.payDay ? b.label + ' · ' + (b.sure ? '청구 확정' : b.amount ? '지금까지 쓴 금액' : '기록 없음') : '<span data-cardday="' + esc(b.name) + '" style="color:var(--accent)">결제일 설정</span>') + '</div></div>' +
         '<div><div class="am">' + (b.amount ? '-' + won(b.amount) : '-') + '</div><div class="ab">' + (dd == null ? '' : dd === 0 ? '오늘' : 'D-' + dd) + '</div></div></div>' +
-        expList(key, b.used);
+        expList(key, b.used, '', 'bycat');
     }).join('') + '</section>';
   }
 
