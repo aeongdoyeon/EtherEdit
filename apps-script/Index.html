@@ -643,7 +643,7 @@ function render() {
     return '<button class="fold' + (open ? ' open' : '') + '" id="sec-' + id + '" data-fold="' + id + '"><span>' + title + '</span><span class="chev">▾</span></button>' + (open ? '<div class="fold-body">' + fn() + '</div>' : '');
   };
   if (S.tab === 'card') html = renderCardTab();
-  else if (S.tab === 'acct') html = secAccounts() + secGoal(ym) + '<div style="height:10px"></div>' + fold('acct', '카드·통장별 사용', renderAcct) + fold('flow', '돈의 흐름 · 6개월', renderFlow);
+  else if (S.tab === 'acct') html = secAccounts() + secGoal(ym) + '<div style="height:10px"></div>' + fold('acct', '카드별 사용', renderAcct) + fold('flow', '돈의 흐름 · 6개월', renderFlow);
   else if (S.tab === 'plan') {
     var subsHtml = renderSubs();
     html = secUpcoming(14, 0) + renderPlan() + (subsHtml ? '<div class="sec-title">구독</div>' + subsHtml : '');
@@ -1218,7 +1218,7 @@ function renderAcct() {
     x.last = Math.max(x.last, t.d.getTime());
     if (!inYm(t, ym) || !whoOk(t)) return;
     if (t.type === '수입') x.inflow += t.amount; else x.outflow += signed(t);
-    if (t.k === 'spend' || t.k === 'excluded' || t.k === 'saving' || (t.k === 'private' && t.type !== '수입')) { x.spend += signed(t); x.count++; x.merchants[t.merchant] = (x.merchants[t.merchant] || 0) + signed(t); }
+    if (t.k === 'spend' || t.k === 'credit' || t.k === 'excluded' || t.k === 'saving' || (t.k === 'private' && t.type !== '수입')) { x.spend += signed(t); x.count++; x.merchants[t.merchant] = (x.merchants[t.merchant] || 0) + signed(t); }
   });
   var list = Object.keys(accts).map(function (k) { return accts[k]; });
   var cards = list.filter(function (a) { return isCardAcct(a.name); }).sort(function (a, b) { return b.spend - a.spend; });
@@ -1237,14 +1237,12 @@ function renderAcct() {
     return r;
   }).join('') : '<div class="empty">카드 사용 기록이 없어요</div>';
   h += '<div class="note">법인카드처럼 회사 돈으로 쓰는 카드는 「가계에서 제외」하면 지출 합계에서 빠져요. 이름에 「법인」이 들어간 카드는 처음부터 제외돼 있어요.</div></section>';
-  h += '<section class="card"><h2>통장</h2>';
-  h += banks.length ? banks.map(function (b) {
-    var bpv = (S.data.privateAccounts || []).indexOf(b.name) >= 0;
-    return '<div class="row clickable" data-acct="' + esc(b.name) + '"><div class="badge">' + ic(bpv ? 'lock' : 'bank', 18) + '</div><div class="grow"><div class="t">' + esc(alias(b.name)) + (alias(b.name) !== b.name ? ' <span class="pill">' + esc(b.name) + '</span>' : '') + (S.data.viewer !== 'shared' ? ' ' + privBtn(b.name) : '') + '</div><div class="s">' + ymLabel(ym) + ' 들어옴 ' + manW(b.inflow) + ' · 나감 ' + manW(b.outflow) + '</div></div><div class="v">' + (b.balance != null ? won(b.balance) + '<small>마지막 잔액 · ' + new Date(b.balAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) + '</small>' : '<small>잔액 정보 없음</small>') + '</div></div>';
-  }).join('') : '<div class="empty">통장 기록이 없어요</div>';
-  var totalBal = banks.reduce(function (s, b) { return s + (b.balance || 0); }, 0);
-  if (totalBal) h += '<div class="meta-row" style="font-size:13px;color:var(--text)"><span>잔액이 확인된 통장 합계</span><b>' + won(totalBal) + '</b></div>';
-  h += '<div class="note">잔액은 은행 문자에 적힌 마지막 잔액이에요. 잔액을 안 보내주는 은행·토스 알림은 표시되지 않아요.</div></section>';
+  // 잔액은 탭 맨 위 「통장 잔액」에서만 보여줌. 여기서는 개인 링크일 때 「나만 보기」 설정만
+  if (S.data.viewer !== 'shared' && banks.length) {
+    h += '<section class="card"><h2>통장 나만 보기 설정</h2>' + banks.map(function (b) {
+      return '<div class="row"><div class="grow"><div class="t">' + esc(alias(b.name)) + '</div><div class="s">' + esc(b.name) + '</div></div>' + privBtn(b.name) + '</div>';
+    }).join('') + '</section>';
+  }
   return h;
 }
 
