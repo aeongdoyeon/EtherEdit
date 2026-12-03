@@ -636,7 +636,8 @@ function planFor(ym) {
     if (hit.length) date = hit[0].d;
     var amt = hit.length ? hit.reduce(function (s, t) { return s + t.amount; }, 0) : r.amount;
     return Object.assign({}, r, { ym: ym, date: date, day: date.getDate(), amount: amt, paid: hit.length > 0, due: !hit.length && date >= today, late: !hit.length && date < today });
-  }).sort(function (a, b) { return a.date - b.date; });
+  }).filter(function (p) { return !(p.until && p.ym === p.until && !p.paid); })   // 마지막 달인데 안 나간 건 이제 안 나감
+  .sort(function (a, b) { return a.date - b.date; });
 }
 
 function render() {
