@@ -288,7 +288,8 @@ function parseMessage(text, opts) {
   var isBank = /입금|출금|이체|송금/.test(t) && !/카드/.test(account);
 
   return { type: type, amount: amt.amount, date: dt.date, merchant: merchant, account: account, raw: raw,
-    balance: isBank ? extractBalance_(t) : null, counterparty: isBank ? merchant : '' };
+    // 법인카드(한도 충전식)는 문자에 남은 한도가 「잔액」으로 옴
+    balance: isBank || /법인/.test(account) ? extractBalance_(t) : null, counterparty: isBank ? merchant : '' };
 }
 
 /**

@@ -207,7 +207,7 @@ function jsonApi_(prm) {
       var pc = props_();
       ['ACCOUNTS', 'CYCLE_START', 'SAVINGS_GOAL', 'GOAL_ACCOUNT'].forEach(function (k2) { if (prm[k2] != null) pc.setProperty(k2, prm[k2]); });
       bump_();
-      return { ok: true };
+      return { ok: true, ACCOUNTS: pc.getProperty('ACCOUNTS') };
     }
     case 'balance': {
       var bb = JSON.parse(props_().getProperty('BALANCES') || '{}');
@@ -867,7 +867,21 @@ function apiLoad(key) {
     cards: c.cards,
     cycleStart: c.cycleStart, savingsGoal: c.savingsGoal, goalAccount: c.goalAccount,
     accounts: c.accounts.filter(function (a) { return !a.owner || a.owner === viewer.name; }),
-    balances: (function () { var b = {}; c.accounts.forEach(function (a) { if ((!a.owner || a.owner === viewer.name) && c.balances[a.name]) b[a.name] = c.balances[a.name]; }); return b; })(),
+    balances: (function () {
+      var b = {}; c.accounts.forEach(function (a) { if ((!a.owner || a.owner === viewer.name) && c.balances[a.name]) b[a.name] = c.balances[a.name]; });
+      // 「잔액만 공유」 계좌(예: 법인카드): 내역은 주인만 보지만, 문자에 온 마지막 잔액은 모두에게 알려줌
+      c.accounts.forEach(function (a) {
+        if (!a.balanceOnly || (a.owner && a.owner !== viewer.name)) return;
+        var re; try { re = new RegExp(a.match); } catch (e) { return; }
+        var best = null;
+        rows.forEach(function (r) {
+          var bal = r[COL['잔액']]; if (bal === '' || bal == null || !re.test(String(r[COL['결제수단']]))) return;
+          var d = new Date(r[COL['일시']]); if (!best || d > best.d) best = { d: d, v: Number(bal) };
+        });
+        if (best && (!b[a.name] || best.d > new Date(b[a.name].at))) b[a.name] = { amount: best.v, at: best.d.toISOString(), sms: true };
+      });
+      return b;
+    })(),
     categories: ALL_CATEGORIES,
     version: props_().getProperty('VERSION') || '0',
     lastScan: Number(props_().getProperty('LAST_GMAIL_SCAN') || 0) * 1000

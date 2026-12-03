@@ -724,12 +724,21 @@ function acctBalance(a) {
   var anc = (S.data.balances || {})[a.name];
   var base, at, kind;
   if (sms && (!anc || sms.d >= new Date(anc.at))) { base = sms.balance; at = sms.d; kind = '문자'; }
-  else if (anc) { base = anc.amount; at = new Date(anc.at); kind = '직접 입력'; }
+  else if (anc) { base = anc.amount; at = new Date(anc.at); kind = anc.sms ? '문자' : '직접 입력'; }
   else return null;
-  var after = 0;
-  txs.forEach(function (t) {
-    if (t.d <= at) return;
-    var ef = acctEffect(a, t, re); if (ef) { base += ef; after++; }
+  var after = 0, now = new Date();
+  // 매달 충전(예: 법인카드 매월 1일 25만원) — 1월 1일엔 지난해 남은 돈이 사라지고 새로 충전
+  var ev = [];
+  if (a.topup && a.topup.amount) {
+    for (var d0 = new Date(at.getFullYear(), at.getMonth(), 1); d0 <= now; d0 = new Date(d0.getFullYear(), d0.getMonth() + 1, 1)) {
+      var td = new Date(d0.getFullYear(), d0.getMonth(), a.topup.day || 1);
+      if (td > at && td <= now) ev.push({ d: td, topup: true });
+    }
+  }
+  txs.forEach(function (t) { if (t.d > at) ev.push({ d: t.d, t: t }); });
+  ev.sort(function (x, y) { return x.d - y.d; }).forEach(function (e) {
+    if (e.topup) { if (a.expireYearly && e.d.getMonth() === 0) base = 0; base += a.topup.amount; after++; return; }
+    var ef = acctEffect(a, e.t, re); if (ef) { base += ef; after++; }
   });
   return { amount: base, at: at, kind: kind, estimated: after > 0 || kind === '직접 입력' };
 }
@@ -940,14 +949,18 @@ function secGoal(ym) {
 function secAccounts() {
   var accts = S.data.accounts || [];
   if (!accts.length) return '<section class="card"><div class="empty">등록된 통장이 없어요</div></section>';
-  var total = 0;
-  var rows = accts.map(function (a) {
-    var b = acctBalance(a); if (b) total += b.amount;
-    var sub = b ? (b.kind === '문자' ? md(b.at) + ' 은행 문자 기준' : md(b.at) + ' 직접 입력 기준') : '잔액을 한 번 입력해 주세요';
-    return '<div class="row clickable" data-bank="' + esc(a.name) + '"><div class="badge">' + ic(a.kind === 'saving' ? 'coins' : a.kind === 'private' ? 'lock' : 'bank', 18) + '</div><div class="grow"><div class="t">' + esc(a.name) + '</div><div class="s">' + sub + '</div></div>' +
+  var total = 0, extra = [];
+  var row = function (a) {
+    var b = acctBalance(a); if (b && !a.side) total += b.amount;
+    var sub = b ? (b.kind === '문자' ? md(b.at) + (a.side ? ' 카드 문자 기준' : ' 은행 문자 기준') : md(b.at) + ' 직접 입력 기준') : '잔액을 한 번 입력해 주세요';
+    if (a.note) sub += ' · ' + esc(a.note);
+    return '<div class="row clickable" data-bank="' + esc(a.name) + '"><div class="badge">' + ic(a.kind === 'saving' ? 'coins' : a.kind === 'private' ? 'lock' : a.kind === 'corp' ? 'card' : a.kind === 'point' ? 'wallet' : 'bank', 18) + '</div><div class="grow"><div class="t">' + esc(a.name) + '</div><div class="s">' + sub + '</div></div>' +
       '<div class="v">' + (b ? won(b.amount) : '<span style="color:var(--text-3);font-weight:500">잔액 입력 ›</span>') + '</div></div>';
-  }).join('');
-  return '<section class="card"><div class="hero-label">통장 잔액 합계</div><div class="hero-big">' + won(total) + '</div><div style="height:8px"></div>' + rows + '</section>';
+  };
+  var rows = accts.filter(function (a) { return !a.side; }).map(row).join('');
+  var side = accts.filter(function (a) { return a.side; }).map(row).join('');
+  return '<section class="card"><div class="hero-label">통장 잔액 합계</div><div class="hero-big">' + won(total) + '</div><div style="height:8px"></div>' + rows + '</section>' +
+    (side ? '<section class="card"><h2>포인트 · 법인카드 <small>합계에 안 넣음</small></h2>' + side + '</section>' : '');
 }
 
 function secBudget(ym, m, cur, dayN, budgetTotal) {
