@@ -847,12 +847,22 @@ function cardBills() {
       var nt = notices.filter(function (x) { return new Date(x.dueDate).toDateString() === d.toDateString(); })[0];
       var amount = nt ? nt.amount : used.reduce(function (a, t) { return a + signed(t); }, 0);
       if (i === 1 && !amount) return;                       // 다음다음 결제는 쓴 게 있을 때만
-      out.push({ name: n, payDay: payDay, due: d, amount: amount, sure: !!nt, used: used, label: (um.getMonth() + 1) + '월 사용분', cfg: !!cfg.payDay });
+      out.push({ name: n, payDay: payDay, due: d, amount: amount, sure: !!nt, used: used, label: (um.getMonth() + 1) + '월 사용분', cfg: !!cfg.payDay, from: cfg.from || '' });
     });
   });
   return out.filter(function (b) { return b.amount > 0 || b.cfg; }).sort(function (a, b) { return (a.due || 9e15) - (b.due || 9e15); });
 }
 
+/** 카드값 빠져나갈 통장에 돈이 모자라면 {acct, bal, need} */
+function billShort(b) {
+  if (!b.from || !b.due || !b.amount || ddays(b.due) < 0) return null;
+  var a = (S.data.accounts || []).filter(function (x) { return x.name === b.from; })[0]; if (!a) return null;
+  var bal = acctBalance(a); if (!bal) return null;
+  // 같은 통장에서 먼저 나갈 다른 카드값도 함께
+  var before = cardBills().filter(function (o) { return o !== b && o.from === b.from && o.due && o.due < b.due && ddays(o.due) >= 0; }).reduce(function (s2, o) { return s2 + o.amount; }, 0);
+  var need = b.amount + before - bal.amount;
+  return need > 0 ? { acct: a.name, bal: bal.amount, need: need } : null;
+}
 /** 이번 달 시작 시점의 생활 통장 잔액 (지난달에서 넘어온 돈) */
 function carryOver(ym) {
   var start = cycleRange(ym)[0], parts = [], sum = 0;
@@ -997,7 +1007,7 @@ function renderCardTab() {
   h += '<section class="card"><div class="hero-label">' + esc(alias(b.name)) + (b.due ? ' · ' + md(b.due) + ' 결제' : '') + '</div>' +
     '<div class="hero-big">' + won(b.amount) + '</div>' +
     '<div class="hero-note">' + (b.label ? b.label + ' · ' : '') + (b.sure ? '청구 확정' : '지금까지 쓴 금액') + (dd != null ? ' · ' + (dd === 0 ? '오늘' : 'D-' + dd) : '') +
-    (!b.payDay ? ' · <span data-cardday="' + esc(b.name) + '" style="color:var(--accent);cursor:pointer">결제일 설정</span>' : '') + '</div><div style="height:14px"></div>' +
+    (!b.payDay ? ' · <span data-cardday="' + esc(b.name) + '" style="color:var(--accent);cursor:pointer">결제일 설정</span>' : '') + '</div>' + (function () { var sh = billShort(b); return sh ? '<div class="insight" style="margin-top:10px;color:var(--warn)"><span class="ic">' + ic('alert', 18) + '</span><span>' + esc(sh.acct) + ' 잔액 ' + won(sh.bal) + ' · ' + md(b.due) + '까지 <b>' + won(sh.need) + '</b> 더 넣어야 해요</span></div>' : (b.from ? '<div class="hero-note">' + esc(b.from) + '에서 빠져나가요</div>' : ''); })() + '<div style="height:14px"></div>' +
     (used.length || extra.length ? catBars('cb:' + sel + ':', groupByCat(used), b.amount || usedSum, extra) : '<div class="empty">아직 쓴 내역이 없어요</div>') +
     '</section>';
   return h;
@@ -1027,6 +1037,10 @@ function insights(ym, m, prevSame, dayN, cur, budgetTotal) {
   Object.keys(m.byCat).map(function (c) { return { c: c, d: m.byCat[c] - (prevSame.byCat[c] || 0), p: prevSame.byCat[c] || 0 }; })
     .filter(function (x) { return x.d >= 30000 && x.p > 0 && x.d / x.p >= 0.2; }).sort(function (a, b) { return b.d - a.d; }).slice(0, 2)
     .forEach(function (x) { out.push(['trend', '<b>' + esc(x.c) + '</b>가 지난달 같은 기간보다 <b>' + manW(x.d) + '</b> 늘었어요.']); });
+  if (curCycle() === ym) cardBills().forEach(function (b) {
+    var sh = billShort(b); if (!sh || ddays(b.due) > 14) return;
+    out.push(['alert', '<b>' + esc(alias(b.name).replace(/\(.*\)/, '')) + '</b> 카드값 ' + won(b.amount) + '이 ' + md(b.due) + '에 ' + esc(sh.acct) + '에서 나가요. 지금 잔액 ' + won(sh.bal) + ' → <b>' + won(sh.need) + '</b> 더 넣어야 해요.']);
+  });
   if (m.uncategorized) out.push(['help', '분류가 안 된 거래 <b>' + m.uncategorized + '건</b>이 있어요. <a href="#" data-cat-link="미분류">분류하기</a> (한 번 하면 다음부터 자동)']);
   if (!out.length) out.push(['check', '특별히 챙길 일이 없어요.']);
   return out.map(function (x) { return '<div class="insight"><span class="ic">' + ic(x[0], 18) + '</span><span>' + x[1] + '</span></div>'; }).join('');

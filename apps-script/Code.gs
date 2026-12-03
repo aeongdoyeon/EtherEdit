@@ -218,7 +218,7 @@ function jsonApi_(prm) {
     case 'add': return apiAdd(k, JSON.parse(prm.tx));
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
     case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
-    case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay) };
+    case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay, prm.from) };
     case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
     case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
     case 'accounts': {
@@ -982,10 +982,11 @@ function apiSetSettings(key, s) {
 }
 
 /** 신용카드 결제일 저장 */
-function apiSetCard(key, name, payDay) {
+function apiSetCard(key, name, payDay, from) {
   auth_(key);
   var m = JSON.parse(props_().getProperty('CARDS') || '{}');
-  if (Number(payDay) > 0) m[name] = { payDay: Math.min(31, Number(payDay)) }; else delete m[name];
+  // from: 카드값이 빠져나가는 통장 이름 (없으면 기존 값 유지)
+  if (Number(payDay) > 0) m[name] = { payDay: Math.min(31, Number(payDay)), from: from != null ? String(from) : ((m[name] || {}).from || '') }; else delete m[name];
   props_().setProperty('CARDS', JSON.stringify(m)); bump_();
   return true;
 }
