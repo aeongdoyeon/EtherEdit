@@ -279,7 +279,7 @@ main.wrap { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
         <span id="monthLabel">—</span>
         <button class="icon-btn" id="next" aria-label="다음 달">›</button>
       </div>
-      <div class="sync"><span class="pill" id="viewer"></span><span class="dot busy" id="dot"></span><span id="syncText">불러오는 중</span>
+      <div class="sync"><span class="pill" id="viewer" style="cursor:pointer"></span><span class="dot busy" id="dot"></span><span id="syncText">불러오는 중</span>
         <button class="icon-btn" id="scan" title="지금 메일 확인" aria-label="지금 메일 확인"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
         <button class="icon-btn" id="settings" title="설정" aria-label="설정"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></button></div>
     </div>
@@ -302,6 +302,9 @@ main.wrap { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
 
 <script>
 var VIEW_KEY = '<?= viewKey ?>';
+// 링크 하나로: 이 폰에서 「누구로 볼지」 고른 키를 기억 (공용 링크로 열어도 내 화면으로)
+var PERSON_KEY = null;
+try { PERSON_KEY = localStorage.getItem('ledger.person'); if (PERSON_KEY) VIEW_KEY = PERSON_KEY; } catch (e) {}
 var TABS = [['home', '홈', 'home'], ['card', '카드', 'card'], ['acct', '통장', 'bank'], ['plan', '일정', 'calendar'], ['list', '내역', 'receipt']];
 // 선 아이콘 (SVG, 글자색을 따라감)
 var ICONS = {
@@ -430,7 +433,12 @@ function setSync(state, text) { $('dot').className = 'dot' + (state ? ' ' + stat
 async function load(silent) {
   if (!silent) setSync('busy', '동기화 중');
   try {
-    S.data = await call('apiLoad');
+    try { S.data = await call('apiLoad'); }
+    catch (err) {   // 기억해 둔 키가 바뀌었으면 원래 링크 키로
+      if (!PERSON_KEY) throw err;
+      try { localStorage.removeItem('ledger.person'); } catch (e) {}
+      PERSON_KEY = null; VIEW_KEY = '<?= viewKey ?>'; S.data = await call('apiLoad');
+    }
     S.byId = {};
     S.data.txs.forEach(function (t) { t.d = new Date(t.date); t.k = kindOf(t); S.byId[String(t.id)] = t; });
     S.version = S.data.version;
@@ -631,7 +639,7 @@ function planFor(ym) {
 function render() {
   $('monthLabel').innerHTML = (S.ym % 100) + '월 <small style="font-size:12px;font-weight:500;color:var(--text-2)">' + cycleLabel(S.ym) + '</small>';
   $('syncText').title = S.data.viewer === 'shared' ? '공용 보기' : S.data.viewerName + ' 개인 보기';
-  $('viewer').textContent = S.data.viewer === 'shared' ? '공용' : S.data.viewerName + ' 전용';
+  $('viewer').textContent = (S.data.viewer === 'shared' ? '공용' : S.data.viewerName) + ' ▾';
   $('next').disabled = S.ym >= nextYm(curCycle());
   if (!TABS.some(function (t) { return t[0] === S.tab; })) S.tab = 'home';
   $('bnav').innerHTML = TABS.map(function (t) { return '<button class="' + (S.tab === t[0] ? 'on' : '') + '" data-tab="' + t[0] + '">' + ic(t[2], 22) + t[1] + '</button>'; }).join('');
@@ -1339,6 +1347,41 @@ function renderList() {
 function openSheet(html) { $('sheet').innerHTML = html; $('sheet').classList.add('open'); $('sheetBg').style.display = 'block'; }
 function closeSheet() { $('sheet').classList.remove('open'); $('sheetBg').style.display = 'none'; }
 $('sheetBg').onclick = closeSheet;
+/* ── 누구로 볼까 (링크 하나로 쓰기) ── */
+function openWho() {
+  var cur = S.data.viewer;
+  var opt = function (role, label, sub) {
+    return '<button class="btn" style="width:100%;text-align:left;margin-top:8px;display:flex;justify-content:space-between;align-items:center' + (cur === role ? ';outline:2px solid var(--accent)' : '') + '" data-whoas="' + role + '"><span>' + label + '<br><small style="font-weight:500;color:var(--text-3)">' + sub + '</small></span>' + (cur === role ? ic('check', 18) : '') + '</button>';
+  };
+  openSheet('<h3>누구 화면으로 볼까요?</h3><div class="sub">이 폰에서 한 번 고르면 계속 기억해요. 링크는 하나만 쓰면 돼요.</div>' +
+    opt('me', esc(S.data.me), '공용 + ' + esc(S.data.me) + ' 개인 카드·통장 (비밀번호)') +
+    opt('partner', esc(S.data.partner), '공용 + ' + esc(S.data.partner) + ' 개인 카드·통장 (비밀번호)') +
+    opt('shared', '공용', '같이 쓰는 돈만') + '<div id="pinBox"></div>');
+}
+function askPin(role) {
+  var name = role === 'me' ? S.data.me : S.data.partner;
+  $('pinBox').innerHTML = '<div class="field"><label>' + esc(name) + ' 비밀번호 (숫자 4자리 · 처음이면 지금 넣는 번호로 정해져요)</label>' +
+    '<input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off"></div>' +
+    '<button class="btn" style="width:100%;margin-top:10px;background:var(--accent);color:#fff" data-pinok="' + role + '">확인</button>';
+  setTimeout(function () { $('pin').focus(); }, 50);
+}
+async function switchWho(role, pin) {
+  try {
+    var r = await call('apiUnlock', role, pin || '');
+    VIEW_KEY = r.key; PERSON_KEY = r.key;
+    try { localStorage.setItem('ledger.person', r.key); } catch (e) {}
+    closeSheet(); S.exp = {}; await load();
+    toast(role === 'shared' ? '공용 화면이에요' : r.name + ' 화면이에요' + (r.first ? ' · 비밀번호를 정했어요' : ''));
+  } catch (err) { toast(String(err && err.message || err).replace(/^.*Error:\s*/, '')); }
+}
+document.addEventListener('click', function (e) {
+  if (e.target.closest('#viewer')) { openWho(); return; }
+  var w = e.target.closest('[data-whoas]');
+  if (w) { if (w.dataset.whoas === 'shared') switchWho('shared'); else askPin(w.dataset.whoas); return; }
+  var ok = e.target.closest('[data-pinok]');
+  if (ok) switchWho(ok.dataset.pinok, $('pin').value);
+});
+document.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.id === 'pin') { var b = document.querySelector('[data-pinok]'); if (b) b.click(); } });
 function catOptions(sel) { return S.data.categories.map(function (c) { return '<option' + (c === sel ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join(''); }
 function whoButtons(sel) { return [S.data.me, S.data.partner].map(function (w) { return '<button type="button" class="btn' + (w === sel ? ' sel' : '') + '" data-pick-who="' + esc(w) + '">' + esc(w) + '</button>'; }).join(''); }
 
@@ -1572,7 +1615,8 @@ var Demo = (function () {
     apiSetFixed: function (l) { data.fixedManual = l; v = String(Date.now()); return true; },
     apiSetBalance: function (n, a) { data.balances = data.balances || {}; data.balances[n] = { amount: a, at: new Date().toISOString() }; v = String(Date.now()); return true; },
     apiSetPrivate: function (a, on) { data.privateAccounts = data.privateAccounts || []; if (on) data.privateAccounts.push(a); else data.privateAccounts = data.privateAccounts.filter(function (x) { return x !== a; }); data.txs.forEach(function (t) { if (t.account === a) t.priv = !!on; }); v = String(Date.now()); return true; },
-    apiScanNow: function () { return 0; }
+    apiScanNow: function () { return 0; },
+    apiUnlock: function (r) { return { key: r, name: r, first: false }; }
   };
 })();
 

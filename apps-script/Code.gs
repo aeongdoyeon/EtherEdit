@@ -771,6 +771,29 @@ function viewerOf_(key) {
   return null;
 }
 
+/**
+ * 링크 하나로 쓰기: 공용 링크에서 「나 / 남편」을 고르고 4자리 비밀번호를 넣으면 그 사람 개인 키를 돌려줌.
+ * 처음 고를 때 넣은 번호가 그 사람 비밀번호가 됨. 5번 틀리면 10분 잠금.
+ */
+function apiUnlock(key, role, pin) {
+  auth_(key);
+  if (role === 'shared') return { key: getConfig_().viewKey, name: '공용' };
+  role = role === 'partner' ? 'partner' : 'me';
+  pin = String(pin || '').replace(/\D/g, '');
+  if (pin.length < 4) throw new Error('비밀번호는 숫자 4자리 이상이에요');
+  var c = getConfig_(), pp = props_(), cache = CacheService.getScriptCache();
+  var lockKey = 'pinfail_' + role, fails = Number(cache.get(lockKey) || 0);
+  if (fails >= 5) throw new Error('너무 많이 틀렸어요. 10분 뒤에 다시 해 주세요');
+  var prop = role === 'me' ? 'PIN_ME' : 'PIN_PARTNER';
+  var salt = pp.getProperty('PIN_SALT'); if (!salt) { salt = Utilities.getUuid(); pp.setProperty('PIN_SALT', salt); }
+  var h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + role + ':' + pin));
+  var saved = pp.getProperty(prop);
+  if (!saved) { pp.setProperty(prop, h); }
+  else if (saved !== h) { cache.put(lockKey, String(fails + 1), 600); throw new Error('비밀번호가 달라요'); }
+  cache.remove(lockKey);
+  return { key: role === 'me' ? c.meKey : c.partnerKey, name: role === 'me' ? c.me : c.partner, first: !saved };
+}
+
 function auth_(key) {
   var v = viewerOf_(key);
   if (!v) throw new Error('권한 없음');
