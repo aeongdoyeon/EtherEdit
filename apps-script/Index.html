@@ -597,7 +597,11 @@ function acctEffect(a, t, re) {
   re = re || acctRe(a);
   var txt = (t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '');
   if (re.test(t.account)) return t.type === '수입' ? t.amount : -signed(t);
-  if (t.type === '지출' && !isCardAcct(t.account) && re.test(txt)) return t.amount;          // 다른 통장에서 이 통장으로 보냄
+  if (t.type === '지출' && !isCardAcct(t.account) && re.test(txt)) {                        // 다른 통장에서 이 통장으로 보냄
+    // 받은 쪽(이 통장) 입금 기록이 이미 있으면 두 번 세지 않음
+    var dup = S.data.txs.some(function (o) { return o !== t && o.type === '수입' && o.amount === t.amount && re.test(o.account) && Math.abs(o.d - t.d) < 86400000; });
+    return dup ? 0 : t.amount;
+  }
   if (t.type === '수입' && /^←/.test(t.memo || '') && re.test(t.memo)) return -t.amount;    // 이 통장에서 꺼내 다른 통장으로
   return 0;
 }
