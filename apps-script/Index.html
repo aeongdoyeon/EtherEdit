@@ -247,6 +247,24 @@ header { background: var(--surface); border-bottom: 0; }
 .hero-note { font-size: 13px; color: var(--text-3); margin-top: 6px; line-height: 1.5; }
 .amt-plus { color: var(--accent) !important; }
 .status.ok { color: var(--accent); }
+.bnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; max-width: 760px; margin: 0 auto; display: flex; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.bnav button { flex: 1; border: 0; background: none; padding: 8px 0 7px; font: inherit; font-size: 11px; font-weight: 600; color: var(--text-3); display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
+.bnav button i { font-style: normal; font-size: 20px; line-height: 1; filter: grayscale(1); opacity: .55; }
+.bnav button.on { color: var(--text); }
+.bnav button.on i { filter: none; opacity: 1; }
+main.wrap { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+.fab { bottom: calc(76px + env(safe-area-inset-bottom)); width: 50px; height: 50px; font-size: 26px; }
+.bill-chips { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+.bill-chips .chip { white-space: nowrap; }
+.hbar { padding: 10px 0 11px; border-bottom: 1px solid var(--line); }
+.hbar.clickable { cursor: pointer; }
+.hbar .top { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; margin-bottom: 7px; gap: 8px; }
+.hbar .top small { font-size: 12px; color: var(--text-3); font-weight: 500; margin-left: 2px; }
+.hbar .top b { font-variant-numeric: tabular-nums; }
+.hbar .top em { font-style: normal; font-size: 12px; color: var(--text-3); margin-left: 6px; display: inline-block; min-width: 30px; text-align: right; }
+.hbar .track { height: 8px; background: var(--sep); border-radius: 4px; overflow: hidden; }
+.hbar .track i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.hbar.open .track i { opacity: .75; }
 </style>
 </head>
 <body>
@@ -271,6 +289,7 @@ header { background: var(--surface); border-bottom: 0; }
   <div id="view"></div>
 </main>
 
+<nav class="bnav" id="bnav"></nav>
 <button class="fab" id="fab" aria-label="직접 입력">+</button>
 <div class="bank" id="bank"></div>
 <div class="sheet-bg" id="sheetBg"></div>
@@ -280,7 +299,7 @@ header { background: var(--surface); border-bottom: 0; }
 
 <script>
 var VIEW_KEY = '<?= viewKey ?>';
-var TABS = [['home', '홈'], ['plan', '일정'], ['flow', '돈의 흐름'], ['cat', '카테고리'], ['acct', '카드·계좌'], ['list', '내역']];
+var TABS = [['home', '홈', '🏠'], ['card', '카드', '💳'], ['acct', '통장', '🏦'], ['plan', '일정', '🗓️'], ['list', '내역', '🧾']];
 var CAT_ICON = { '식비':'🍚','카페/간식':'☕','장보기':'🛒','편의점':'🏪','온라인쇼핑':'📦','교통':'🚇','자동차':'🚗','주거/공과금':'🏠','통신':'📱','구독':'🔁',
   '의료/건강':'💊','생활/쇼핑':'🧴','문화/여가':'🎬','교육':'📚','경조사/선물':'🎁','반려동물':'🐱','보험/금융':'🛡️','용돈/기타':'👛','미분류':'❓',
   '저축/투자':'🐷','저축인출':'↩️','카드대금':'💳','카드값':'💳','내부이동':'🔄','월급':'💰','이자/환급':'↩️','기타수입':'➕' };
@@ -536,7 +555,8 @@ function detectRecurring() {
   // 직접 등록한 고정지출: 같은 곳이 이미 찾아졌으면 등록값으로 덮고, 없으면 추가
   (S.data.fixedManual || []).forEach(function (f) {
     var key = 'out:' + normKey(f.match || f.name);
-    var ex = out.filter(function (r) { return r.key === key; })[0];
+    var kw = String(f.match || f.name).toLowerCase();
+    var ex = out.filter(function (r) { return !r.manual && (r.key === key || String(r.name).toLowerCase().indexOf(kw) >= 0 || (r.category === f.category && r.amount === f.amount)); })[0];
     var item = { key: key, name: f.name, category: f.category, type: '지출', who: S.data.me, account: f.account, day: f.day, amount: f.amount, confidence: '등록', manual: true, match: f.match };
     if (ex) Object.assign(ex, item); else out.push(item);
   });
@@ -562,30 +582,27 @@ function planFor(ym) {
 }
 
 function render() {
-  var now = new Date();
   $('monthLabel').innerHTML = (S.ym % 100) + '월 <small style="font-size:12px;font-weight:500;color:var(--text-2)">' + cycleLabel(S.ym) + '</small>';
   $('syncText').title = S.data.viewer === 'shared' ? '공용 보기' : S.data.viewerName + ' 개인 보기';
   $('viewer').textContent = S.data.viewer === 'shared' ? '공용' : '🔒 ' + S.data.viewerName;
   $('next').disabled = S.ym >= nextYm(curCycle());
-  $('tabs').innerHTML = TABS.map(function (t) { return '<button class="tab' + (S.tab === t[0] ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('');
+  if (!TABS.some(function (t) { return t[0] === S.tab; })) S.tab = 'home';
+  $('bnav').innerHTML = TABS.map(function (t) { return '<button class="' + (S.tab === t[0] ? 'on' : '') + '" data-tab="' + t[0] + '"><i>' + t[2] + '</i>' + t[1] + '</button>'; }).join('');
+  $('whoChips').style.display = S.tab === 'home' || S.tab === 'list' ? '' : 'none';
   $('whoChips').innerHTML = ['전체', S.data.me, S.data.partner].map(function (w) { return '<button class="chip' + (S.who === w ? ' on' : '') + '" data-who="' + esc(w) + '">' + esc(w) + '</button>'; }).join('');
-  // 한 페이지: 홈 요약 → (펼쳐 보기) 구독·달력·카드·카테고리·흐름 → 전체 내역
-  var subsHtml = renderSubs();
-  var folds = [
-    ['subs', '📺 구독 관리', subsHtml ? subList().filter(function (x) { return !x.ended; }).length + '개' : '', subsHtml ? function () { return subsHtml; } : null],
-    ['plan', '🗓️ 달력 · 매달 나가는 돈', '', renderPlan],
-    ['acct', '💳 카드·통장별 보기', '', renderAcct],
-    ['cat', '📊 카테고리 3개월 비교', '', renderCat],
-    ['flow', '🔄 돈의 흐름 · 6개월', '', renderFlow]
-  ];
-  var html = renderHome() + '<div class="sec-title">자세히 보기</div>';
-  folds.forEach(function (f) {
-    if (!f[3]) return;
-    var open = !!S.open[f[0]];
-    html += '<button class="fold' + (open ? ' open' : '') + '" id="sec-' + f[0] + '" data-fold="' + f[0] + '"><span>' + f[1] + (f[2] ? '<small>' + f[2] + '</small>' : '') + '</span><span class="chev">▾</span></button>';
-    if (open) html += '<div class="fold-body">' + f[3]() + '</div>';
-  });
-  html += '<div class="sec-title" id="sec-list">전체 내역</div>' + renderList();
+  var ym = S.ym, html;
+  var fold = function (id, title, fn) {
+    var open = !!S.open[id];
+    return '<button class="fold' + (open ? ' open' : '') + '" id="sec-' + id + '" data-fold="' + id + '"><span>' + title + '</span><span class="chev">▾</span></button>' + (open ? '<div class="fold-body">' + fn() + '</div>' : '');
+  };
+  if (S.tab === 'card') html = renderCardTab();
+  else if (S.tab === 'acct') html = secAccounts() + secGoal(ym) + '<div style="height:10px"></div>' + fold('acct', '카드·통장별 사용', renderAcct) + fold('flow', '돈의 흐름 · 6개월', renderFlow);
+  else if (S.tab === 'plan') {
+    var subsHtml = renderSubs();
+    html = secUpcoming(14, 0) + renderPlan() + (subsHtml ? '<div class="sec-title">구독</div>' + subsHtml : '');
+  }
+  else if (S.tab === 'list') html = secWhere(ym) + fold('cat', '카테고리 3개월 비교', renderCat) + '<div class="sec-title" id="sec-list">내역</div>' + renderList();
+  else html = renderHome();
   $('view').innerHTML = html;
   $('fab').classList.remove('hidden');
 }
@@ -808,107 +825,133 @@ function carryOver(ym) {
 function renderHome() {
   var ym = S.ym, now = new Date(), cur = curCycle() === ym, dayN = cur ? dayIdx(now, ym) : cycleDays(ym);
   var m = summarize(ym), prevSame = summarize(prevYm(ym), dayN);
-  var left = m.income - m.saving - m.spend;
-  var who = S.who === '전체' ? '우리집' : esc(S.who);
+  var budgetTotal = S.who === '전체' ? (S.data.budgets['전체'] || 0) : 0;
+  var h = secSummary(ym, m, cur) + secUpcoming(14, 3) + secBudget(ym, m, cur, dayN, budgetTotal) + secPrivate(m);
+  h += '<section class="card"><h2>꼭 알아둘 것</h2>' + insights(ym, m, prevSame, dayN, cur, budgetTotal) + '</section>';
+  if (!budgetTotal && S.who === '전체') h += '<div class="note" style="text-align:center;margin-top:12px"><a href="#" data-go="settings">⚙ 한 달 생활비 예산 정하기</a></div>';
+  return h;
+}
 
-  // ① 이번 달 살림: 자금 → 저축 → 생활비 → 남은 돈
+/** ① 이번 달 살림: 넘어온 돈 + 들어온 돈 − 저축 − 고정지출 − 생활비 = 남은 돈 */
+function secSummary(ym, m, cur) {
+  var who = S.who === '전체' ? '우리집' : esc(S.who);
   var carry = S.who === '전체' ? carryOver(ym) : { sum: 0, parts: [] };
   var left0 = carry.sum + m.income - m.saving - m.spend;
-  left = left0;
   var h = '<section class="card"><div class="hero-label">' + who + ' ' + ymLabel(ym) + ' 살림 · ' + cycleLabel(ym) + '</div>' +
     '<div class="hero-big"' + (left0 < 0 ? ' style="color:var(--bad)"' : '') + '>' + (left0 < 0 ? '-' : '') + won(Math.abs(left0)) + '</div>' +
     '<div class="hero-note">이번 달 남은 돈</div><div style="height:10px"></div>';
-  var salaryTxt = m.incomeTx.length ? m.incomeTx.slice().sort(function (a, b) { return b.amount - a.amount; }).slice(0, 3).map(function (t) { return esc(t.merchant) + ' ' + md(t.d); }).join(', ') : '아직 안 들어왔어요';
-  var line = function (sign, label, v, sub, key, strong, txs, extra, mode) {
+  var line = function (sign, label, v, sub, key, txs, extra, mode) {
     var open = !!S.exp[key];
-    return '<div class="row clickable' + (open ? ' open' : '') + '" data-exp="' + key + '"><div class="grow"><div class="t" style="font-weight:' + (strong ? 800 : 600) + '">' + label + (txs ? '<span class="chev-s">▾</span>' : '') + '</div><div class="s">' + sub + '</div></div>' +
-      '<div class="v' + (sign === '' ? ' amt-plus' : '') + '" style="font-size:' + (strong ? 20 : 16) + 'px">' + (sign ? '-' : '') + won(v) + '</div></div>' + (txs ? expList(key, txs, extra, mode) : '');
+    return '<div class="row clickable' + (open ? ' open' : '') + '" data-exp="' + key + '"><div class="grow"><div class="t" style="font-weight:600">' + label + '<span class="chev-s">▾</span></div><div class="s">' + sub + '</div></div>' +
+      '<div class="v' + (sign === '' ? ' amt-plus' : '') + '" style="font-size:16px">' + (sign ? '-' : '') + won(v) + '</div></div>' + expList(key, txs, extra, mode);
   };
-  if (carry.parts.length) {
-    h += '<div class="row"><div class="grow"><div class="t">지난달에서 넘어온 돈</div><div class="s">' + carry.parts.map(function (p) { return esc(p.name); }).join(' · ') + ' 월급 전 잔액</div></div><div class="v amt-plus">' + won(carry.sum) + '</div></div>';
-  }
-  h += line('', '들어온 돈', m.income, '', 'h:income', false, m.incomeTx);
-  var sIn = m.savingTx.filter(function (t) { return savingSign(t)[0] > 0; }).reduce(function (a, t) { return a + t.amount; }, 0);
-  h += line('− ', '저축', m.saving, '', 'h:saving', false, m.savingTx, '', 'saving');
+  if (carry.parts.length) h += '<div class="row"><div class="grow"><div class="t">지난달에서 넘어온 돈</div><div class="s">' + carry.parts.map(function (p) { return esc(p.name); }).join(' · ') + ' 월급 전 잔액</div></div><div class="v amt-plus">' + won(carry.sum) + '</div></div>';
+  h += line('', '들어온 돈', m.income, '', 'h:income', m.incomeTx);
+  h += line('− ', '저축', m.saving, '', 'h:saving', m.savingTx, '', 'saving');
   var dueFixed = cur ? planFor(ym).filter(function (p) { return p.type !== '수입' && !p.paid && p.due && p.category !== '저축/투자' && !isCreditAcct(p.account); }) : [];
   var dueSum = dueFixed.reduce(function (s2, p) { return s2 + p.amount; }, 0);
   var dueHtml = dueFixed.length ? '<div class="grp"><span>예정</span></div>' + dueFixed.map(function (p) { return upRow({ date: p.date, name: p.name, amount: p.amount, icon: '', sub: p.category, paid: false }); }).join('') : '';
-  h += line('− ', '고정지출', m.fixed, dueSum ? manW(dueSum) + ' 나갈 예정' : '', 'h:fixed', false, m.fixedTx, dueHtml);
-  h += line('− ', '생활비', m.variable, '', 'h:living', false, m.variableTx);
+  h += line('− ', '고정지출', m.fixed, dueSum ? manW(dueSum) + ' 나갈 예정' : '', 'h:fixed', m.fixedTx, dueHtml);
+  h += line('− ', '생활비', m.variable, '', 'h:living', m.variableTx);
+  return h + '</section>';
+}
 
-  h += '</section>';
+/** 곧 나갈 돈 (limit>0이면 그만큼만 + 전체 보기) */
+function secUpcoming(days, limit) {
+  var up = upcomingItems(days), rest = up.filter(function (u) { return !u.paid; });
+  var shown = limit ? rest.slice(0, limit) : up;
+  return '<section class="card"><h2>곧 나갈 돈 <small>' + manW(rest.reduce(function (s2, u) { return s2 + (u.amount || 0); }, 0)) + '</small>' +
+    (limit && rest.length > limit ? '<a href="#" data-tab="plan" style="margin-left:auto;font-size:13px;font-weight:500;color:var(--text-3)">' + rest.length + '건 전체 ›</a>' : '') + '</h2>' +
+    (shown.length ? shown.map(upRow).join('') : '<div class="empty">' + days + '일 안에 예정된 돈이 없어요</div>') + '</section>';
+}
 
-  // ①-2 카드값
-  var bills = S.who === '전체' ? cardBills() : [];
-  if (bills.length) {
-    h += '<section class="card"><h2>카드값 <small>' + manW(bills.reduce(function (a, b) { return a + b.amount; }, 0)) + '</small></h2>' + bills.map(function (b) {
-      var key = 'card:' + b.name + (b.due ? b.due.getTime() : ''), dd = b.due ? ddays(b.due) : null;
-      return '<div class="bank-row" data-exp="' + esc(key) + '"><div class="dt">' + (b.due ? (b.due.getMonth() + 1) + '.' + b.due.getDate() : '') + '</div>' +
-        '<div><div class="nm">' + esc(alias(b.name)) + '</div><div class="tm">' + (b.payDay ? b.label + ' · ' + (b.sure ? '청구 확정' : b.amount ? '지금까지 쓴 금액' : '기록 없음') : '<span data-cardday="' + esc(b.name) + '" style="color:var(--accent)">결제일 설정</span>') + '</div></div>' +
-        '<div><div class="am">' + (b.amount ? '-' + won(b.amount) : '-') + '</div><div class="ab">' + (dd == null ? '' : dd === 0 ? '오늘' : 'D-' + dd) + '</div></div></div>' +
-        expList(key, b.used, '', 'bycat');
-    }).join('') + '</section>';
-  }
-
-  // ② 저축 목표
+function secGoal(ym) {
   var g = goalProgress(ym);
-  if (g && S.who === '전체') {
-    var pct = g.sum / g.goal, daysLeft = cur ? cycleDays(ym) - dayN + 1 : 0;
-    h += '<section class="card"><h2>' + esc(g.name) + ' 목표 <small>월 ' + manW(g.goal) + '</small></h2>' +
-      '<div class="bar-top"><span>' + won(g.sum) + ' 모음</span><b>' + Math.round(pct * 100) + '%</b></div>' +
-      '<div class="meter ' + (pct >= 1 ? '' : cur && pct < dayN / cycleDays(ym) - 0.15 ? 'warn' : '') + '"><i style="width:' + Math.min(100, Math.max(0, pct) * 100) + '%"></i></div>' +
-      '<div class="meta-row"><span>' + (pct >= 1 ? '<span class="status ok">✓ 이번 달 목표 달성!</span>' : manW(g.goal - g.sum) + ' 더 모으면 달성') + '</span><span>' + (cur && pct < 1 ? daysLeft + '일 남음' : '') + '</span></div>' +
-      (g.list.length ? '<div style="margin-top:10px">' + rowsWithDates(g.list.slice().sort(function (a, b) { return b.d - a.d; }), 'saving', true, g.name) + '</div>' : '') +
-      '</section>';
-  }
+  if (!g || S.who !== '전체') return '';
+  var cur = curCycle() === ym, dayN = cur ? dayIdx(new Date(), ym) : cycleDays(ym);
+  var pct = g.sum / g.goal, daysLeft = cur ? cycleDays(ym) - dayN + 1 : 0, key = 'goal';
+  return '<section class="card"><h2>' + esc(g.name) + ' 목표 <small>월 ' + manW(g.goal) + '</small></h2>' +
+    '<div class="bar-top"><span>' + won(g.sum) + ' 모음</span><b>' + Math.round(pct * 100) + '%</b></div>' +
+    '<div class="meter ' + (pct >= 1 ? '' : cur && pct < dayN / cycleDays(ym) - 0.15 ? 'warn' : '') + '"><i style="width:' + Math.min(100, Math.max(0, pct) * 100) + '%"></i></div>' +
+    '<div class="meta-row"><span>' + (pct >= 1 ? '<span class="status ok">✓ 이번 달 목표 달성!</span>' : manW(g.goal - g.sum) + ' 더 모으면 달성') + '</span><span>' + (cur && pct < 1 ? daysLeft + '일 남음' : '') + '</span></div>' +
+    (g.list.length ? '<div class="row clickable' + (S.exp[key] ? ' open' : '') + '" data-exp="' + key + '" style="margin-top:6px"><div class="grow"><div class="t" style="font-size:14px">이번 달 넣고 뺀 내역<span class="chev-s">▾</span></div></div><div class="v" style="font-size:14px">' + g.list.length + '건</div></div>' +
+      (S.exp[key] ? rowsWithDates(g.list.slice().sort(function (a, b) { return b.d - a.d; }), 'saving', true, g.name) : '') : '') +
+    '</section>';
+}
 
-  // ③ 통장 잔액
+function secAccounts() {
   var accts = S.data.accounts || [];
-  if (accts.length) {
-    h += '<section class="card"><h2>통장</h2>' + accts.map(function (a) {
-      var b = acctBalance(a);
-      var icon = a.kind === 'saving' ? '🐷' : a.kind === 'private' ? '🔒' : '🏦';
-      var sub = b ? (b.kind === '문자' ? '은행 문자 잔액 ' + md(b.at) + ' ' + hhmm(b.at) : '직접 입력 ' + md(b.at)) + (b.estimated && b.kind === '문자' ? ' 이후 입출금 반영' : b.estimated ? ' + 이후 입출금 반영(추정)' : '') : '잔액 정보가 없어요';
-      var re = acctRe(a), key = 'b:' + a.name;
-      var atx = S.data.txs.filter(function (t) { return re.test(t.account) || (t.type === '지출' && re.test((t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '')) && !isCardAcct(t.account)); });
-      return '<div class="row clickable" data-bank="' + esc(a.name) + '"><div class="grow"><div class="t">' + esc(a.name) + '</div></div>' +
-        '<div class="v">' + (b ? won(b.amount) : '<span style="color:var(--text-3);font-weight:500">잔액 입력 ›</span>') + '</div></div>';
-    }).join('') + '<div class="note">문자로 잔액이 오는 통장은 자동이에요. 애큐온·적금처럼 잔액이 안 오는 통장은 한 번만 「잔액 입력」 하면 그 뒤 입출금으로 계속 계산해요.</div></section>';
-  }
+  if (!accts.length) return '<section class="card"><div class="empty">등록된 통장이 없어요</div></section>';
+  var total = 0;
+  var rows = accts.map(function (a) {
+    var b = acctBalance(a); if (b) total += b.amount;
+    var sub = b ? (b.kind === '문자' ? md(b.at) + ' 은행 문자 기준' : md(b.at) + ' 직접 입력 기준') : '잔액을 한 번 입력해 주세요';
+    return '<div class="row clickable" data-bank="' + esc(a.name) + '"><div class="badge">' + (a.kind === 'saving' ? '🐷' : a.kind === 'private' ? '🔒' : '🏦') + '</div><div class="grow"><div class="t">' + esc(a.name) + '</div><div class="s">' + sub + '</div></div>' +
+      '<div class="v">' + (b ? won(b.amount) : '<span style="color:var(--text-3);font-weight:500">잔액 입력 ›</span>') + '</div></div>';
+  }).join('');
+  return '<section class="card"><div class="hero-label">통장 잔액 합계</div><div class="hero-big">' + won(total) + '</div><div style="height:8px"></div>' + rows + '</section>';
+}
 
-  // ④ 곧 나갈 돈
-  var up = upcomingItems(14);
-  h += '<section class="card"><h2>곧 나갈 돈 <small>' + manW(up.filter(function (u) { return !u.paid; }).reduce(function (s2, u) { return s2 + (u.amount || 0); }, 0)) + '</small></h2>' +
-    (up.length ? up.map(upRow).join('') : '<div class="empty">2주 안에 예정된 돈이 없어요</div>') +
-    '<div class="note">카드사 「결제예정금액」 문자, 자동납부 예정 알림, 매달 나가는 돈, 구독을 모았어요.</div></section>';
+function secBudget(ym, m, cur, dayN, budgetTotal) {
+  if (!budgetTotal) return '';
+  var bp = m.spend / budgetTotal, proj = cur && dayN ? m.spend / dayN * cycleDays(ym) : m.spend;
+  return '<section class="card"><h2>생활비 예산 <small>' + manW(budgetTotal) + '</small></h2><div class="meter ' + (bp > 1 ? 'over' : cur && bp > dayN / cycleDays(ym) + 0.1 ? 'warn' : '') + '"><i style="width:' + Math.min(100, bp * 100) + '%"></i></div>' +
+    '<div class="meta-row"><span>' + manW(m.spend) + ' 씀 (' + Math.round(bp * 100) + '%)</span><span>' + (bp > 1 ? '<span class="status over">⚠ ' + manW(m.spend - budgetTotal) + ' 초과</span>' : '남은 예산 ' + manW(budgetTotal - m.spend)) + '</span></div>' +
+    (cur ? '<div class="note">이 속도면 이번 달 약 ' + manW(proj) + '</div>' : '') + '</section>';
+}
 
-  // ⑤ 생활비 예산 (정했을 때만)
-  var budgetTotal = S.who === '전체' ? (S.data.budgets['전체'] || 0) : 0;
-  if (budgetTotal) {
-    var bp = m.spend / budgetTotal, proj = cur && dayN ? m.spend / dayN * cycleDays(ym) : m.spend;
-    h += '<section class="card"><h2>🎯 생활비 예산 <small>' + manW(budgetTotal) + '</small></h2><div class="meter ' + (bp > 1 ? 'over' : cur && bp > dayN / cycleDays(ym) + 0.1 ? 'warn' : '') + '"><i style="width:' + Math.min(100, bp * 100) + '%"></i></div>' +
-      '<div class="meta-row"><span>' + manW(m.spend) + ' 씀 (' + Math.round(bp * 100) + '%)</span><span>' + (bp > 1 ? '<span class="status over">⚠ ' + manW(m.spend - budgetTotal) + ' 초과</span>' : '남은 예산 ' + manW(budgetTotal - m.spend)) + '</span></div>' +
-      (cur ? '<div class="note">지금 속도면 이번 달 생활비는 약 ' + manW(proj) + (proj > budgetTotal ? ' — 남은 ' + (cycleDays(ym) - dayN) + '일 동안 하루 ' + manW(Math.max(0, (budgetTotal - m.spend) / Math.max(1, cycleDays(ym) - dayN))) + ' 이하로 쓰면 예산 안이에요.' : '로 예산 안이에요.') + '</div>' : '') + '</section>';
-  }
+function secPrivate(m) {
+  if (S.data.viewer === 'shared' || !(m.privTx.length || (S.data.privateAccounts || []).length)) return '';
+  return '<section class="card"><h2>🔒 내 용돈 <small>' + esc(S.data.viewerName) + '에게만 보여요</small></h2><div class="tiles" style="margin-top:0">' +
+    tile('쓴 돈', m.priv, '달달하나·용돈 통장', 'list:private') + tile('들어온 돈', m.privIn, '용돈 입금', 'list:private') + '</div></section>';
+}
 
-  // ⑥ 개인 지출 (주인만)
-  if (S.data.viewer !== 'shared' && (m.privTx.length || (S.data.privateAccounts || []).length)) {
-    h += '<section class="card"><h2>🔒 내 용돈 <small>' + esc(S.data.viewerName) + '에게만 보여요</small></h2><div class="tiles" style="margin-top:0">' +
-      tile('쓴 돈', m.priv, '달달하나·용돈 통장', 'list:private') + tile('들어온 돈', m.privIn, '용돈 입금', 'list:private') + '</div></section>';
-  }
+/** 카테고리 가로 막대 (한 색, 큰 순서) — 누르면 그 자리에서 내역 펼침 */
+function catBars(keyPrefix, groups, total, extraRows) {
+  var cats = Object.keys(groups).filter(function (c) { return groups[c].sum > 0; }).sort(function (a, b) { return groups[b].sum - groups[a].sum; });
+  var rows = cats.map(function (c) { return { c: c, v: groups[c].sum, txs: groups[c].txs }; }).concat(extraRows || []);
+  var max = rows.reduce(function (a, r) { return Math.max(a, r.v); }, 0) || 1;
+  return rows.map(function (r) {
+    var key = keyPrefix + r.c, open = !!S.exp[key], pct = Math.round(r.v / (total || 1) * 100);
+    return '<div class="hbar' + (r.txs ? ' clickable' : '') + (open ? ' open' : '') + '"' + (r.txs ? ' data-exp="' + esc(key) + '"' : '') + ' title="' + esc(r.c) + ' ' + won(r.v) + ' (' + pct + '%)">' +
+      '<div class="top"><span>' + (CAT_ICON[r.c] || '•') + ' ' + esc(r.c) + (r.txs ? ' <small>' + r.txs.length + '건</small>' : '') + '</span><span><b>' + won(r.v) + '</b><em>' + pct + '%</em></span></div>' +
+      '<div class="track"><i style="width:' + Math.max(1.5, r.v / max * 100) + '%"></i></div></div>' +
+      (open && r.txs ? '<div class="exp">' + rowsWithDates(r.txs.slice().sort(function (a, b) { return b.d - a.d; }), '', true, '') + '</div>' : '');
+  }).join('');
+}
+function groupByCat(txs) {
+  var g = {};
+  txs.forEach(function (t) { var c = t.category || '미분류'; (g[c] = g[c] || { sum: 0, txs: [] }); g[c].sum += signed(t); g[c].txs.push(t); });
+  return g;
+}
 
-  // ⑦ 어디에 썼나
-  var cats = Object.keys(m.byCat).filter(function (k) { return m.byCat[k] > 0; }).sort(function (a, b) { return m.byCat[b] - m.byCat[a]; });
-  h += '<section class="card"><h2>어디에 썼나</h2>' +
-    (cats.length ? cats.map(function (c) {
-      var key = 'c:' + c;
-      return catBar(c, m.byCat[c], m.byCat[cats[0]], m.spend, 0).replace('class="bar-row"', 'class="bar-row' + (S.exp[key] ? ' open' : '') + '"').replace('data-cat="' + esc(c) + '"', 'data-exp="' + esc(key) + '"') +
-        expList(key, S.data.txs.filter(function (t) { return inYm(t, ym) && whoOk(t) && t.k === 'spend' && t.category === c; }));
-    }).join('') : '<div class="empty">아직 생활비 지출이 없어요</div>') + '</section>';
+/** 내역 탭 위: 이번 달 생활비가 어디로 갔나 */
+function secWhere(ym) {
+  var m = summarize(ym);
+  var txs = S.data.txs.filter(function (t) { return inYm(t, ym) && whoOk(t) && t.k === 'spend'; });
+  return '<section class="card"><h2>어디에 썼나 <small>' + manW(m.spend) + '</small></h2>' +
+    (txs.length ? catBars('w:', groupByCat(txs), m.spend) : '<div class="empty">아직 지출이 없어요</div>') + '</section>';
+}
 
-  // ⑧ 꼭 알아둘 것
-  h += '<section class="card"><h2>꼭 알아둘 것</h2>' + insights(ym, m, prevSame, dayN, cur, budgetTotal) + '</section>';
-  if (!budgetTotal && S.who === '전체') h += '<div class="note" style="text-align:center;margin-top:12px"><a href="#" data-go="settings">⚙ 한 달 생활비 예산 정하기</a></div>';
+/** 카드 탭: 결제일별 카드값 + 카테고리 그래프 */
+function renderCardTab() {
+  var bills = cardBills();
+  if (!bills.length) return '<section class="card"><div class="empty">아직 신용카드 기록이 없어요</div></section>';
+  var sel = bills[S.bill] ? S.bill : 0, b = bills[sel];
+  var short = function (n) { return alias(n).replace(/\(.*\)/, '').replace(/카드$/, ''); };
+  var h = '<div class="chips bill-chips">' + bills.map(function (x, i) {
+    return '<button class="chip' + (i === sel ? ' on' : '') + '" data-bill="' + i + '">' + (x.due ? md(x.due) + ' ' : '') + esc(short(x.name)) + ' ' + manW(x.amount) + '</button>';
+  }).join('') + '</div>';
+  var dd = b.due ? ddays(b.due) : null;
+  var used = b.used.filter(function (t) { return t.type !== '수입'; });
+  var usedSum = used.reduce(function (a, t) { return a + signed(t); }, 0);
+  var extra = b.sure && b.amount - usedSum >= 1000 ? [{ c: '할부·기타', v: b.amount - usedSum }] : [];
+  h += '<section class="card"><div class="hero-label">' + esc(alias(b.name)) + (b.due ? ' · ' + md(b.due) + ' 결제' : '') + '</div>' +
+    '<div class="hero-big">' + won(b.amount) + '</div>' +
+    '<div class="hero-note">' + (b.label ? b.label + ' · ' : '') + (b.sure ? '청구 확정' : '지금까지 쓴 금액') + (dd != null ? ' · ' + (dd === 0 ? '오늘' : 'D-' + dd) : '') +
+    (!b.payDay ? ' · <span data-cardday="' + esc(b.name) + '" style="color:var(--accent);cursor:pointer">결제일 설정</span>' : '') + '</div><div style="height:14px"></div>' +
+    (used.length || extra.length ? catBars('cb:' + sel + ':', groupByCat(used), b.amount || usedSum, extra) : '<div class="empty">아직 쓴 내역이 없어요</div>') +
+    '</section>';
   return h;
 }
 
@@ -942,6 +985,8 @@ function insights(ym, m, prevSame, dayN, cur, budgetTotal) {
 }
 
 function subKeyOf(n) { var m = /[A-Za-z0-9]+|[가-힣]+/.exec(String(n || '')); return m ? m[0].toLowerCase() : ''; }
+// 용돈으로 산 AI 구독(카테고리는 용돈)도 구독 비서에서는 계속 챙김
+var SUB_MERCHANT = /anthropic|claude|openai|chatgpt|higgsfield|tripo|holymolly/i;
 var SUB_ALIAS = { anthropic: 'claude', openai: 'chatgpt', holymolly: 'tripo' };
 function midnight(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
 function addPeriod(d, p) { var x = new Date(d); if (p === '주') x.setDate(x.getDate() + 7); else if (p === '년') x.setFullYear(x.getFullYear() + 1); else x.setMonth(x.getMonth() + 1); return x; }
@@ -956,7 +1001,7 @@ function subList() {
     return Object.assign({}, s, { nextDate: s.nextDate ? new Date(s.nextDate) : null, endDate: s.endDate ? new Date(s.endDate) : null });
   });
   var byKey = {}; subs.forEach(function (s) { byKey[s.key] = s; });
-  S.data.txs.filter(function (t) { return t.category === '구독' && t.type === '지출'; }).sort(function (a, b) { return a.d - b.d; }).forEach(function (t) {
+  S.data.txs.filter(function (t) { return t.type === '지출' && (t.category === '구독' || SUB_MERCHANT.test(t.merchant)); }).sort(function (a, b) { return a.d - b.d; }).forEach(function (t) {
     var k = subKeyOf(t.merchant); k = SUB_ALIAS[k] || k;
     var s = byKey[k];
     if (!s) { s = byKey[k] = { key: k, service: t.merchant, status: '활성', period: '월', estimated: true, fromCard: true }; subs.push(s); }
@@ -1344,7 +1389,7 @@ document.addEventListener('click', async function (e) {
       render(); return;
     }
   }
-  var el = e.target.closest('[data-fold],[data-fixedadd],[data-fixeddel],[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
+  var el = e.target.closest('[data-bill],[data-fold],[data-fixedadd],[data-fixeddel],[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
   if (!el) return;
   var ds = el.dataset;
   if (ds.pickWho) { el.parentNode.dataset.val = ds.pickWho; el.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('sel', b === el); }); return; }
@@ -1355,7 +1400,8 @@ document.addEventListener('click', async function (e) {
     setSync('busy', '저장 중'); await call('apiSetPrivate', ds.private, on); await load(true);
     toast(on ? '🔒 ' + ds.private + '는 이제 나만 봐요' : ds.private + '를 공용으로 돌렸어요'); return;
   }
-  if (ds.tab) { go(ds.tab); return; }
+  if (ds.bill) { S.bill = +ds.bill; render(); return; }
+  if (ds.tab) { e.preventDefault(); go(ds.tab); return; }
   if (ds.who) { S.who = ds.who; S.recurring = detectRecurring(); render(); return; }
   if (ds.go) {
     e.preventDefault();
@@ -1409,10 +1455,12 @@ document.addEventListener('input', function (e) {
   if (e.target.id === 'search') { S.q = e.target.value; var pos = e.target.selectionStart; render(); var s = $('search'); s.focus(); s.setSelectionRange(pos, pos); }
 });
 function go(tab) {
-  if (tab === 'home') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  if (tab !== 'list') S.open[tab] = true;
+  var alias0 = { flow: 'acct', cat: 'list' };
+  if (alias0[tab]) { S.open[tab] = true; tab = alias0[tab]; }
+  S.tab = tab;
+  try { localStorage.setItem('ledger.tab', tab); } catch (e) {}
   render();
-  var el = $('sec-' + tab); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.scrollTo(0, 0);
 }
 $('prev').onclick = function () { S.ym = prevYm(S.ym); S.selDay = null; render(); };
 $('next').onclick = function () { S.ym = nextYm(S.ym); S.selDay = null; render(); };
