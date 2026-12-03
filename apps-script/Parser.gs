@@ -185,6 +185,10 @@ function parseKnownFormats_(t) {
       account: card.replace(/^하나체크$/, '하나카드(체크)').replace(/^(\S+)체크$/, '$1카드(체크)') };
   }
   // 해외 승인: "삼성3682해외승인 김*연\nUSD 220.00\n12/01 00:00 ANTHROPIC,PBC"
+  // 해외 결제를 원화로 한 경우: "삼성3682해외승인 김*연 KRW 5,940 12/03 23:59 TRIPOAI"
+  if ((m = /KRW\s*([\d,]+)/.exec(t)) && /승인|결제/.test(t) && !/[\d,]+\s*원/.test(t)) {
+    return { type: /취소/.test(t) ? '취소' : '지출', amount: toNumber_(m[1]) };
+  }
   if ((m = /(USD|EUR|JPY|CNY|GBP)\s*([\d,]+(?:\.\d+)?)/.exec(t)) && /승인|결제/.test(t) && !/[\d,]+\s*원/.test(t)) {
     return { type: /취소/.test(t) ? '취소' : '지출', fx: { cur: m[1], value: Number(m[2].replace(/,/g, '')) } };
   }
