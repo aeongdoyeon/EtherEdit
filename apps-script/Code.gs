@@ -69,6 +69,7 @@ function getConfig_() {
     accounts: JSON.parse(p.ACCOUNTS || '[]'),
     balances: JSON.parse(p.BALANCES || '{}'),
     fixedManual: JSON.parse(p.FIXED_MANUAL || '[]'),
+    recurStop: JSON.parse(p.RECUR_STOP || '{}'),        // 그만 나가는 반복 항목 { 'out:ChatGPT': 202612(마지막 달) }
     // 자동 규칙: [{who:'상대·가맹점에 포함될 글자', amount:금액(0=아무거나), type:'지출', category, name, memo}]
     smartRules: JSON.parse(p.SMART_RULES || '[]'),
     cards: JSON.parse(p.CARDS || '{}'),                 // 신용카드 결제일 { "삼성카드(3682)": {payDay: 13} }        // 직접 등록한 고정지출 [{name, amount, day, account, category, match}]             // 직접 맞춘 잔액 { 이름: {amount, at} }
@@ -220,6 +221,7 @@ function jsonApi_(prm) {
     case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
     case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay, prm.from) };
     case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
+    case 'recurstop': return { ok: apiSetRecurStop(k, prm.key, prm.ym) };
     case 'budget': return { ok: apiSetBudget(k, prm.name, Number(prm.amount) || 0) };
     case 'accounts': {
       var pp = props_();
@@ -887,6 +889,7 @@ function apiLoad(key) {
     subs: viewer.role === 'me' ? readSubs_() : [],
     notices: readNotices_(),
     fixedManual: c.fixedManual,
+    recurStop: c.recurStop,
     cards: c.cards,
     cycleStart: c.cycleStart, savingsGoal: c.savingsGoal, goalAccount: c.goalAccount,
     accounts: c.accounts.filter(function (a) { return !a.owner || a.owner === viewer.name; }),
@@ -1029,6 +1032,15 @@ function apiSetCard(key, name, payDay, from) {
 }
 
 /** 직접 등록한 고정지출 저장 (전체 목록을 받음) */
+/** 반복 지출 「이번 달까지만」: ym(마지막 달)을 넣으면 그 뒤 달부터 예정에서 빠짐. ym 비우면 되돌림 */
+function apiSetRecurStop(key, rkey, ym) {
+  auth_(key);
+  var m = JSON.parse(props_().getProperty('RECUR_STOP') || '{}');
+  if (Number(ym) > 0) m[String(rkey)] = Number(ym); else delete m[String(rkey)];
+  props_().setProperty('RECUR_STOP', JSON.stringify(m)); bump_();
+  return true;
+}
+
 function apiSetFixed(key, list) {
   auth_(key);
   var clean = (list || []).filter(function (f) { return f && f.name && Number(f.amount) > 0; }).map(function (f) {

@@ -615,13 +615,15 @@ function detectRecurring() {
     var item = { key: key, name: f.name, category: f.category, type: '지출', who: S.data.me, account: f.account, day: f.day, amount: f.amount, confidence: '등록', manual: true, match: f.match };
     if (ex) Object.assign(ex, item); else out.push(item);
   });
+  var stop = S.data.recurStop || {};
+  out.forEach(function (r) { if (stop[r.key]) r.until = stop[r.key]; });
   return out.sort(function (a, b) { return a.day - b.day; });
 }
 
 /** 해당 월의 고정 항목 상태: 나감 ✓ / 예정 / 지남 */
 function planFor(ym) {
   var y = Math.floor(ym / 100), m = ym % 100, st = cstart(), today = new Date(); today.setHours(0, 0, 0, 0);
-  return S.recurring.filter(function (r) { return S.who === '전체' || r.who === S.who; }).map(function (r) {
+  return S.recurring.filter(function (r) { return (S.who === '전체' || r.who === S.who) && !(r.until && ym > r.until); }).map(function (r) {
     var kw = r.manual ? String(r.match || r.name).toLowerCase() : '';
     var hit = S.data.txs.filter(function (t) {
       if (!inYm(t, ym)) return false;
@@ -1091,6 +1093,12 @@ function subList() {
     s.lastCharge = t;
     if (s.fromCard) s.nextDate = addPeriod(t.d, '월');
   });
+  Object.keys(S.data.recurStop || {}).forEach(function (rk) {   // 「이번 달까지만」 한 구독
+    var k = subKeyOf(rk.replace(/^out:/, '')); k = SUB_ALIAS[k] || k;
+    var s = byKey[k]; if (!s) return;
+    var end = cycleRange(S.data.recurStop[rk])[1];
+    s.status = '해지예정'; s.endDate = new Date(end.getTime() - 86400000); s.nextDate = null;
+  });
   subs.forEach(function (s) {
     if (s.status === '활성' && s.nextDate) {
       var guard = 0; while (s.nextDate < today && guard++ < 60) { s.nextDate = addPeriod(s.nextDate, s.period); s.estimated = true; }
@@ -1169,7 +1177,7 @@ function renderPlan() {
     h += '<div class="meter"><i style="width:' + (tot ? paid / tot * 100 : 0) + '%"></i></div><div class="meta-row"><span>나감 ' + manW(paid) + '</span><span>남음 ' + manW(tot - paid) + '</span></div><div style="margin-top:12px"></div>';
     h += outs.map(function (p) {
       var st = p.paid ? '<span class="pill ok">✓ 나감</span>' : p.late ? '<span class="pill">안 나감?</span>' : '<span class="pill soon">' + md(p.date) + ' 예정</span>';
-      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤 · ' + esc(p.category) + ' · ' + esc(alias(p.account) || '') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? ' 추정' : p.manual ? ' 등록' : '') + '</small></div></div>';
+      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤 · ' + esc(p.category) + ' · ' + esc(alias(p.account) || '') + ' · ' + (p.until ? '<a href="#" data-recstop="' + esc(p.key) + '" data-on="0">' + (p.until % 100) + '월까지 · 되돌리기</a>' : '<a href="#" data-recstop="' + esc(p.key) + '" data-on="1">이번 달까지만</a>') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? ' 추정' : p.manual ? ' 등록' : '') + '</small></div></div>';
     }).join('');
   } else h += '<div class="empty">아직 반복되는 지출을 못 찾았어요. 한 달쯤 쌓이면 자동으로 보여요.</div>';
   h += '<button class="btn" style="width:100%;margin-top:12px" data-fixedadd="1">+ 고정지출 직접 등록 (폰 요금·관리비·대출 등)</button>';
@@ -1505,7 +1513,7 @@ document.addEventListener('click', async function (e) {
       render(); return;
     }
   }
-  var el = e.target.closest('[data-bill],[data-fold],[data-fixedadd],[data-fixeddel],[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
+  var el = e.target.closest('[data-recstop],[data-bill],[data-fold],[data-fixedadd],[data-fixeddel],[data-balance],[data-private],[data-tab],[data-who],[data-go],[data-cat],[data-cat-link],[data-day],[data-kind],[data-clear],[data-table],[data-target],[data-exclude],[data-acct],[data-pick-who],.tx,[data-id]');
   if (!el) return;
   var ds = el.dataset;
   if (ds.pickWho) { el.parentNode.dataset.val = ds.pickWho; el.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('sel', b === el); }); return; }
@@ -1531,6 +1539,13 @@ document.addEventListener('click', async function (e) {
   if (ds.cat || ds.catLink) { e.preventDefault(); S.catFilter = ds.cat || ds.catLink; S.kindFilter = 'all'; S.acctFilter = null; go('list'); return; }
   if (ds.day) { S.selDay = S.selDay === ds.day ? null : ds.day; render(); return; }
   if (ds.fold) { S.open[ds.fold] = !S.open[ds.fold]; render(); var fe = $('sec-' + ds.fold); if (fe && S.open[ds.fold]) fe.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  if (ds.recstop) {
+    e.preventDefault();
+    var on1 = ds.on === '1';
+    if (on1 && !confirm('이번 달(' + (S.ym % 100) + '월)까지만 나가고 다음 달부터는 예정에서 뺄까요?')) return;
+    setSync('busy', '저장 중'); await call('apiSetRecurStop', ds.recstop, on1 ? S.ym : 0); await load(true);
+    toast(on1 ? '다음 달부터 예정에서 뺐어요' : '다시 매달 나가는 걸로 돌렸어요'); return;
+  }
   if (ds.fixedadd) { openFixedAdd(); return; }
   if (ds.fixeddel) {
     e.preventDefault();
@@ -1616,6 +1631,7 @@ var Demo = (function () {
     apiSetBalance: function (n, a) { data.balances = data.balances || {}; data.balances[n] = { amount: a, at: new Date().toISOString() }; v = String(Date.now()); return true; },
     apiSetPrivate: function (a, on) { data.privateAccounts = data.privateAccounts || []; if (on) data.privateAccounts.push(a); else data.privateAccounts = data.privateAccounts.filter(function (x) { return x !== a; }); data.txs.forEach(function (t) { if (t.account === a) t.priv = !!on; }); v = String(Date.now()); return true; },
     apiScanNow: function () { return 0; },
+    apiSetRecurStop: function (k, ym) { data.recurStop = data.recurStop || {}; if (ym) data.recurStop[k] = ym; else delete data.recurStop[k]; v = String(Date.now()); return true; },
     apiUnlock: function (r) { return { key: r, name: r, first: false }; }
   };
 })();
