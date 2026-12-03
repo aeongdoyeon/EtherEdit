@@ -167,6 +167,11 @@ function parseKnownFormats_(t) {
   if ((m = /(입금|출금|이체|송금)\s*([\d,]+)\s*원\s*([^\n]*?)\s*잔액\s*([\d,]+)\s*원/.exec(t))) {
     return { type: m[1] === '입금' ? '수입' : '지출', amount: toNumber_(m[2]), merchant: m[3], balance: toNumber_(m[4]), bank: true };
   }
+  // 애큐온 등: "[애큐온저축은행]12월04일00:24\n0021***345**03\n김도연힉스필드\n입금1,463\n잔액41,614,070" (금액 뒤 '원' 없음)
+  if ((m = /([^\n]*)\n\s*(입금|출금)\s*([\d,]+)\s*원?\s*\n\s*잔액\s*([\d,]+)/.exec(t))) {
+    return { type: m[2] === '입금' ? '수입' : '지출', amount: toNumber_(m[3]), merchant: m[1], balance: toNumber_(m[4]), bank: true,
+      account: /애큐온/.test(t) ? '애큐온저축은행' : '' };
+  }
   // 토스 이체: "99,729원 입금\n김도연 보험 → 내 토스뱅크 통장"
   if ((m = /([\d,]+)\s*원\s*(입금|출금|송금|이체)[^\n]*\n\s*([^\n→]+?)\s*→\s*([^\n]+)/.exec(t))) {
     var inc = m[2] === '입금';

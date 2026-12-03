@@ -52,15 +52,3 @@ jobs:
         with:
           name: ledger-sync-apk
           path: ledger-sync.apk
-
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: android-v${{ github.run_number }}
-          name: 우리집 가계부 연결 앱 v1.0.${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          make_latest: true
-          files: ledger-sync.apk
-          body: |
-            안드로이드 폰에서 아래 ledger-sync.apk 를 눌러 설치하세요.
-            설치 방법은 저장소 README의 「안드로이드 앱」 항목을 참고하세요.

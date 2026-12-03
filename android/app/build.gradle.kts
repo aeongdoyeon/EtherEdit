@@ -11,8 +11,8 @@ android {
         applicationId = "com.ourhome.ledger"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionCode = (System.getenv("VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "1.0." + (System.getenv("VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
 
     // CI에 KEYSTORE_BASE64 등 시크릿이 있으면 고정 키로 서명(업데이트 시 재설치 불필요),
