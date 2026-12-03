@@ -132,7 +132,13 @@ function unwrapForwardedSms(subject, body) {
   var date = null;
   var tm = /(20\d{2})(\d{2})(\d{2})(오전|오후)(\d{1,2})(\d{2})(\d{2})[월화수목금토일]\s*$/.exec(b);
   // 끝자리 형식: 날짜 + 오전/오후 + 12시간제 시 + 24시간제 HHMM + 요일  (예: 20261125오후21410수 = 14:10)
-  if (tm) date = new Date(+tm[1], +tm[2] - 1, +tm[3], +tm[6], +tm[7]);
+  if (tm && +tm[6] < 24 && +tm[7] < 60) date = new Date(+tm[1], +tm[2] - 1, +tm[3], +tm[6], +tm[7]);
+  // 제목의 수신 시각 "- 12. 03. 오후 11:59" (끝자리 형식이 깨졌을 때 대비)
+  var sm = /(\d{1,2})\.\s*(\d{1,2})\.\s*(오전|오후)\s*(\d{1,2}):(\d{2})/.exec(subj);
+  if (sm && (!date || !tm)) {
+    var y0 = tm ? +tm[1] : new Date().getFullYear(), h0 = (+sm[4] % 12) + (sm[3] === '오후' ? 12 : 0);
+    date = new Date(y0, +sm[1] - 1, +sm[2], h0, +sm[5]);
+  }
   var re = new RegExp('(' + FWD_APPS.map(function (a) { return a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')?필터 ?1?\\d{1,2}\\. ?\\d{1,2}\\. ?(오전|오후)');
   var cm = re.exec(b);
   var app = '';
@@ -289,7 +295,9 @@ function parseEmail(subject, body, fromName, opts) {
   if (fwd) {
     var p0 = parseMessage(fwd.text, opts);
     if (!p0) return null;
-    if (fwd.date) p0.date = fwd.date;                    // 문자를 받은 시각
+    var inText = extractDateTime_(normalizeText_(fwd.text), opts.now);
+    var hasTime = /\d{1,2}:\d{2}/.test(fwd.text) && inText.found;
+    if (fwd.date && !hasTime) p0.date = fwd.date;        // 본문에 시각이 없을 때만 문자 받은 시각 사용
     if (!p0.account) p0.account = fwd.app || '';
     else if (/^·/.test(p0.account) && fwd.app) p0.account = fwd.app + ' ' + p0.account;   // "·07507" → "하나은행 ·07507"
     p0.via = '문자';
