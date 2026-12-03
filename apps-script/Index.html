@@ -471,6 +471,8 @@ function alias(a) {
 function isSavingsAcctC(a) {
   return (S.data.accounts || []).some(function (x) { return x.kind === 'saving' && acctRe(x).test(a || ''); });
 }
+/** 내 이름으로 저축통장에 들어온 돈 (짝이 안 보이는 개인 용돈 통장에서 채운 돈) */
+function isRefill(t) { return t.type === '수입' && t.category === '저축/투자' && !t.link && isOwnName(t.merchant) && !/^\d+$/.test(String(t.merchant)) && isSavingsAcctC(t.account); }
 function isOwnName(m) { return (S.data.ownNames || []).some(function (n) { return n && String(m).indexOf(n) >= 0; }) || /^\d{6,}$/.test(String(m)); }
 /** 거래 제목: 이체는 「어디 → 어디」로 */
 function txPartner(t) {
@@ -537,6 +539,8 @@ function summarize(ym, uptoDay, ignoreWho) {
         if (t.category === '월급') { r.salary += t.amount; r.salaries.push(t); }
         break;
       case 'saving':
+        // 개인 용돈 통장에서 저축통장으로 채워 넣은 돈: 저축 목록에만 보이고 합계(들어온 돈·저축)에는 안 넣음
+        if (isRefill(t)) { r.savingTx.push(t); break; }
         r.saving += t.category === '저축인출' ? -t.amount : t.type === '수입' ? t.amount : v; r.savingTx.push(t);
         // 밖에서 저축통장으로 바로 들어온 돈(선물·용돈 등)은 들어온 돈이기도 함
         if (t.type === '수입' && t.category === '저축/투자' && !t.link && isSavingsAcctC(t.account)) { r.income += t.amount; r.incomeTx.push(t); }
@@ -786,6 +790,7 @@ function srcAcct(t) {
   if (t.type !== '수입') return alias(t.account) || t.source || '기타';
   var m = /^←\s*(.+?)(에서|$)/.exec(t.memo || '');
   if (m) return m[1].trim();
+  if (t.k === 'saving' && isRefill(t)) return '용돈에서 채움 · 합계 제외';
   if (t.k === 'income' || (t.category === '저축/투자' && !t.link)) return '밖에서 들어온 돈';
   return alias(t.account) || '기타';
 }
