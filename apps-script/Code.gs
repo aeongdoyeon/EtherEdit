@@ -32,6 +32,9 @@ var DUP_WINDOW_MS = 10 * 60 * 1000;
 var PAIR_WINDOW_MS = 60 * 60 * 1000;   // 통장 간 이동: 같은 금액 출금↔입금 1시간 이내
 var EXCLUDED_CATS = { '내부이동': 1, '카드대금': 1 };
 var CHAT_PKGS = ['com.kakao.talk', 'jp.naver.line.android', 'org.telegram.messenger'];
+// 문자 앱: 은행·카드 문자만 받음 (본문에 금융 단어가 있어야)
+var MSG_PKGS = ['com.samsung.android.messaging', 'com.google.android.apps.messaging', 'com.android.mms', 'com.lge.message', 'com.android.messaging'];
+var FIN_TEXT = /은행|뱅크|카드|저축|애큐온|금고|신협|우체국|증권|페이|입금|출금|승인|잔액/;
 // 카톡 알림톡 중 받아들일 채널 이름 (제목에 이 단어가 있어야 함)
 // 폰 앱 알림은 금융 앱에서 온 것만 받음 (Slack·메일·업무 앱 알림 제외)
 var FIN_APP = /카드|은행|뱅크|페이|pay|토스|toss|증권|저축|모니모|monimo|금고|신협|우체국|kbstar|kbcard|shinhan|hana|woori|nonghyup|nh\.|ibk|samsungcard|hyundaicard|lottecard|lcac|bccard|citibank|kakaobank|kbank|kakaopay|naverpay|payco|viva\.republica|monimo|한패스|머니/i;
@@ -276,7 +279,9 @@ function doPost(e) {
     var pkg = String(body.pkg || ''), isChat = CHAT_PKGS.indexOf(pkg) >= 0;
     if (isChat && !FIN_CHANNEL.test(title)) {
       res = { ok: false, reason: '일반 대화(금융 채널 아님)' };
-    } else if (body.source === '알림' && pkg && !isChat && !FIN_APP.test(pkg + ' ' + (body.app || ''))) {
+    } else if (MSG_PKGS.indexOf(pkg) >= 0 && !FIN_TEXT.test(text)) {
+      res = { ok: false, reason: '금융 문자가 아님' };
+    } else if (body.source === '알림' && pkg && !isChat && MSG_PKGS.indexOf(pkg) < 0 && !FIN_APP.test(pkg + ' ' + (body.app || ''))) {
       res = { ok: false, reason: '금융 앱 알림이 아님(' + (body.app || pkg) + ')' };
     } else if (REPORT_WORDS.test(text)) {
       res = { ok: false, reason: '거래가 아닌 리포트·안내' };
