@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="우리집 가계부">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>우리집 가계부</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; }
+  @media (prefers-color-scheme: dark) { html, body { background: #111; } }
+  #app { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  .msg { height: 100%; display: grid; place-items: center; padding: 24px; box-sizing: border-box; text-align: center;
+    font: 15px/1.6 -apple-system, system-ui, sans-serif; color: #8b95a1; }
+  .spin { width: 28px; height: 28px; margin: 0 auto 14px; border: 3px solid #e5e8eb; border-top-color: #3182f6; border-radius: 50%; animation: s .8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="msg" id="msg"><div><div class="spin"></div>가계부를 여는 중…</div></div>
+<script>
+/*
+ * 아이폰 홈 화면 앱.
+ * 가계부 화면(HTML)과 마지막 데이터를 이 폰에 저장해 두고 바로 띄운 뒤,
+ * 뒤에서 서버(Apps Script)에 새 화면·새 데이터를 받아 자동으로 바꿈 → 재설치 없이 업데이트.
+ * 키는 주소 #u=…&k=… 로 한 번만 받아 이 폰에만 저장 (이 파일에는 키가 없음).
+ */
+(function () {
+  var LS = window.localStorage;
+  var h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('u') && h.get('k')) {
+    LS.setItem('app.url', h.get('u')); LS.setItem('app.k', h.get('k'));
+    history.replaceState(null, '', location.pathname);
+  }
+  var URL0 = LS.getItem('app.url'), K0 = LS.getItem('app.k');
+  var msg = document.getElementById('msg');
+  if (!URL0 || !K0) {
+    msg.innerHTML = '<div>처음 한 번만 연결이 필요해요.<br><br>가계부 링크를 Safari로 열고<br>⚙ 설정 → 「아이폰 앱으로 설치」를 누른 뒤<br>공유 버튼 → 「홈 화면에 추가」를 해주세요.</div>';
+    return;
+  }
+
+  // 화면 안에서 쓰는 서버 호출 (안드로이드 앱의 LedgerApp 과 같은 모양)
+  var BRIDGE = '<script>(' + function (URL0) {
+    var served = false, fresh = null;
+    function remote(fn, k, args) {
+      return fetch(URL0, { method: 'POST', body: JSON.stringify({ rpc: fn, k: k, args: JSON.parse(args) }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { if (!j.ok) throw new Error(j.error || '서버 오류'); return JSON.stringify(j.result === undefined ? null : j.result); });
+    }
+    function done(id, ok, payload) { setTimeout(function () { window.__rpc(id, ok, payload); }, 0); }
+    window.LedgerApp = {
+      rpc: function (id, fn, k, args) {
+        var dk = 'app.data.' + k;
+        if (fn === 'apiLoad') {
+          if (fresh) { var f = fresh; fresh = null; return done(id, true, f); }
+          var cached = localStorage.getItem(dk);
+          if (!served && cached) {
+            served = true; done(id, true, cached);
+            remote(fn, k, args).then(function (r) { localStorage.setItem(dk, r); fresh = r; window.__appFresh && window.__appFresh(); }).catch(function () {});
+            return;
+          }
+          served = true;
+        }
+        remote(fn, k, args).then(function (r) {
+          if (fn === 'apiLoad') try { localStorage.setItem(dk, r); } catch (e) {}
+          done(id, true, r);
+        }).catch(function (e) { done(id, false, JSON.stringify(String(e && e.message || e))); });
+      }
+    };
+  } + ')(' + JSON.stringify(URL0) + ');<\/script>';
+
+  var frame = null, shown = null;
+  function show(html) {
+    shown = html;
+    var doc = html.replace(/<head>/i, '<head>' + BRIDGE).replace(/<base[^>]*>/i, '');
+    if (!frame) {
+      frame = document.createElement('iframe'); frame.id = 'app';
+      document.body.appendChild(frame);
+    }
+    frame.srcdoc = doc;
+    msg.style.display = 'none';
+  }
+  function refreshUi() {
+    fetch(URL0 + '?app=ui&k=' + encodeURIComponent(K0)).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok || !j.html || j.html === shown) return;
+      try { LS.setItem('app.ui', j.html); } catch (e) {}
+      show(j.html);
+    }).catch(function () {
+      if (!shown) msg.innerHTML = '<div>인터넷 연결을 확인해 주세요.<br><br><a href="" style="color:#3182f6">다시 시도</a></div>';
+    });
+  }
+  var cachedUi = LS.getItem('app.ui');
+  if (cachedUi) show(cachedUi);
+  refreshUi();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshUi(); });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+})();
+</script>
+</body>
+</html>

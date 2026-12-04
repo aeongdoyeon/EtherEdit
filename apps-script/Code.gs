@@ -168,7 +168,7 @@ function doGet(e) {
   var c = getConfig_();
   // 안드로이드 앱: 화면(HTML)을 받아 폰에 저장해 두고 씀 → 화면을 고쳐도 앱 재설치 없이 다음 실행 때 자동 반영
   if (prm.app === 'ui') {
-    if (!c.hookKey || prm.h !== c.hookKey) return json_({ ok: false, error: 'bad key' });
+    if (!(c.hookKey && prm.h === c.hookKey) && !viewerOf_(prm.k)) return json_({ ok: false, error: 'bad key' });
     var tu = HtmlService.createTemplateFromFile('Index');
     tu.viewKey = c.viewKey;
     return json_({ ok: true, html: tu.evaluate().getContent() });
@@ -314,7 +314,8 @@ function doPost(e) {
 /** 안드로이드 앱 → 서버 함수 호출 (웹에서 google.script.run 으로 부르는 것과 같은 함수만) */
 function appRpc_(b) {
   var c = getConfig_();
-  if (!c.hookKey || b.h !== c.hookKey) return { ok: false, error: 'bad key' };
+  // 안드로이드 앱(웹훅 키) 또는 아이폰 홈 화면 앱(가계부 링크 키)
+  if (!(c.hookKey && b.h === c.hookKey) && !viewerOf_(b.k)) return { ok: false, error: 'bad key' };
   var fns = { apiLoad: apiLoad, apiVersion: apiVersion, apiRaw: apiRaw, apiUpdate: apiUpdate, apiAdd: apiAdd, apiDelete: apiDelete,
     apiSetBudget: apiSetBudget, apiSetSettings: apiSetSettings, apiSetCard: apiSetCard, apiSetFixed: apiSetFixed, apiSetBalance: apiSetBalance,
     apiSetPrivate: apiSetPrivate, apiScanNow: apiScanNow, apiUnlock: apiUnlock, apiSetRecurStop: apiSetRecurStop };
@@ -902,6 +903,7 @@ function apiLoad(key) {
     excludedAccounts: c.excludedAccounts,
     viewer: viewer.role, viewerName: viewer.name,
     // 크롬에서 앱을 여는 intent 링크 (ledgersync://setup?...)
+    iosLink: 'https://aeongdoyeon.github.io/EtherEdit/#u=' + encodeURIComponent(ScriptApp.getService().getUrl()) + '&k=' + c.viewKey,
     appLink: viewer.role === 'shared' ? '' : 'intent://setup?url=' + encodeURIComponent(ScriptApp.getService().getUrl()) +
       '&key=' + c.hookKey + '&who=' + encodeURIComponent(viewer.role === 'partner' ? '남편' : '나') +
       '#Intent;scheme=ledgersync;package=com.ourhome.ledger;end',
