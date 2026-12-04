@@ -166,6 +166,13 @@ function doGet(e) {
   }
   ensurePersonalKeys_();
   var c = getConfig_();
+  // 안드로이드 앱: 화면(HTML)을 받아 폰에 저장해 두고 씀 → 화면을 고쳐도 앱 재설치 없이 다음 실행 때 자동 반영
+  if (prm.app === 'ui') {
+    if (!c.hookKey || prm.h !== c.hookKey) return json_({ ok: false, error: 'bad key' });
+    var tu = HtmlService.createTemplateFromFile('Index');
+    tu.viewKey = c.viewKey;
+    return json_({ ok: true, html: tu.evaluate().getContent() });
+  }
   if (!viewerOf_(prm.k)) {
     return HtmlService.createHtmlOutput('<p style="font-family:sans-serif;padding:24px">링크가 올바르지 않습니다. 가계부 주소 전체(…?k=키)를 사용하세요.</p>');
   }
@@ -269,6 +276,7 @@ function setupPage_() {
 function doPost(e) {
   var body = {};
   try { body = JSON.parse(e.postData.contents); } catch (err) { body = e.parameter || {}; }
+  if (body.rpc) return json_(appRpc_(body));
   var key = body.key || (e.parameter && e.parameter.key);
   if (key !== getConfig_().hookKey) return json_({ ok: false, error: 'bad key' });
 
@@ -301,6 +309,19 @@ function doPost(e) {
   });
   flushLog_();
   return json_({ ok: true, results: results });
+}
+
+/** 안드로이드 앱 → 서버 함수 호출 (웹에서 google.script.run 으로 부르는 것과 같은 함수만) */
+function appRpc_(b) {
+  var c = getConfig_();
+  if (!c.hookKey || b.h !== c.hookKey) return { ok: false, error: 'bad key' };
+  var fns = { apiLoad: apiLoad, apiVersion: apiVersion, apiRaw: apiRaw, apiUpdate: apiUpdate, apiAdd: apiAdd, apiDelete: apiDelete,
+    apiSetBudget: apiSetBudget, apiSetSettings: apiSetSettings, apiSetCard: apiSetCard, apiSetFixed: apiSetFixed, apiSetBalance: apiSetBalance,
+    apiSetPrivate: apiSetPrivate, apiScanNow: apiScanNow, apiUnlock: apiUnlock, apiSetRecurStop: apiSetRecurStop };
+  var f = fns[b.rpc];
+  if (!f) return { ok: false, error: 'unknown function' };
+  try { return { ok: true, result: f.apply(null, [b.k].concat(b.args || [])) }; }
+  catch (err) { return { ok: false, error: String(err && err.message || err) }; }
 }
 
 function json_(o) {

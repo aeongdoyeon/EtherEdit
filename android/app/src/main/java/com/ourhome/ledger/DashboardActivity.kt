@@ -1,0 +1,143 @@
+package com.ourhome.ledger
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * 가계부 화면.
+ * - 화면(HTML)과 마지막 데이터를 폰에 저장해 두고 바로 띄움 → 웹사이트처럼 매번 기다리지 않음
+ * - 뒤에서 서버에 새 데이터·새 화면이 있는지 확인해서 자동으로 바꿈 → 화면을 고쳐도 앱 재설치 필요 없음
+ */
+class DashboardActivity : Activity() {
+    private lateinit var web: WebView
+    private lateinit var prefs: Prefs
+    private val io = Executors.newCachedThreadPool()
+    private val uiFile by lazy { File(filesDir, "ui.html") }
+    private var shownUi: String? = null
+    @Volatile private var servedCache = false
+    @Volatile private var pendingFresh: String? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        if (!prefs.configured) {
+            startActivity(Intent(this, MainActivity::class.java)); finish(); return
+        }
+        web = WebView(this)
+        setContentView(web)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.addJavascriptInterface(Bridge(), "LedgerApp")
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url.toString()
+                if (u.startsWith(BASE)) return false
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (_: Exception) {}
+                return true
+            }
+        }
+        val cached = if (uiFile.exists()) uiFile.readText() else null
+        if (cached != null) show(cached) else web.loadDataWithBaseURL(BASE, assets.open("boot.html").bufferedReader().readText(), "text/html", "utf-8", null)
+        io.execute { refreshUi() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 다른 앱 갔다 돌아오면 새 화면이 있는지 다시 확인
+        if (::web.isInitialized && shownUi != null) io.execute { refreshUi() }
+    }
+
+    private fun show(html: String) {
+        shownUi = html
+        servedCache = false
+        web.loadDataWithBaseURL(BASE, html, "text/html", "utf-8", null)
+    }
+
+    /** 서버에서 최신 화면을 받아, 바뀌었으면 저장하고 다시 띄움 */
+    private fun refreshUi() {
+        try {
+            val conn = (URL(prefs.url + "?app=ui&h=" + Uri.encode(prefs.key)).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000; readTimeout = 30_000
+            }
+            val body = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+            val o = JSONObject(body)
+            if (!o.optBoolean("ok")) return
+            val html = o.getString("html")
+            if (html == shownUi) return
+            uiFile.writeText(html)
+            runOnUiThread { show(html) }
+        } catch (_: Exception) { /* 인터넷이 없으면 저장된 화면 그대로 */ }
+    }
+
+    private fun dataFile(k: String) = File(filesDir, "data_" + Integer.toHexString(k.hashCode()) + ".json")
+
+    private fun remote(fn: String, k: String, args: String): String {
+        val res = Sender.post(prefs.url, JSONObject().put("rpc", fn).put("h", prefs.key).put("k", k).put("args", JSONArray(args)))
+        if (!res.optBoolean("ok")) throw IllegalStateException(res.optString("error", "서버 오류"))
+        return when (val r = res.opt("result")) {
+            null, JSONObject.NULL -> "null"
+            is String -> JSONObject.quote(r)
+            else -> r.toString()
+        }
+    }
+
+    private fun reply(id: String, ok: Boolean, json: String) = runOnUiThread {
+        web.evaluateJavascript("window.__rpc(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(json) + ")", null)
+    }
+
+    inner class Bridge {
+        @JavascriptInterface
+        fun rpc(id: String, fn: String, k: String, args: String) {
+            if (fn == "apiLoad") {
+                pendingFresh?.let { pendingFresh = null; reply(id, true, it); return }
+                val f = dataFile(k)
+                if (!servedCache && f.exists()) {
+                    // 저장된 데이터로 먼저 그리고, 새 데이터는 뒤에서 받아 다시 그림
+                    servedCache = true
+                    reply(id, true, f.readText())
+                    io.execute {
+                        try {
+                            val r = remote(fn, k, args); f.writeText(r); pendingFresh = r
+                            runOnUiThread { web.evaluateJavascript("window.__appFresh && window.__appFresh()", null) }
+                        } catch (_: Exception) {}
+                    }
+                    return
+                }
+                servedCache = true
+            }
+            io.execute {
+                try {
+                    val r = remote(fn, k, args)
+                    if (fn == "apiLoad") dataFile(k).writeText(r)
+                    reply(id, true, r)
+                } catch (e: Exception) {
+                    reply(id, false, JSONObject.quote(e.message ?: "연결 오류"))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openSettings() = runOnUiThread { startActivity(Intent(this@DashboardActivity, MainActivity::class.java)) }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (::web.isInitialized && web.canGoBack()) web.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    companion object { const val BASE = "https://ledger.app/" }
+}

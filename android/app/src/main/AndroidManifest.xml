@@ -13,15 +13,26 @@
         android:allowBackup="false"
         android:supportsRtl="true">
 
+        <!-- 가계부 화면 (앱 아이콘으로 열림) -->
         <activity
-            android:name=".MainActivity"
+            android:name=".DashboardActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- 문자·알림 수집 설정 (가계부 ⚙ 설정 → 「폰 문자·알림 수집 설정」) -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="가계부 연결 설정"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

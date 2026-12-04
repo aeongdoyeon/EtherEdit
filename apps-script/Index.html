@@ -368,10 +368,24 @@ try { var saved = localStorage.getItem('ledger.tab'); if (saved) S.tab = saved; 
 function call(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
   return new Promise(function (res, rej) {
+    if (window.LedgerApp) {   // 안드로이드 앱 안: 앱이 서버에 대신 물어봄
+      var id = 'r' + (++call.n);
+      call.cb[id] = [res, rej];
+      return window.LedgerApp.rpc(id, fn, VIEW_KEY, JSON.stringify(args));
+    }
     if (typeof google === 'undefined' || !google.script) return res(Demo[fn].apply(null, args));
     google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn].apply(null, [VIEW_KEY].concat(args));
   });
 }
+
+call.n = 0; call.cb = {};
+window.__rpc = function (id, ok, payload) {
+  var cb = call.cb[id]; if (!cb) return; delete call.cb[id];
+  var v; try { v = JSON.parse(payload); } catch (e) { v = payload; }
+  if (ok) cb[0](v); else cb[1](new Error(v));
+};
+// 앱이 저장해 둔 데이터로 먼저 그린 뒤, 새 데이터가 오면 다시 그림
+window.__appFresh = function () { load(true); };
 
 /* ───── 포맷 ───── */
 var won = function (n) { return Math.round(n).toLocaleString('ko-KR') + '원'; };
@@ -1483,7 +1497,7 @@ function openFixedAdd() {
 }
 
 function openSettings() {
-  openSheet('<h3>설정</h3>' +
+  openSheet('<h3>설정</h3>' + (window.LedgerApp ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자·알림 수집 설정</button>' : '') +
     '<div class="field"><label>우리 가족 이름 (쉼표로 구분) — 이 이름으로 보낸·받은 돈은 「통장끼리 이동」으로 처리</label><input id="sNames" value="' + esc((S.data.ownNames || []).join(', ')) + '" placeholder="예: 김도연, 홍길동"></div>' +
     '<div class="grid2"><div class="field"><label>나 이름</label><input id="sMe" value="' + esc(S.data.me) + '"></div><div class="field"><label>배우자 이름</label><input id="sPartner" value="' + esc(S.data.partner) + '"></div></div>' +
     '<div class="grid2"><div class="field"><label>가계부 한 달 시작일 (월급일)</label><input id="sCycle" type="number" min="1" max="28" inputmode="numeric" value="' + cstart() + '"></div>' +

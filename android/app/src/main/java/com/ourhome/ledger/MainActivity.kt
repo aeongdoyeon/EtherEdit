@@ -76,6 +76,13 @@ class MainActivity : Activity() {
         handleSetupLink(intent)
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // 처음 설정을 마치고 뒤로 가면 가계부 화면으로
+        if (prefs.configured && isTaskRoot) startActivity(Intent(this, DashboardActivity::class.java))
+        @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleSetupLink(intent)
