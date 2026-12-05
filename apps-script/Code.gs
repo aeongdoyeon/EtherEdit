@@ -256,6 +256,7 @@ function jsonApi_(prm) {
       });
       bump_(); return { ok: true, fixed: nf };
     }
+    case 'phone': return { ok: true, phone: phoneSummary_(Number(prm.days) || 14) };
     case 'usage': return { ok: true, usage: usageSummary_(Number(prm.days) || 30) };
     case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
@@ -313,6 +314,7 @@ function doPost(e) {
   if (body.rpc) return json_(appRpc_(body));
   var key = body.key || (e.parameter && e.parameter.key);
   if (key !== getConfig_().hookKey) return json_({ ok: false, error: 'bad key' });
+  if (body.phoneUsage) return json_(savePhoneUsage_(body));
 
   ensureSheets_();
   var texts = body.texts || [body.text];
@@ -1201,6 +1203,51 @@ function apiPhotoGet(key, id) {
   var ps = ss_().getSheetByName(SHEET_PHOTO); if (!ps) return '';
   var row = photoRow_(ps, id); if (row < 0) return '';
   return ps.getRange(row, 3, 1, Math.max(1, ps.getLastColumn() - 2)).getValues()[0].join('');
+}
+
+/* ───────────── 폰 사용 패턴 (본인 폰에서 「사용 정보 접근」을 켠 경우만) ─────────────
+ * 날짜·앱별: 사용 시간(분), 연 횟수, 시간대별 연 횟수(0~23시). 숨긴 시트 「폰사용」, 본인만 봄 */
+var SHEET_PHONE = '폰사용';
+function savePhoneUsage_(body) {
+  var c = getConfig_(), who = (body.who === c.partner || body.who === '남편' || body.who === 'partner') ? c.partner : c.me;
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_PHONE);
+  if (!sh) { sh = ss.insertSheet(SHEET_PHONE); sh.getRange(1, 1, 1, 7).setValues([['날짜', '누구', '패키지', '앱', '사용분', '연횟수', '시간대']]); sh.hideSheet(); }
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues() : [];
+    var dkey = function (v) { return v instanceof Date ? Utilities.formatDate(v, 'Asia/Seoul', 'yyyy-MM-dd') : String(v); };
+    var idx = {}; rows.forEach(function (r, i) { r[0] = dkey(r[0]); idx[r[0] + '|' + r[1] + '|' + r[2]] = i; });
+    var add = [];
+    (body.days || []).forEach(function (d) {
+      (d.apps || []).forEach(function (a) {
+        var row = [String(d.date), who, String(a.pkg), String(a.label || a.pkg).slice(0, 40), Math.round(a.min || 0), a.opens || 0, JSON.stringify(a.hours || [])];
+        var k = row[0] + '|' + who + '|' + row[2];
+        if (k in idx) rows[idx[k]] = row; else add.push(row);
+      });
+    });
+    if (rows.length) sh.getRange(2, 1, rows.length, 7).setValues(rows);
+    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, 7).setValues(add);
+    return { ok: true, saved: add.length };
+  } finally { lock.releaseLock(); }
+}
+/** 최근 N일 요약: 앱별 하루 평균 사용분·연 횟수, 자주 여는 시간대 */
+function phoneSummary_(days) {
+  var sh = ss_().getSheetByName(SHEET_PHONE); if (!sh || sh.getLastRow() < 2) return { days: 0, apps: [] };
+  var since = Utilities.formatDate(new Date(Date.now() - days * 86400000), 'Asia/Seoul', 'yyyy-MM-dd');
+  var by = {}, dates = {};
+  sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues().forEach(function (r) {
+    var d = r[0] instanceof Date ? Utilities.formatDate(r[0], 'Asia/Seoul', 'yyyy-MM-dd') : String(r[0]);
+    if (d < since) return; dates[d] = 1;
+    var b = by[r[2]] = by[r[2]] || { app: r[3], min: 0, opens: 0, hours: [] };
+    b.min += Number(r[4]) || 0; b.opens += Number(r[5]) || 0;
+    try { JSON.parse(r[6] || '[]').forEach(function (v, h) { b.hours[h] = (b.hours[h] || 0) + v; }); } catch (e) {}
+  });
+  var n = Object.keys(dates).length || 1;
+  var apps = Object.keys(by).map(function (k) {
+    var b = by[k], peak = b.hours.map(function (v, h) { return [h, v || 0]; }).sort(function (x, y) { return y[1] - x[1]; }).slice(0, 3).filter(function (x) { return x[1]; }).map(function (x) { return x[0] + '시'; });
+    return { app: b.app, pkg: k, minPerDay: Math.round(b.min / n), opensPerDay: Math.round(b.opens / n * 10) / 10, peak: peak };
+  }).sort(function (x, y) { return y.minPerDay - x.minPerDay || y.opensPerDay - x.opensPerDay; });
+  return { days: n, apps: apps.slice(0, 40) };
 }
 
 /* ───────────── 앱 사용 기록 (어떤 화면·기능을 자주 쓰는지 → 위젯·비서 기능 고르는 데 씀) ───────────── */

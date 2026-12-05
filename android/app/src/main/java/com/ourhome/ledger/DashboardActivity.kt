@@ -96,6 +96,7 @@ class DashboardActivity : Activity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         AlertWorker.ensureChannel(this)
         AlertWorker.schedule(this)
+        if (UsageWorker.granted(this)) UsageWorker.schedule(this)
         val cached = if (uiFile.exists()) uiFile.readText() else null
         if (cached != null) show(cached) else web.loadDataWithBaseURL(BASE, assets.open("boot.html").bufferedReader().readText(), "text/html", "utf-8", null)
         io.execute { refreshUi() }
@@ -113,6 +114,13 @@ class DashboardActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // 사용 정보 접근을 막 허용하고 돌아왔으면 바로 한 번 모으고 예약
+        if (UsageWorker.granted(this)) {
+            UsageWorker.schedule(this)
+            if (prefs.usageOn) androidx.work.WorkManager.getInstance(this).enqueueUniqueWork("phone-usage-now", androidx.work.ExistingWorkPolicy.KEEP,
+                androidx.work.OneTimeWorkRequestBuilder<UsageWorker>().build())
+            if (::web.isInitialized) web.evaluateJavascript("window.__usageGranted && window.__usageGranted()", null)
+        }
         // 다른 앱 갔다 돌아오면 새 화면이 있는지 다시 확인
         if (::web.isInitialized && shownUi != null) io.execute { refreshUi() }
     }
@@ -184,6 +192,16 @@ class DashboardActivity : Activity() {
                     reply(id, false, JSONObject.quote(e.message ?: "연결 오류"))
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun usageStatus(): String = if (UsageWorker.granted(this@DashboardActivity)) (if (prefs.usageOn) "on" else "paused") else "off"
+
+        @JavascriptInterface
+        fun setUsage(on: Boolean) {
+            prefs.usageOn = on
+            if (on && !UsageWorker.granted(this@DashboardActivity)) runOnUiThread { UsageWorker.openSettings(this@DashboardActivity) }
+            else if (on) androidx.work.WorkManager.getInstance(this@DashboardActivity).enqueue(androidx.work.OneTimeWorkRequestBuilder<UsageWorker>().build())
         }
 
         @JavascriptInterface

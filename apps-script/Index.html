@@ -1792,8 +1792,21 @@ function openFixedAdd() {
   };
 }
 
+window.__usageGranted = function () { if (!window.__usageToasted) { window.__usageToasted = 1; } };
+document.addEventListener('click', function (e) {
+  if (e.target.closest && e.target.closest('#sUsage')) {
+    var st = window.LedgerApp.usageStatus();
+    if (st === 'on') { if (confirm('폰 사용 패턴 수집을 멈출까요?')) { window.LedgerApp.setUsage(false); closeSheet(); toast('수집을 멈췄어요'); } }
+    else { window.LedgerApp.setUsage(true); closeSheet(); toast(st === 'off' ? '목록에서 「우리집 가계부」를 찾아 허용해 주세요' : '다시 모으기 시작해요'); track('폰사용수집', 'on'); }
+  }
+});
 function openSettings() {
   openSheet('<h3>설정</h3>' + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자·알림 수집 설정</button>' : '') +
+    (window.LedgerApp && window.LedgerApp.usageStatus && S.data.viewer === 'me' ? (function () {
+      var st = window.LedgerApp.usageStatus();
+      return '<button class="btn" style="width:100%;margin-top:10px" id="sUsage">폰 사용 패턴 수집: <b>' + (st === 'on' ? '켜짐' : st === 'paused' ? '잠시 멈춤' : '꺼짐 (켜려면 누르기)') + '</b></button>' +
+        '<div class="note" style="margin-top:4px">어떤 앱을 언제 얼마나 쓰는지만 모아서 내 구글시트에만 저장해요. 화면 내용·메시지·위치는 안 봐요. 남편 화면엔 안 보여요.</div>';
+    })() : '') +
     '<div class="field"><label>우리 가족 이름 (쉼표로 구분) — 이 이름으로 보낸·받은 돈은 「통장끼리 이동」으로 처리</label><input id="sNames" value="' + esc((S.data.ownNames || []).join(', ')) + '" placeholder="예: 김도연, 홍길동"></div>' +
     '<div class="grid2"><div class="field"><label>나 이름</label><input id="sMe" value="' + esc(S.data.me) + '"></div><div class="field"><label>배우자 이름</label><input id="sPartner" value="' + esc(S.data.partner) + '"></div></div>' +
     '<div class="grid2"><div class="field"><label>가계부 한 달 시작일 (월급일)</label><input id="sCycle" type="number" min="1" max="28" inputmode="numeric" value="' + cstart() + '"></div>' +
