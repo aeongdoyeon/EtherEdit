@@ -41,11 +41,6 @@ class Prefs(context: Context) {
         get() = (sp.getString("seenAlerts", "") ?: "").split('\n').filter { it.isNotEmpty() }
         set(v) = sp.edit().putString("seenAlerts", v.joinToString("\n")).apply()
 
-    /** 비서(Claude API) 키 — 이 폰에만 저장, 화면(JS)에는 절대 안 돌려줌 */
-    var claudeKey: String
-        get() = sp.getString("claudeKey", "") ?: ""
-        set(v) = sp.edit().putString("claudeKey", v.trim()).apply()
-
     var consented: Boolean
         get() = sp.getBoolean("consent", false)
         set(v) = sp.edit().putBoolean("consent", v).apply()

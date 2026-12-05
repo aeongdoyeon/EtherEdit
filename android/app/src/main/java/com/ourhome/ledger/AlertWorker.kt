@@ -74,21 +74,15 @@ class AlertWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                     @JavascriptInterface
                     fun calendar(from: Double, to: Double): String = Native.calendar(applicationContext, from.toLong(), to.toLong())
                     @JavascriptInterface
-                    fun claude(id: String, body: String) {
-                        io.execute {
-                            val (ok, res) = Native.claude(applicationContext, body)
-                            main.post { w.evaluateJavascript("window.__claude(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(res) + ")", null) }
-                        }
-                    }
-                    @JavascriptInterface
-                    fun claudeReady(): Boolean = prefs.claudeKey.isNotBlank()
+                    fun calendarAdd(title: String, start: Double, end: Double, allDay: Boolean, location: String, note: String): String =
+                        Native.calendarAdd(applicationContext, title, start.toLong(), end.toLong(), allDay, location, note)
                     @JavascriptInterface
                     fun geocode(addr: String): String = Native.geocode(applicationContext, addr)
                 }, "LedgerApp")
                 w.loadDataWithBaseURL(DashboardActivity.BASE, html, "text/html", "utf-8", null)
             } catch (_: Exception) { done.countDown() }
         }
-        val finished = done.await(200, TimeUnit.SECONDS)
+        val finished = done.await(120, TimeUnit.SECONDS)
         main.post { web?.destroy() }
         io.shutdown()
         if (!finished) return Result.retry()
@@ -107,8 +101,10 @@ class AlertWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
         return Result.success()
     }
 
-    private fun notify(id: String, title: String, body: String, url: String, openTab: String = "") {
-        val ctx = applicationContext
+    private fun notify(id: String, title: String, body: String, url: String, openTab: String = "") = show(applicationContext, id, title, body, url, openTab)
+
+    companion object {
+    fun show(ctx: Context, id: String, title: String, body: String, url: String, openTab: String = "") {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureChannel(ctx)
         // url이 있으면 그 앱으로 (예: 네이버 지도 길안내), 없으면 가계부
@@ -127,7 +123,6 @@ class AlertWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
         try { nm.notify(id.hashCode(), n) } catch (_: SecurityException) { /* 알림 권한 꺼짐 */ }
     }
 
-    companion object {
         const val CHANNEL = "ledger_alerts"
 
         fun ensureChannel(ctx: Context) {

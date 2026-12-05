@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// 비서(구독 Claude 클라우드 세션)가 가계부를 보는 도구.
+// 환경 변수: LEDGER_URL (가계부 웹 앱 /exec 주소), LEDGER_TOKEN (앱 설정 「비서 연결 토큰」)
+// 사용: node assistant/ledger.mjs <명령> [인자...]   — 명령 목록은 맨 아래 help
+const URL_ = process.env.LEDGER_URL, TOKEN = process.env.LEDGER_TOKEN;
+if (!URL_ || !TOKEN) { console.error('LEDGER_URL / LEDGER_TOKEN 환경 변수가 없어요. (클라우드 환경 설정에 넣어야 함)'); process.exit(2); }
+
+async function api(cmd, ...args) {
+  const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: TOKEN, cmd, args }), redirect: 'follow' });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || 'failed');
+  return j.result;
+}
+const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
+const pad = n => String(n).padStart(2, '0');
+const fmt = d => { d = new Date(d); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const NOT_SPEND = new Set(['내부이동', '카드대금', '저축/투자', '저축인출']);
+const opt = (a, k) => { const i = a.indexOf('--' + k); return i >= 0 ? a.splice(i, 2)[1] : undefined; };
+let _data;
+const load = async () => _data ||= await api('load');
+const txLine = t => [t.id, fmt(t.date), t.who, t.merchant, t.type + ' ' + won(t.amount), t.category, t.account, t.memo || '', t.priv ? '개인' : ''].join(' | ');
+
+const C = {
+  async overview() {   // 브리핑용 한 번에 보기
+    const d = await load(), now = new Date(), d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+    const today = d.txs.filter(t => new Date(t.date) >= d0 && t.type === '지출' && !NOT_SPEND.has(t.category));
+    const m0 = new Date(now.getFullYear(), now.getMonth(), 1);
+    const month = d.txs.filter(t => new Date(t.date) >= m0 && t.type === '지출' && !NOT_SPEND.has(t.category));
+    const byCat = {}; month.forEach(t => byCat[t.category] = (byCat[t.category] || 0) + t.amount);
+    console.log(`# ${d.me}님 · 지금 ${fmt(now)}`);
+    console.log(`오늘 지출 ${won(today.reduce((s, t) => s + t.amount, 0))} (${today.length}건): ` + today.map(t => t.merchant + ' ' + won(t.amount)).join(', '));
+    console.log(`이번 달(1일부터) 지출 ${won(month.reduce((s, t) => s + t.amount, 0))}, 예산 ${d.budgets?.['전체'] ? won(d.budgets['전체']) : '없음'} — 결제주기 기준 정확한 값은 앱 홈 화면`);
+    console.log('카테고리: ' + Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => k + ' ' + won(v)).join(', '));
+    const uncat = month.filter(t => t.category === '미분류'); if (uncat.length) console.log(`미분류 ${uncat.length}건`);
+    const soon = (d.notices || []).filter(n => { const dd = (new Date(n.dueDate) - d0) / 864e5; return dd >= -1 && dd <= 7; });
+    if (soon.length) console.log('곧 나갈 돈(청구 알림): ' + soon.map(n => `${fmt(n.dueDate).slice(5, 10)} ${n.name} ${n.kind} ${won(n.amount)}`).join(', '));
+    (d.subs || []).filter(s => s.status === '해지예정' || /인상/.test(s.note || '')).forEach(s => console.log(`구독 ${s.service}: ${s.status} ${s.note || ''}`));
+    if (d.assist) console.log(`집 ${d.assist.home} · 회사 ${d.assist.work} · 출근 ${d.assist.workStart} 퇴근 ${d.assist.workEnd} · ${d.assist.mode === 'public' ? '대중교통' : d.assist.mode}`);
+  },
+  async search(a) {    // search <단어|금액 이상> [--limit 30] [--days 90]
+    const d = await load(), lim = +(opt(a, 'limit') || 30), days = +(opt(a, 'days') || 3650), q = a.join(' ').toLowerCase();
+    const since = Date.now() - days * 864e5, min = +((/(\d+)\s*원?\s*이상/.exec(q) || [])[1] || 0), words = q.replace(/\d+\s*원?\s*이상/, '').split(/\s+/).filter(Boolean);
+    const hit = d.txs.filter(t => new Date(t.date) >= since && t.amount >= min && words.every(w => [t.merchant, t.category, t.account, t.memo, t.who, t.amount].join(' ').toLowerCase().includes(w)))
+      .sort((x, y) => new Date(y.date) - new Date(x.date)).slice(0, lim);
+    console.log(hit.map(txLine).join('\n') || '없음'); console.log('(id | 일시 | 누구 | 가게 | 구분 금액 | 카테고리 | 결제수단 | 메모 | 개인)');
+  },
+  async recent(a) { return C.search(['--limit', a[0] || '20']); },
+  async month(a) {     // month 2026-11 : 그 달(1일~말일) 카테고리·가게별
+    const d = await load(), [y, m] = (a[0] || '').split('-').map(Number), now = new Date();
+    const from = new Date(y || now.getFullYear(), (m || now.getMonth() + 1) - 1, 1), to = new Date(from.getFullYear(), from.getMonth() + 1, 1);
+    const list = d.txs.filter(t => { const x = new Date(t.date); return x >= from && x < to; });
+    const sum = (f) => list.filter(f).reduce((s, t) => s + t.amount, 0);
+    const by = (key) => { const o = {}; list.filter(t => t.type === '지출' && !NOT_SPEND.has(t.category)).forEach(t => o[t[key]] = (o[t[key]] || 0) + t.amount); return Object.entries(o).sort((a, b) => b[1] - a[1]); };
+    console.log(`${from.getFullYear()}-${pad(from.getMonth() + 1)} 지출 ${won(sum(t => t.type === '지출' && !NOT_SPEND.has(t.category)))} · 수입 ${won(sum(t => t.type === '수입' && !NOT_SPEND.has(t.category)))}`);
+    console.log('카테고리: ' + by('category').map(([k, v]) => k + ' ' + won(v)).join(', '));
+    console.log('가게 TOP: ' + by('merchant').slice(0, 12).map(([k, v]) => k + ' ' + won(v)).join(', '));
+  },
+  async calendar() { const c = await api('calendar'); if (!c) return console.log('아직 폰에서 일정을 안 올렸어요 (가계부 앱을 한 번 열면 올라감)');
+    console.log(`(폰에서 ${fmt(c.at)}에 올린 앞으로 3일 일정)`); c.events.forEach(e => console.log((e.allDay ? fmt(e.start).slice(0, 10) + ' 종일' : fmt(e.start) + '~' + fmt(e.end).slice(11)) + ' | ' + e.title + (e.location ? ' | ' + e.location : ''))); },
+  async phone(a) { console.log(JSON.stringify(await api('phone', +(a[0] || 7)), null, 1)); },
+  async activity(a) { (await api('activity', +(a[0] || 80))).forEach(e => console.log([e.t, e.app, e.a, e.x, e.s ? '화면: ' + String(e.s).slice(0, 150) : ''].filter(Boolean).join(' | '))); },
+  async usage(a) { console.log(JSON.stringify(await api('usage', +(a[0] || 14)), null, 1)); },
+  async memory() { (await api('memory')).forEach((m, i) => console.log(i + '. ' + m.x + ' (' + m.t + ')')); },
+  async remember(a) { console.log('저장, 총 ' + await api('remember', a.join(' '))); },
+  async forget(a) { console.log(await api('forget', a.join(' ')) + '개 지움'); },
+  async msgs(a) { (await api('msgs', +(a[0] || 20))).forEach(m => console.log(fmt(m.at) + ' | ' + (m.r === 'u' ? '도연님' : '비서') + ' | ' + m.t.replace(/\n/g, ' / '))); },
+  async say(a) {       // say "메시지" [--link url] [--cal-title .. --cal-start "YYYY-MM-DD HH:mm" --cal-end .. --cal-location ..]
+    const link = opt(a, 'link') || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
+    const act = ct && cs ? { type: 'calendar_add', title: ct, start: cs, end: ce || '', location: cl || '' } : null;
+    await api('say', a.join(' '), link, act); console.log('보냈어요' + (act ? ' (폰이 캘린더에 넣어요)' : ''));
+  },
+  async inbox() { const m = await api('inbox'); console.log(m.map(x => fmt(x.at) + ' | ' + x.t).join('\n') || '없음'); },
+  async wait(a) {      // wait [분=110] : 도연님이 앱 비서 탭에 말을 쓰면 출력하고 끝남 (10초마다 확인)
+    const until = Date.now() + (+(a[0] || 110)) * 60000;
+    while (Date.now() < until) {
+      try { const m = await api('inbox'); if (m.length) { console.log('새 말:\n' + m.map(x => fmt(x.at) + ' | ' + x.t).join('\n')); return; } } catch (e) { console.error('확인 실패: ' + e.message); }
+      await new Promise(r => setTimeout(r, 10000));
+    }
+    console.log('시간 끝 (새 말 없음) — 다시 wait 하세요');
+  },
+  async update(a) {    // update <id> [--memo ..] [--category ..] [--learn]
+    const id = a.shift(), p = {}, memo = opt(a, 'memo'), cat = opt(a, 'category');
+    if (memo != null) p.memo = memo; if (cat) { p.category = cat; p.learn = a.includes('--learn'); }
+    console.log(await api('update', id, p));
+  },
+  async add(a) {       // add --amount 20000 --merchant 시장 [--category 식비] [--type 지출] [--date "2026-12-05 13:00"] [--memo ..]
+    const t = { amount: +opt(a, 'amount'), merchant: opt(a, 'merchant'), category: opt(a, 'category'), type: opt(a, 'type') || '지출', memo: opt(a, 'memo') || '' };
+    const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
+    t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
+  },
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | inbox | wait [분] | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+};
+const [cmd = 'help', ...rest] = process.argv.slice(2);
+process.env.TZ ||= 'Asia/Seoul';
+(C[cmd] || C.help)(rest).catch(e => { console.error('오류: ' + e.message); process.exit(1); });

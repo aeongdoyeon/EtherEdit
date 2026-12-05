@@ -40,31 +40,38 @@ object Native {
         return out.toString()
     }
 
-    /**
-     * 비서: Claude API 호출. 화면(JS)이 만든 요청 본문을 받아 키를 붙여 보냄.
-     * 키는 Prefs에만 있고 JS로는 안 나감. 보내는 곳은 api.anthropic.com 고정.
-     * @return (성공, 응답 JSON 또는 오류 메시지)
-     */
-    fun claude(ctx: Context, body: String): Pair<Boolean, String> {
-        val key = Prefs(ctx).claudeKey
-        if (key.isBlank()) return false to "비서 키가 없어요. 설정에서 연결해 주세요."
+    /** 비서가 시킨 일정 넣기 → 구글 계정 기본 캘린더. "ok" 또는 이유 */
+    fun calendarAdd(ctx: Context, title: String, start: Long, end: Long, allDay: Boolean, location: String, note: String): String {
+        if (ctx.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) return "no-permission"
         return try {
-            val conn = (java.net.URL("https://api.anthropic.com/v1/messages").openConnection() as java.net.HttpURLConnection).apply {
-                requestMethod = "POST"; doOutput = true
-                connectTimeout = 20_000; readTimeout = 240_000
-                setRequestProperty("content-type", "application/json")
-                setRequestProperty("x-api-key", key)
-                setRequestProperty("anthropic-version", "2026-10-21")
-                setRequestProperty("anthropic-beta", "server-side-fallback-2026-07-01")
+            var calId = -1L
+            ctx.contentResolver.query(CalendarContract.Calendars.CONTENT_URI,
+                arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.IS_PRIMARY, CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL),
+                null, null, null)?.use { c ->
+                var best = -1
+                while (c.moveToNext()) {
+                    if (c.getInt(3) < CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) continue
+                    val score = (if (c.getInt(1) == 1) 2 else 0) + (if (c.getString(2) == "com.google") 1 else 0)
+                    if (score > best) { best = score; calId = c.getLong(0) }
+                }
             }
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val text = (if (code < 400) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
-            conn.disconnect()
-            if (code < 400) true to text
-            else false to (try { JSONObject(text).optJSONObject("error")?.optString("message") } catch (_: Exception) { null } ?: "오류 $code")
-                .let { m -> when (code) { 401 -> "키가 맞지 않아요 (401)"; 429 -> "잠시 뒤에 다시 (요청이 많아요)"; 529 -> "Claude가 바빠요. 잠시 뒤에 다시"; else -> m } }
-        } catch (e: Exception) { false to ("연결 오류: " + (e.message ?: "")) }
+            if (calId < 0) return "no-calendar"
+            val utc = java.util.TimeZone.getTimeZone("UTC")
+            // 종일 일정은 UTC 자정 기준
+            fun day(ms: Long): Long { val l = java.util.Calendar.getInstance(); l.timeInMillis = ms
+                return java.util.Calendar.getInstance(utc).apply { clear(); set(l.get(java.util.Calendar.YEAR), l.get(java.util.Calendar.MONTH), l.get(java.util.Calendar.DAY_OF_MONTH)) }.timeInMillis }
+            val v = android.content.ContentValues().apply {
+                put(CalendarContract.Events.CALENDAR_ID, calId)
+                put(CalendarContract.Events.TITLE, title)
+                put(CalendarContract.Events.EVENT_LOCATION, location)
+                put(CalendarContract.Events.DESCRIPTION, note)
+                put(CalendarContract.Events.DTSTART, if (allDay) day(start) else start)
+                put(CalendarContract.Events.DTEND, if (allDay) day(end) else end)
+                put(CalendarContract.Events.ALL_DAY, if (allDay) 1 else 0)
+                put(CalendarContract.Events.EVENT_TIMEZONE, if (allDay) "UTC" else "Asia/Seoul")
+            }
+            if (ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v) != null) "ok" else "fail"
+        } catch (e: Exception) { "error" }
     }
 
     /** "위도,경도" 또는 "" */

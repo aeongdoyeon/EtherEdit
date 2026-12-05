@@ -97,6 +97,8 @@ class DashboardActivity : Activity() {
             need.add(android.Manifest.permission.POST_NOTIFICATIONS)
         if (checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             need.add(android.Manifest.permission.READ_CALENDAR)   // 비서: 오늘 일정 챙기기
+        if (checkSelfPermission(android.Manifest.permission.WRITE_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.WRITE_CALENDAR)  // 비서: "캘린더에 넣어줘"
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 7)
         AlertWorker.ensureChannel(this)
         AlertWorker.schedule(this)
@@ -123,8 +125,11 @@ class DashboardActivity : Activity() {
         if (open != null && ::web.isInitialized) web.evaluateJavascript("window.go && go(" + JSONObject.quote(open) + ")", null)
     }
 
+    override fun onPause() { super.onPause(); visible = false }
+
     override fun onResume() {
         super.onResume()
+        visible = true
         // 사용 정보 접근을 막 허용하고 돌아왔으면 바로 한 번 모으고 예약
         if (UsageWorker.granted(this)) {
             UsageWorker.schedule(this)
@@ -215,16 +220,11 @@ class DashboardActivity : Activity() {
         fun geocode(addr: String): String = Native.geocode(this@DashboardActivity, addr)
 
         @JavascriptInterface
-        fun claude(id: String, body: String) {
-            io.execute {
-                val (ok, res) = Native.claude(this@DashboardActivity, body)
-                runOnUiThread { web.evaluateJavascript("window.__claude(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(res) + ")", null) }
-            }
-        }
+        fun calendarAdd(title: String, start: Double, end: Double, allDay: Boolean, location: String, note: String): String =
+            Native.calendarAdd(this@DashboardActivity, title, start.toLong(), end.toLong(), allDay, location, note)
+        /** 비서에게 말을 보낸 뒤: 앱을 나가도 답이 오면 알림 */
         @JavascriptInterface
-        fun claudeReady(): Boolean = prefs.claudeKey.isNotBlank()
-        @JavascriptInterface
-        fun setClaudeKey(k: String) { prefs.claudeKey = k }
+        fun waitReply(k: String) = ReplyWorker.start(this@DashboardActivity, k)
 
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
@@ -260,5 +260,6 @@ class DashboardActivity : Activity() {
         if (::web.isInitialized && web.canGoBack()) web.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
-    companion object { const val BASE = "https://ledger.app/"; private const val REQ_FILE = 41 }
+    companion object { const val BASE = "https://ledger.app/"; private const val REQ_FILE = 41
+        @Volatile var visible = false }
 }

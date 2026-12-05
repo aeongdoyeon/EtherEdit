@@ -315,6 +315,7 @@ function doPost(e) {
   var body = {};
   try { body = JSON.parse(e.postData.contents); } catch (err) { body = e.parameter || {}; }
   if (body.rpc) return json_(appRpc_(body));
+  if (body.at) return json_(assistCmd_(body));
   var key = body.key || (e.parameter && e.parameter.key);
   if (key !== getConfig_().hookKey) return json_({ ok: false, error: 'bad key' });
   if (body.phoneUsage) return json_(savePhoneUsage_(body));
@@ -1094,6 +1095,8 @@ function apiLoad(key) {
     subs: viewer.role === 'me' ? readSubs_() : [],
     // 비서 설정 (집·회사·출퇴근·브리핑 시간) — 본인 화면에만
     assist: viewer.role === 'me' ? JSON.parse(props_().getProperty('ASSIST') || 'null') : null,
+    assistToken: viewer.role === 'me' ? assistToken_() : '',
+    assistLast: viewer.role === 'me' ? Number(props_().getProperty('ASSIST_LAST') || 0) : 0,
     notices: readNotices_(),
     fixedManual: c.fixedManual,
     recurStop: c.recurStop,
@@ -1286,6 +1289,13 @@ function apiAssist(key, kind, arg) {
     case 'activity': return readActivity_(Math.min(Number(arg) || 80, 400));
     case 'usage': return usageSummary_(Math.min(Number(arg) || 14, 90));
     case 'memory': return mem();
+    case 'msgs': return readAssistMsgs_(Math.min(Number(arg) || 60, 200));
+    case 'ask': {
+      var text = String(arg || '').trim().slice(0, 2000); if (!text) return false;
+      assistSheet_().appendRow([new Date(), text, '', 'u', '']);
+      pp.setProperty('ASSIST_PENDING', String(Date.now())); return true;
+    }
+    case 'calendar_put': pp.setProperty('ASSIST_CAL', JSON.stringify({ at: Date.now(), events: (arg || []).slice(0, 60) }).slice(0, 9000)); return true;
     case 'remember': {
       var m = mem(), x = String(arg || '').trim().slice(0, 300);
       if (x && !m.some(function (o) { return o.x === x; })) m.push({ t: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd'), x: x });
@@ -1299,6 +1309,58 @@ function apiAssist(key, kind, arg) {
     }
   }
   throw new Error('unknown kind');
+}
+
+/* ───────────── 비서 (구독 Claude 클라우드 세션) ─────────────
+ * 정해진 시각에 Claude Code 클라우드 세션이 열려 assistant/ledger.mjs 로 이 API를 부름.
+ * 세션 환경에 LEDGER_TOKEN(= 아래 토큰, 도연님 앱 설정에서 복사)을 넣어 둠 → 도연님 개인 보기 권한.
+ */
+var SHEET_ASSIST = '비서';
+function assistToken_() {
+  var pp = props_(), t = pp.getProperty('ASSIST_TOKEN');
+  if (!t) { t = 'at_' + Utilities.getUuid().replace(/-/g, ''); pp.setProperty('ASSIST_TOKEN', t); }
+  return t;
+}
+function assistSheet_() {
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_ASSIST);
+  if (!sh) { sh = ss.insertSheet(SHEET_ASSIST); sh.getRange(1, 1, 1, 5).setValues([['일시', '내용', '링크', '누가', '할일']]); sh.hideSheet(); }
+  return sh;
+}
+/** 대화: r = 'u'(도연님) | 'a'(비서), act = 폰이 할 일(일정 추가 등) */
+function readAssistMsgs_(n) {
+  var sh = ss_().getSheetByName(SHEET_ASSIST); if (!sh || sh.getLastRow() < 2) return [];
+  var cnt = Math.min(n, sh.getLastRow() - 1);
+  return sh.getRange(sh.getLastRow() - cnt + 1, 1, cnt, 5).getValues().map(function (r) {
+    var act = null; try { act = r[4] ? JSON.parse(r[4]) : null; } catch (e) {}
+    return { at: new Date(r[0]).getTime(), t: String(r[1]), link: String(r[2] || ''), r: r[3] === 'u' ? 'u' : 'a', act: act };
+  });
+}
+function assistCmd_(b) {
+  var tok = props_().getProperty('ASSIST_TOKEN');
+  if (!tok || b.at !== tok) return { ok: false, error: 'bad token' };
+  var k = getConfig_().meKey, a = b.args || [];
+  try {
+    switch (b.cmd) {
+      case 'load': return { ok: true, result: apiLoad(k) };
+      case 'phone': case 'activity': case 'usage': case 'memory': case 'remember': case 'forget': case 'msgs':
+        return { ok: true, result: apiAssist(k, b.cmd, a[0]) };
+      case 'calendar': return { ok: true, result: JSON.parse(props_().getProperty('ASSIST_CAL') || 'null') };
+      case 'update': return { ok: true, result: apiUpdate(k, String(a[0]), a[1] || {}) };
+      case 'add': return { ok: true, result: apiAdd(k, a[0] || {}) };
+      case 'say': {
+        assistSheet_().appendRow([new Date(), String(a[0] || '').slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 2000) : '']);
+        var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING');
+        return { ok: true };
+      }
+      case 'inbox': {   // 아직 답 안 한 도연님 말 (빠른 확인: 기다리는 말이 없으면 시트를 안 읽음)
+        if (!props_().getProperty('ASSIST_PENDING')) return { ok: true, result: [] };
+        var all = readAssistMsgs_(30), out = [];
+        for (var i = all.length - 1; i >= 0 && all[i].r === 'u'; i--) out.unshift(all[i]);
+        return { ok: true, result: out };
+      }
+    }
+    return { ok: false, error: 'unknown cmd' };
+  } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
 }
 
 /** 최근 N일 요약: 앱별 하루 평균 사용분·연 횟수, 자주 여는 시간대 */
