@@ -116,6 +116,13 @@ class DashboardActivity : Activity() {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        setIntent(i)
+        val open = i.getStringExtra("open")
+        if (open != null && ::web.isInitialized) web.evaluateJavascript("window.go && go(" + JSONObject.quote(open) + ")", null)
+    }
+
     override fun onResume() {
         super.onResume()
         // 사용 정보 접근을 막 허용하고 돌아왔으면 바로 한 번 모으고 예약
@@ -132,7 +139,10 @@ class DashboardActivity : Activity() {
     private fun show(html: String) {
         shownUi = html
         servedCache = false
-        web.loadDataWithBaseURL(BASE, html, "text/html", "utf-8", null)
+        // 비서 알림을 눌러서 왔으면 비서 탭으로
+        val open = intent?.getStringExtra("open")
+        val pre = if (open != null) "<script>window.__openTab=" + JSONObject.quote(open) + "</script>" else ""
+        web.loadDataWithBaseURL(BASE, pre + html, "text/html", "utf-8", null)
     }
 
     /** 서버에서 최신 화면을 받아, 바뀌었으면 저장하고 다시 띄움 */
@@ -203,6 +213,18 @@ class DashboardActivity : Activity() {
 
         @JavascriptInterface
         fun geocode(addr: String): String = Native.geocode(this@DashboardActivity, addr)
+
+        @JavascriptInterface
+        fun claude(id: String, body: String) {
+            io.execute {
+                val (ok, res) = Native.claude(this@DashboardActivity, body)
+                runOnUiThread { web.evaluateJavascript("window.__claude(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(res) + ")", null) }
+            }
+        }
+        @JavascriptInterface
+        fun claudeReady(): Boolean = prefs.claudeKey.isNotBlank()
+        @JavascriptInterface
+        fun setClaudeKey(k: String) { prefs.claudeKey = k }
 
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }

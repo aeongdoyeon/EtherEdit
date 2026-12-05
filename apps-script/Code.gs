@@ -360,7 +360,7 @@ function appRpc_(b) {
   var fns = { apiLoad: apiLoad, apiVersion: apiVersion, apiRaw: apiRaw, apiUpdate: apiUpdate, apiAdd: apiAdd, apiDelete: apiDelete,
     apiSetBudget: apiSetBudget, apiSetSettings: apiSetSettings, apiSetCard: apiSetCard, apiSetFixed: apiSetFixed, apiSetBalance: apiSetBalance,
     apiSetPrivate: apiSetPrivate, apiScanNow: apiScanNow, apiUnlock: apiUnlock, apiSetRecurStop: apiSetRecurStop,
-    apiPhotoSet: apiPhotoSet, apiPhotoGet: apiPhotoGet, apiUsage: apiUsage };
+    apiPhotoSet: apiPhotoSet, apiPhotoGet: apiPhotoGet, apiUsage: apiUsage, apiAssist: apiAssist };
   var f = fns[b.rpc];
   if (!f) return { ok: false, error: 'unknown function' };
   try { return { ok: true, result: f.apply(null, [b.k].concat(b.args || [])) }; }
@@ -1270,6 +1270,35 @@ function readActivity_(n) {
   return sh.getRange(sh.getLastRow() - cnt + 1, 1, cnt, 6).getValues().map(function (r) {
     return { t: Utilities.formatDate(new Date(r[0]), 'Asia/Seoul', 'MM/dd HH:mm'), who: r[1], app: r[2], a: r[3], x: r[4], s: r[5] };
   });
+}
+
+/**
+ * 비서 채팅이 쓰는 데이터 (본인 개인 키만): 폰 사용 요약, 앱 안 활동, 가계부 사용, 기억 메모
+ * 기억 메모는 스크립트 속성 ASSIST_MEM 에 [{t, x}] 로 (최대 80개)
+ */
+function apiAssist(key, kind, arg) {
+  var v = auth_(key);
+  if (v.role !== 'me') throw new Error('본인만 쓸 수 있어요');
+  var pp = props_();
+  var mem = function () { try { return JSON.parse(pp.getProperty('ASSIST_MEM') || '[]'); } catch (e) { return []; } };
+  switch (kind) {
+    case 'phone': return phoneSummary_(Math.min(Number(arg) || 7, 60));
+    case 'activity': return readActivity_(Math.min(Number(arg) || 80, 400));
+    case 'usage': return usageSummary_(Math.min(Number(arg) || 14, 90));
+    case 'memory': return mem();
+    case 'remember': {
+      var m = mem(), x = String(arg || '').trim().slice(0, 300);
+      if (x && !m.some(function (o) { return o.x === x; })) m.push({ t: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd'), x: x });
+      while (JSON.stringify(m).length > 8000 && m.length) m.shift();
+      pp.setProperty('ASSIST_MEM', JSON.stringify(m.slice(-80))); return m.length;
+    }
+    case 'forget': {
+      var m2 = mem(), q = String(arg || '');
+      var keep = m2.filter(function (o, i) { return String(i) !== q && o.x.indexOf(q) < 0; });
+      pp.setProperty('ASSIST_MEM', JSON.stringify(keep)); return m2.length - keep.length;
+    }
+  }
+  throw new Error('unknown kind');
 }
 
 /** 최근 N일 요약: 앱별 하루 평균 사용분·연 횟수, 자주 여는 시간대 */

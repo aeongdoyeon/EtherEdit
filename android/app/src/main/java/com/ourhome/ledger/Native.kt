@@ -40,6 +40,33 @@ object Native {
         return out.toString()
     }
 
+    /**
+     * 비서: Claude API 호출. 화면(JS)이 만든 요청 본문을 받아 키를 붙여 보냄.
+     * 키는 Prefs에만 있고 JS로는 안 나감. 보내는 곳은 api.anthropic.com 고정.
+     * @return (성공, 응답 JSON 또는 오류 메시지)
+     */
+    fun claude(ctx: Context, body: String): Pair<Boolean, String> {
+        val key = Prefs(ctx).claudeKey
+        if (key.isBlank()) return false to "비서 키가 없어요. 설정에서 연결해 주세요."
+        return try {
+            val conn = (java.net.URL("https://api.anthropic.com/v1/messages").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true
+                connectTimeout = 20_000; readTimeout = 240_000
+                setRequestProperty("content-type", "application/json")
+                setRequestProperty("x-api-key", key)
+                setRequestProperty("anthropic-version", "2026-10-21")
+                setRequestProperty("anthropic-beta", "server-side-fallback-2026-07-01")
+            }
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val text = (if (code < 400) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            conn.disconnect()
+            if (code < 400) true to text
+            else false to (try { JSONObject(text).optJSONObject("error")?.optString("message") } catch (_: Exception) { null } ?: "오류 $code")
+                .let { m -> when (code) { 401 -> "키가 맞지 않아요 (401)"; 429 -> "잠시 뒤에 다시 (요청이 많아요)"; 529 -> "Claude가 바빠요. 잠시 뒤에 다시"; else -> m } }
+        } catch (e: Exception) { false to ("연결 오류: " + (e.message ?: "")) }
+    }
+
     /** "위도,경도" 또는 "" */
     @Suppress("DEPRECATION")
     fun geocode(ctx: Context, addr: String): String = try {

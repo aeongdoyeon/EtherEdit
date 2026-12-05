@@ -74,12 +74,21 @@ class AlertWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                     @JavascriptInterface
                     fun calendar(from: Double, to: Double): String = Native.calendar(applicationContext, from.toLong(), to.toLong())
                     @JavascriptInterface
+                    fun claude(id: String, body: String) {
+                        io.execute {
+                            val (ok, res) = Native.claude(applicationContext, body)
+                            main.post { w.evaluateJavascript("window.__claude(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(res) + ")", null) }
+                        }
+                    }
+                    @JavascriptInterface
+                    fun claudeReady(): Boolean = prefs.claudeKey.isNotBlank()
+                    @JavascriptInterface
                     fun geocode(addr: String): String = Native.geocode(applicationContext, addr)
                 }, "LedgerApp")
                 w.loadDataWithBaseURL(DashboardActivity.BASE, html, "text/html", "utf-8", null)
             } catch (_: Exception) { done.countDown() }
         }
-        val finished = done.await(90, TimeUnit.SECONDS)
+        val finished = done.await(200, TimeUnit.SECONDS)
         main.post { web?.destroy() }
         io.shutdown()
         if (!finished) return Result.retry()
@@ -92,19 +101,20 @@ class AlertWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
             val id = a.optString("id")
             if (id.isEmpty() || seen.contains(id)) continue
             seen.add(id)
-            if (shown < 3) { notify(id, a.optString("title"), a.optString("body"), a.optString("url")); shown++ }
+            if (shown < 3) { notify(id, a.optString("title"), a.optString("body"), a.optString("url"), a.optString("open")); shown++ }
         }
         prefs.seenAlerts = seen.takeLast(300)
         return Result.success()
     }
 
-    private fun notify(id: String, title: String, body: String, url: String) {
+    private fun notify(id: String, title: String, body: String, url: String, openTab: String = "") {
         val ctx = applicationContext
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureChannel(ctx)
         // url이 있으면 그 앱으로 (예: 네이버 지도 길안내), 없으면 가계부
         val target = if (url.isNotEmpty()) Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            else Intent(ctx, DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            else Intent(ctx, DashboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .apply { if (openTab.isNotEmpty()) putExtra("open", openTab) }
         val open = PendingIntent.getActivity(ctx, id.hashCode(), target, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
