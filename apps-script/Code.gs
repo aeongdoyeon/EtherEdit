@@ -202,6 +202,7 @@ function jsonApi_(prm) {
     case 'brief': return { ok: true, sent: dailyBrief() };
     case 'subs': return { ok: true, subs: readSubs_() };
     case 'relink': return { ok: true, result: relinkAll_() };
+    case 'dedupe': { var dd = dedupeAll_(); var rl = relinkAll_(); bump_(); return { ok: true, removed: dd, relinked: rl }; }
     case 'private': {
       var pm = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
       var cc = getConfig_();
@@ -584,7 +585,7 @@ function readLog_(n, resultFilter) {
 /* ───────────── 거래 저장 (중복제거·취소처리·자동분류·이동 짝찾기) ───────────── */
 
 function isBankAccount_(account) {
-  return /은행|뱅크|금고|신협|우체국|수협|농협(?!카드)|\d{3,}-|\*{2,}/.test(String(account || '')) && !/카드/.test(String(account || ''));
+  return /은행|뱅크|금고|신협|우체국|수협|농협(?!카드)|\d{3,}-|\*{2,}|·\d{3,}/.test(String(account || '')) && !/카드/.test(String(account || ''));
 }
 
 function isSavingsAcct_(a, c) { return !!(c && c.savingsRe && c.savingsRe.test(String(a || ''))); }
@@ -635,14 +636,16 @@ function addTransaction_(t, meta) {
     var when = t.date instanceof Date ? t.date : new Date(t.date);
     var who = t.who || (meta.who === c.partner || meta.who === 'partner' || meta.who === '남편' ? c.partner : c.me);
 
+    var timeless = t.dateFound === false;   // 시간이 없는 알림(토스 등) → 받은 시각 기준
+    var me0 = { date: when.getTime(), reg: Date.now(), type: t.type, amount: t.amount, who: who, merchant: t.merchant,
+      account: t.account || '', src: meta.source, timeless: timeless };
     for (var i = rows.length - 1; i >= 0 && i >= rows.length - 300; i--) {
       var r = rows[i];
       if (meta.sourceId && r[COL['소스ID']] === meta.sourceId) return { ok: false, reason: '이미 등록됨' };
-      // 같은 결제가 문자+알림+메일로 여러 번 오는 경우 (직접입력은 제외)
-      if (meta.source !== '직접입력' && r[COL['출처']] !== '직접입력' &&
-          Number(r[COL['금액']]) === t.amount && r[COL['구분']] === t.type && r[COL['누구']] === who &&
-          Math.abs(new Date(r[COL['일시']]).getTime() - when.getTime()) <= DUP_WINDOW_MS &&
-          (r[COL['출처']] !== meta.source || String(r[COL['가맹점']]).slice(0, 2) === String(t.merchant).slice(0, 2))) {
+      // 같은 결제가 통장 출금·카드·토스·카카오페이 알림/문자/메일로 여러 번 오는 경우 (직접입력은 제외)
+      if (meta.source !== '직접입력' && r[COL['출처']] !== '직접입력' && sameTx_(me0, txKey_(r))) {
+        mergeInto_(sh, rows, i, t);
+        SpreadsheetApp.flush();
         return { ok: false, reason: '중복(다른 경로로 이미 등록)' };
       }
     }
@@ -680,12 +683,79 @@ function addTransaction_(t, meta) {
       var pm0 = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
       pm0[row[COL['결제수단']]] = who; props_().setProperty('PRIVATE_ACCOUNTS', JSON.stringify(pm0));
     }
-    linkTransfer_(sh, rows.concat([row]), rows.length);
+    var all = rows.concat([row]);
+    if (!markPreauth_(sh, all, rows.length)) linkTransfer_(sh, all, rows.length);
+    SpreadsheetApp.flush();     // 잠금 풀기 전에 시트에 써야 바로 뒤 알림이 중복을 알아봄
     bump_();
-    return { ok: true, id: row[COL['ID']], type: t.type, amount: t.amount, merchant: t.merchant, category: category };
+    return { ok: true, id: row[COL['ID']], type: t.type, amount: t.amount, merchant: t.merchant, category: row[COL['카테고리']] };
   } finally {
     lock.releaseLock();
   }
+}
+
+/** 시트 한 줄 → 중복 비교용 */
+function txKey_(r) {
+  var raw = String(r[COL['원문']] || '');
+  return { date: new Date(r[COL['일시']]).getTime(), reg: new Date(r[COL['등록시각']]).getTime() || 0, type: r[COL['구분']],
+    amount: Number(r[COL['금액']]), who: r[COL['누구']], merchant: String(r[COL['가맹점']]), account: String(r[COL['결제수단']] || ''),
+    src: r[COL['출처']], timeless: raw ? !extractDateTime_(normalizeText_(raw)).found : false };
+}
+
+/**
+ * 같은 결제를 다른 경로로 또 받은 것인지.
+ *  - 체크카드 결제는 「통장 출금」+「카드 알림」+「토스 알림」+「카카오페이 톡」이 한꺼번에 옴 → 가게 이름이 달라도 같은 결제
+ *  - 시간이 안 적힌 알림(토스)은 받은 시각끼리 비교
+ */
+function sameTx_(a, b) {
+  if (a.amount !== b.amount || a.type !== b.type || a.who !== b.who) return false;
+  var near = Math.abs(a.date - b.date) <= DUP_WINDOW_MS ||
+    ((a.timeless || b.timeless) && a.src !== '메일' && b.src !== '메일' && a.reg && b.reg && Math.abs(a.reg - b.reg) <= DUP_WINDOW_MS);
+  if (!near) return false;
+  var bankA = isBankAccount_(a.account), bankB = isBankAccount_(b.account);
+  if (a.type !== '수입' && bankA !== bankB) return true;          // 통장 출금 ↔ 카드·페이 알림
+  if (a.src !== b.src) return true;
+  return merchKey_(a.merchant) === merchKey_(b.merchant);
+}
+function merchKey_(m) { return String(m || '').replace(/^\(?(주|주식회사|유|㈜)\)?\s*/, '').replace(/\s/g, '').slice(0, 2); }
+function badMerchant_(m) { return !m || /^(금액|\(알 수 없음\)|결제|승인|\(입금\))$/.test(String(m).trim()); }
+
+/** 중복으로 온 알림의 좋은 정보(통장 잔액·정확한 시각·제대로 된 가게 이름)를 이미 있는 줄에 합침 */
+function mergeInto_(sh, rows, i, t) {
+  var r = rows[i], ch = false;
+  var newBank = isBankAccount_(t.account), oldBank = isBankAccount_(r[COL['결제수단']]);
+  if (newBank && !oldBank) {
+    r[COL['결제수단']] = t.account; if (t.balance) r[COL['잔액']] = t.balance;
+    if (t.date instanceof Date && t.dateFound !== false) r[COL['일시']] = t.date;
+    ch = true;
+  } else if (newBank && oldBank && t.balance && !r[COL['잔액']]) { r[COL['잔액']] = t.balance; ch = true; }
+  if (r[COL['수정됨']] !== 'Y' && badMerchant_(r[COL['가맹점']]) && !badMerchant_(t.merchant)) { r[COL['가맹점']] = t.merchant; ch = true; }
+  if (ch) sh.getRange(i + 2, 1, 1, TX_HEADERS.length).setValues([r.slice(0, TX_HEADERS.length).map(function (v) { return v === undefined ? '' : v; })]);
+}
+
+/** 택시 등 선결제: 같은 통장·같은 가게·같은 금액의 출금 → 입금(1시간 이내) = 승인 후 취소. 둘 다 실제 돈 안 씀 */
+function markPreauth_(sh, rows, idx) {
+  var a = rows[idx];
+  if (a[COL['연결']] || a[COL['수정됨']] === 'Y' || (a[COL['구분']] !== '수입' && a[COL['구분']] !== '지출')) return false;
+  if (!isBankAccount_(a[COL['결제수단']])) return false;
+  var want = a[COL['구분']] === '지출' ? '수입' : '지출', ta = new Date(a[COL['일시']]).getTime();
+  var ka = String(a[COL['가맹점']]).replace(/\s/g, '');
+  if (ka.length < 3) return false;
+  for (var i = rows.length - 1; i >= 0; i--) {
+    if (i === idx) continue;
+    var b = rows[i];
+    if (b[COL['연결']] || b[COL['수정됨']] === 'Y' || b[COL['구분']] !== want || Number(b[COL['금액']]) !== Number(a[COL['금액']])) continue;
+    if (b[COL['결제수단']] !== a[COL['결제수단']] || String(b[COL['가맹점']]).replace(/\s/g, '') !== ka) continue;
+    if (Math.abs(new Date(b[COL['일시']]).getTime() - ta) > PAIR_WINDOW_MS) continue;
+    var pair = String(b[COL['ID']]) + '⟲' + String(a[COL['ID']]);
+    [[a, idx], [b, i]].forEach(function (x) {
+      x[0][COL['카테고리']] = '내부이동'; x[0][COL['연결']] = pair; x[0][COL['메모']] = x[0][COL['메모']] || '선결제 후 바로 취소됨 (실제 지출 아님)';
+      sh.getRange(x[1] + 2, COL['카테고리'] + 1).setValue('내부이동');
+      sh.getRange(x[1] + 2, COL['연결'] + 1).setValue(pair);
+      sh.getRange(x[1] + 2, COL['메모'] + 1).setValue(x[0][COL['메모']]);
+    });
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -733,20 +803,26 @@ function dedupeAll_() {
   var sh = ss_().getSheetByName(SHEET_TX);
   if (sh.getLastRow() < 3) return 0;
   var rows = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues();
-  var del = [];
+  var keys = rows.map(txKey_), del = {};
   for (var i = 0; i < rows.length; i++) {
-    var a = rows[i];
-    if (a[COL['수정됨']] === 'Y' || a[COL['출처']] === '직접입력') continue;
+    if (del[i] || rows[i][COL['출처']] === '직접입력') continue;
     for (var j = 0; j < i; j++) {
-      var b = rows[j];
-      if (del.indexOf(j) >= 0 || b[COL['출처']] === '직접입력') continue;
-      if (Number(a[COL['금액']]) === Number(b[COL['금액']]) && a[COL['구분']] === b[COL['구분']] && a[COL['누구']] === b[COL['누구']] &&
-          Math.abs(new Date(a[COL['일시']]).getTime() - new Date(b[COL['일시']]).getTime()) <= DUP_WINDOW_MS &&
-          String(a[COL['가맹점']]).slice(0, 2) === String(b[COL['가맹점']]).slice(0, 2)) { del.push(i); break; }
+      if (del[j] || rows[j][COL['출처']] === '직접입력' || !sameTx_(keys[i], keys[j])) continue;
+      // 남길 줄: 직접 고친 것 > 통장(잔액 있음) > 먼저 들어온 것
+      var ei = rows[i][COL['수정됨']] === 'Y', ej = rows[j][COL['수정됨']] === 'Y';
+      if (ei && ej) continue;
+      var keep = j, drop = i;
+      if (ei || (!ej && isBankAccount_(keys[i].account) && !isBankAccount_(keys[j].account))) { keep = i; drop = j; }
+      var d = rows[drop];
+      mergeInto_(sh, rows, keep, { account: d[COL['결제수단']], balance: d[COL['잔액']], merchant: d[COL['가맹점']],
+        date: new Date(d[COL['일시']]), dateFound: !keys[drop].timeless });
+      del[drop] = true;
+      if (drop === i) break;
     }
   }
-  del.sort(function (x, y) { return y - x; }).forEach(function (i) { sh.deleteRow(i + 2); });
-  return del.length;
+  var list = Object.keys(del).map(Number).sort(function (x, y) { return y - x; });
+  list.forEach(function (i) { sh.deleteRow(i + 2); });
+  return list.length;
 }
 
 function relinkAll_() {
@@ -754,6 +830,7 @@ function relinkAll_() {
   if (sh.getLastRow() < 2) return 0;
   var rows = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues();
   var n = 0;
+  for (var p = 0; p < rows.length; p++) if (markPreauth_(sh, rows, p)) n++;
   for (var i = 0; i < rows.length; i++) if (linkTransfer_(sh, rows, i)) n++;
   // 저축으로 보냈던 돈이 같은 통장으로 다시 들어오면(해지·인출) 「저축인출」
   for (var j = 0; j < rows.length; j++) {

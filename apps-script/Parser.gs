@@ -185,6 +185,12 @@ function parseKnownFormats_(t) {
   if ((m = /([^\n.]*?)\s*(?:통장|계좌)(?:으)?로?에?\s*([\d,]+)\s*원이?\s*입금/.exec(t))) {
     return { type: '수입', amount: toNumber_(m[2]), merchant: '(입금)', account: m[1].replace(/^내\s*/, '') || '', bank: true };
   }
+  // 카카오페이 톡: "결제금액: 43,980원 / 결제수단: 하나카드 / 구매처: 카카오모빌리티"
+  if ((m = /결제\s*금액\s*[:：]\s*([\d,]+)\s*원/.exec(t)) && /구매처\s*[:：]/.test(t)) {
+    var shop = /구매처\s*[:：]\s*([^\n]+)/.exec(t), via = /결제\s*수단\s*[:：]\s*([^\n]+)/.exec(t);
+    return { type: /결제가?\s*취소|취소\s*(완료|되었|됐)/.test(t.split('*')[0]) ? '취소' : '지출', amount: toNumber_(m[1]),
+      merchant: shop ? shop[1].trim() : '', account: via ? via[1].trim() : '카카오페이' };
+  }
   // 하나카드: "(결제) 2,000원\n바나프레소강남세브란스점 / 체크(일시불,1*8*) / 11.25 10:34"
   if ((m = /\((결제|승인|취소)\)\s*([\d,]+)\s*원\s*\n\s*([^\n/]+?)\s*\/\s*(체크|신용)?[^\n]*/.exec(t))) {
     return { type: m[1] === '취소' ? '취소' : '지출', amount: toNumber_(m[2]), merchant: m[3], account: '하나카드' + (m[4] === '체크' ? '(체크)' : '') };
@@ -237,7 +243,7 @@ function parseMessage(text, opts) {
     merchK = cleanMerchant_(stripBankNoise_(String(merchK || ''))).replace(/\(?(일시불|\d+\s*개월)\)?/g, '').trim();
     var acctK = known.account || extractCardShort_(t) || extractBankAccount_(t) || extractIssuer_(t);
     return {
-      type: known.type, amount: amountK, date: dtk.date, merchant: merchK.slice(0, 40) || '(알 수 없음)', account: acctK,
+      type: known.type, amount: amountK, date: dtk.date, dateFound: dtk.found, merchant: merchK.slice(0, 40) || '(알 수 없음)', account: acctK,
       raw: raw, balance: known.bank ? (known.balance || null) : null, counterparty: known.bank ? merchK : '', memo: memo
     };
   }
@@ -287,7 +293,7 @@ function parseMessage(text, opts) {
   if (acct && (!account || !/카드/.test(account))) account = acct;
   var isBank = /입금|출금|이체|송금/.test(t) && !/카드/.test(account);
 
-  return { type: type, amount: amt.amount, date: dt.date, merchant: merchant, account: account, raw: raw,
+  return { type: type, amount: amt.amount, date: dt.date, dateFound: dt.found, merchant: merchant, account: account, raw: raw,
     // 법인카드(한도 충전식)는 문자에 남은 한도가 「잔액」으로 옴
     balance: isBank || /법인/.test(account) ? extractBalance_(t) : null, counterparty: isBank ? merchant : '' };
 }
