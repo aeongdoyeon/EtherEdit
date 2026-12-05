@@ -319,6 +319,7 @@ function doPost(e) {
     } else {
       var parsed = parseMessage(text, { fx: getFx_() });
       if (parsed && !parsed.account && body.app) parsed.account = String(body.app);
+      if (parsed && body.app) parsed.via = String(body.app);
       res = !parsed ? { ok: false, reason: '거래 문자가 아님' } : addTransaction_(parsed, {
         who: body.who, source: body.source || '핸드폰',
         sourceId: 'm:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(text) + (body.who || '')))
@@ -691,7 +692,7 @@ function addTransaction_(t, meta) {
     row[COL['결제수단']] = t.account || '';
     row[COL['출처']] = meta.source;
     row[COL['메모']] = t.memo || '';
-    row[COL['원문']] = String(t.raw || '').slice(0, 1800);
+    row[COL['원문']] = ((t.via ? '[' + t.via + '] ' : '') + String(t.raw || '')).slice(0, 1800);
     row[COL['소스ID']] = meta.sourceId || '';
     row[COL['등록시각']] = new Date();
     row[COL['잔액']] = t.balance || '';
@@ -756,6 +757,11 @@ function mergeInto_(sh, rows, i, t) {
     if (t.date instanceof Date && t.dateFound !== false) r[COL['일시']] = t.date;
     ch = true;
   } else if (newBank && oldBank && t.balance && !r[COL['잔액']]) { r[COL['잔액']] = t.balance; ch = true; }
+  // 같은 결제로 온 알림 원문을 모두 남겨둠 (거래를 누르면 그대로 보임)
+  var raw = String(t.raw || '').trim(), cur = String(r[COL['원문']] || '');
+  if (raw && cur.replace(/\s/g, '').indexOf(raw.replace(/\s/g, '')) < 0) {
+    r[COL['원문']] = (cur + '\n\n' + (t.via ? '[' + t.via + '] ' : '') + raw).slice(0, 6000); ch = true;
+  }
   if (r[COL['수정됨']] !== 'Y') {
     var nm = betterName_(r[COL['가맹점']], t.merchant);
     if (nm && nm !== r[COL['가맹점']]) {
@@ -850,7 +856,7 @@ function dedupeAll_() {
       var keep = j, drop = i;
       if (ei || (!ej && isBankAccount_(keys[i].account) && !isBankAccount_(keys[j].account))) { keep = i; drop = j; }
       var d = rows[drop];
-      mergeInto_(sh, rows, keep, { account: d[COL['결제수단']], balance: d[COL['잔액']], merchant: d[COL['가맹점']],
+      mergeInto_(sh, rows, keep, { account: d[COL['결제수단']], balance: d[COL['잔액']], merchant: d[COL['가맹점']], raw: d[COL['원문']],
         date: new Date(d[COL['일시']]), dateFound: !keys[drop].timeless });
       del[drop] = true;
       if (drop === i) break;
@@ -872,6 +878,7 @@ function replayMerge_(since) {
     if (!t) return;
     var app = /^앱:(.*?) \//.exec(String(l[1]));
     if (!t.account && app) t.account = app[1];
+    if (app) t.via = app[1];
     var w = String(l[1]).split(' / ')[1] || '';
     var who = (w === c.partner || w === 'partner' || w === '남편') ? c.partner : c.me;
     var k = { date: t.date.getTime(), reg: new Date(l[0]).getTime(), type: t.type, amount: t.amount, who: who, merchant: t.merchant,

@@ -1432,7 +1432,7 @@ function openEdit(id) {
     '<div class="field"><label>누가</label><div class="seg" id="eWho" data-val="' + esc(t.who) + '">' + whoButtons(t.who) + '</div></div>' +
     '<div class="field"><label>가맹점 / 상대</label><input id="eMer" value="' + esc(t.merchant) + '"></div>' +
     '<div class="field"><label>메모</label><input id="eMemo" value="' + esc(t.memo) + '" placeholder="예: 시댁 선물"></div>' +
-    '<div class="field"><label>원문 (' + esc(t.source) + ')</label><div class="raw" id="eRaw">' + esc(t.raw || '불러오는 중…') + '</div></div>' +
+    '<div class="field"><label>받은 알림 원문</label><div class="raw" id="eRaw">' + esc(t.raw || '불러오는 중…') + '</div></div>' +
     '<div class="actions"><button class="btn danger" id="eDel">삭제</button><button class="btn" id="eCancel">닫기</button><button class="btn primary" id="eSave">저장</button></div>');
   call('apiRaw', id).then(function (r) { var el = $('eRaw'); if (el && r) el.textContent = r; });
   $('sheet').querySelectorAll('[data-quick]').forEach(function (b) { b.onclick = function () { $('eCat').value = b.dataset.quick; $('sheet').querySelectorAll('[data-quick]').forEach(function (x) { x.classList.toggle('sel', x === b); }); }; });
