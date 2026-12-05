@@ -244,6 +244,18 @@ function jsonApi_(prm) {
       });
       bump_(); return { ok: true, reverted: nn };
     }
+    case 'renamefix': {   // 괄호가 빠졌던 가게 이름을 원문에서 다시 읽어 고침 (글자는 같고 괄호만 다른 경우만)
+      var shf = ss_().getSheetByName(SHEET_TX), rf = shf.getRange(2, 1, shf.getLastRow() - 1, TX_HEADERS.length).getValues(), nf = 0;
+      var bare = function (x) { return String(x).replace(/[\s()]/g, ''); };
+      rf.forEach(function (r, i) {
+        if (r[COL['수정됨']] === 'Y' || !r[COL['원문']]) return;
+        var raw = String(r[COL['원문']]).split(/\n\n/)[0].replace(/^\[[^\]]*\]\s*/, '');
+        var t = parseMessage(raw, { now: new Date(r[COL['일시']]) });
+        if (!t || t.merchant === r[COL['가맹점']] || bare(t.merchant) !== bare(r[COL['가맹점']])) return;
+        shf.getRange(i + 2, COL['가맹점'] + 1).setValue(t.merchant); nf++;
+      });
+      bump_(); return { ok: true, fixed: nf };
+    }
     case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
     case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
