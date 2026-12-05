@@ -77,6 +77,11 @@ class DashboardActivity : Activity() {
                 return true
             }
         }
+        // 가계부 푸시 알림: 권한 요청(안드로이드 13+) + 1시간마다 확인 예약
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        AlertWorker.ensureChannel(this)
+        AlertWorker.schedule(this)
         val cached = if (uiFile.exists()) uiFile.readText() else null
         if (cached != null) show(cached) else web.loadDataWithBaseURL(BASE, assets.open("boot.html").bufferedReader().readText(), "text/html", "utf-8", null)
         io.execute { refreshUi() }

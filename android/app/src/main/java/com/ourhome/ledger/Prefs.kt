@@ -27,6 +27,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("push", true)
         set(v) = sp.edit().putBoolean("push", v).apply()
 
+    var alertsOn: Boolean
+        get() = sp.getBoolean("alerts", true)
+        set(v) = sp.edit().putBoolean("alerts", v).apply()
+    /** 이미 띄운 가계부 알림 id */
+    var seenAlerts: List<String>
+        get() = (sp.getString("seenAlerts", "") ?: "").split('\n').filter { it.isNotEmpty() }
+        set(v) = sp.edit().putString("seenAlerts", v.joinToString("\n")).apply()
+
     var consented: Boolean
         get() = sp.getBoolean("consent", false)
         set(v) = sp.edit().putBoolean("consent", v).apply()

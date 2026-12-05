@@ -469,7 +469,11 @@ async function load(silent) {
       });
     });
     render(); setSync('', '실시간');
-  } catch (e) { setSync('err', '연결 오류'); console.error(e); }
+    if (window.__headless && window.LedgerApp && window.LedgerApp.alerts) {
+      var al = []; try { al = pushAlerts(); } catch (e2) { console.error(e2); }
+      window.LedgerApp.alerts(JSON.stringify(al));
+    }
+  } catch (e) { setSync('err', '연결 오류'); console.error(e); if (window.__headless && window.LedgerApp && window.LedgerApp.alerts) window.LedgerApp.alerts('[]'); }
 }
 async function poll() {
   if (document.hidden) return;
@@ -1083,6 +1087,59 @@ function insights(ym, m, prevSame, dayN, cur, budgetTotal) {
   if (m.uncategorized) out.push(['help', '분류가 안 된 거래 <b>' + m.uncategorized + '건</b>이 있어요. <a href="#" data-cat-link="미분류">분류하기</a> (한 번 하면 다음부터 자동)']);
   if (!out.length) out.push(['check', '특별히 챙길 일이 없어요.']);
   return out.map(function (x) { return '<div class="insight"><span class="ic">' + ic(x[0], 18) + '</span><span>' + x[1] + '</span></div>'; }).join('');
+}
+
+/**
+ * 폰 푸시 알림 목록 [{id, title, body}].
+ * 안드로이드 앱이 1시간마다(그리고 결제 알림이 올 때마다) 화면 없이 이 함수를 불러, 처음 보는 id만 알림으로 띄움.
+ * 화면의 「꼭 알아둘 것」과 같은 계산을 써서 앱에서 보는 숫자와 똑같음.
+ */
+function pushAlerts() {
+  var out = [], ym = curCycle(), now = new Date();
+  var ymd = function (d) { return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+  var when = function (d) { var n = ddays(d); return n === 0 ? '오늘' : n === 1 ? '내일' : n + '일 뒤'; };
+  var shortName = function (n) { return String(alias(n)).replace(/\(.*\)/, ''); };
+  var keepWho = S.who; S.who = '전체';
+  try {
+    // 1) 카드값 빠질 통장 잔액 부족: 2주 전, 3일 전, 하루 전에 한 번씩
+    cardBills().forEach(function (b) {
+      var sh = billShort(b); if (!sh || ddays(b.due) > 14) return;
+      var stage = ddays(b.due) <= 1 ? 'd1' : ddays(b.due) <= 3 ? 'd3' : 'd14';
+      out.push({ id: 'short:' + b.name + ':' + ymd(b.due) + ':' + stage, title: '통장 잔액이 모자라요',
+        body: shortName(b.name) + ' 카드값 ' + won(b.amount) + '이 ' + when(b.due) + '(' + md(b.due) + ') ' + sh.acct + '에서 나가요. ' + won(sh.need) + ' 더 넣어야 해요.' });
+    });
+    // 2) 내일 나갈 돈 (저녁 7시 이후 하루 한 번)
+    if (now.getHours() >= 19) {
+      var tmr = upcomingItems(1).filter(function (u) { return !u.paid && ddays(u.date) === 1 && u.amount; });
+      if (tmr.length) out.push({ id: 'tomorrow:' + ymd(now), title: '내일 나갈 돈 ' + won(tmr.reduce(function (s2, u) { return s2 + u.amount; }, 0)),
+        body: tmr.map(function (u) { return u.name + ' ' + won(u.amount); }).join(' · ') });
+    }
+    // 3) 구독 끝남 · 가격 인상
+    subList().forEach(function (sb) {
+      if (sb.status === '해지예정' && !sb.ended && sb.endDate && ddays(sb.endDate) <= 3)
+        out.push({ id: 'subend:' + sb.key + ':' + ymd(sb.endDate), title: '구독 종료 예정', body: sb.service + ' 구독이 ' + when(sb.endDate) + '(' + md(sb.endDate) + ') 끝나요.' });
+      if (sb.note && /인상/.test(sb.note) && sb.status === '활성')
+        out.push({ id: 'subup:' + sb.key + ':' + sb.note, title: '구독료 인상', body: sb.service + ': ' + sb.note });
+    });
+    // 4) 생활비 예산 80% · 100%
+    var budget = (S.data.budgets || {})['전체'] || 0;
+    if (budget) {
+      var m = summarize(ym, 0, true), pct = m.spend / budget;
+      [[1, '생활비 예산을 넘었어요', '예산보다 ' + won(m.spend - budget) + ' 더 썼어요.'], [0.8, '생활비 예산 80% 썼어요', '남은 예산 ' + won(budget - m.spend)]].some(function (x) {
+        if (pct < x[0]) return false;
+        out.push({ id: 'budget:' + ym + ':' + (x[0] * 100), title: x[1], body: '이번 달 ' + won(m.spend) + ' / 예산 ' + won(budget) + ' · ' + x[2] });
+        return true;
+      });
+    }
+    // 5) 법인카드: 남은 돈 3만원 아래 · 12월엔 소멸 예정 금액
+    (S.data.accounts || []).filter(function (a) { return a.kind === 'corp'; }).forEach(function (a) {
+      var bal = acctBalance(a); if (!bal) return;
+      if (bal.amount < 30000 && now.getDate() < 28) out.push({ id: 'corplow:' + a.name + ':' + now.getFullYear() + (now.getMonth() + 1), title: a.name.replace(/\s*\(.*\)/, '') + ' 남은 돈 ' + won(bal.amount), body: '다음 충전(1일)까지 아껴 써요.' });
+      if (a.expireYearly && now.getMonth() === 11 && now.getDate() >= 20 && bal.amount >= 10000)
+        out.push({ id: 'corpexp:' + a.name + ':' + now.getFullYear() + ':' + (now.getDate() >= 28 ? 'last' : 'early'), title: a.name.replace(/\s*\(.*\)/, '') + ' ' + won(bal.amount) + ' 남았어요', body: '12/31에 소멸돼요. 그 전에 쓰세요.' });
+    });
+  } finally { S.who = keepWho; }
+  return out;
 }
 
 function subKeyOf(n) { var m = /[A-Za-z0-9]+|[가-힣]+/.exec(String(n || '')); return m ? m[0].toLowerCase() : ''; }

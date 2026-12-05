@@ -93,6 +93,7 @@ class SendWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
                 else -> "– " + r.optString("reason")
             }
             prefs.addLog(status, source, text)
+            if (r?.optBoolean("ok") == true) AlertWorker.soon(applicationContext)
             Result.success()
         } catch (e: Exception) {
             if (runAttemptCount >= 8) {
