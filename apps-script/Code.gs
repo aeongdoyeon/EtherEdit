@@ -1254,7 +1254,9 @@ function saveAppEvents_(body) {
   var c = getConfig_(), who = (body.who === c.partner || body.who === '남편' || body.who === 'partner') ? c.partner : c.me;
   var ss = ss_(), sh = ss.getSheetByName(SHEET_ACT);
   if (!sh) { sh = ss.insertSheet(SHEET_ACT); sh.getRange(1, 1, 1, 6).setValues([['일시', '누구', '앱', '행동', '내용', '그때 화면']]); sh.hideSheet(); }
-  var rows = (body.appEvents || []).slice(0, 500).map(function (e) {
+  // 배터리·충전·스크린샷 같은 시스템 알림은 버림
+  var NOISE_APP = /^(com\.android\.systemui|com\.samsung\.android\.app\.smartcapture|android|com\.android\.providers\..*|com\.samsung\.android\.lool|com\.sec\.android\.app\.launcher)$/;
+  var rows = (body.appEvents || []).filter(function (e) { return !(e.a === '알림' && NOISE_APP.test(String(e.app))); }).slice(0, 500).map(function (e) {
     return [new Date(e.t), who, PKG_NAMES[e.app] || String(e.app), String(e.a || ''), String(e.x || '').slice(0, 200), String(e.s || '').slice(0, 800)];
   });
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, 6).setValues(rows);
