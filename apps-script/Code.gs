@@ -225,6 +225,12 @@ function jsonApi_(prm) {
       return { ok: true };
     }
     case 'add': return apiAdd(k, JSON.parse(prm.tx));
+    case 'addrule': {
+      var nr = JSON.parse(prm.rule), cur = JSON.parse(props_().getProperty('SMART_RULES') || '[]');
+      cur = cur.filter(function (x) { return !(x.who === nr.who && Number(x.amount || 0) === Number(nr.amount || 0) && (x.type || '') === (nr.type || '')); });
+      cur.push(nr); props_().setProperty('SMART_RULES', JSON.stringify(cur));
+      var ap = applyRulesAll_(); bump_(); return { ok: true, rules: cur.length, applied: ap };
+    }
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
     case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
     case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay, prm.from) };
@@ -823,6 +829,22 @@ function dedupeAll_() {
   var list = Object.keys(del).map(Number).sort(function (x, y) { return y - x; });
   list.forEach(function (i) { sh.deleteRow(i + 2); });
   return list.length;
+}
+
+/** 자동 규칙을 이미 들어온 거래에도 적용 (직접 고친 거래는 그대로) */
+function applyRulesAll_() {
+  var sh = ss_().getSheetByName(SHEET_TX), c = getConfig_();
+  if (sh.getLastRow() < 2) return 0;
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues(), n = 0;
+  rows.forEach(function (r, i) {
+    if (r[COL['수정됨']] === 'Y' || r[COL['출처']] === '직접입력') return;
+    var t = { type: r[COL['구분']], amount: Number(r[COL['금액']]), merchant: String(r[COL['가맹점']]), counterparty: String(r[COL['상대']] || ''),
+      raw: String(r[COL['원문']] || ''), memo: String(r[COL['메모']] || '') };
+    if (!applySmartRules_(t, c)) return;
+    r[COL['가맹점']] = t.merchant; r[COL['상대']] = t.counterparty; r[COL['카테고리']] = t.category; r[COL['메모']] = t.memo; r[COL['수정됨']] = 'Y';
+    sh.getRange(i + 2, 1, 1, TX_HEADERS.length).setValues([r]); n++;
+  });
+  return n;
 }
 
 function relinkAll_() {
