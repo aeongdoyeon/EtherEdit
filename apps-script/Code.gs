@@ -231,6 +231,20 @@ function jsonApi_(prm) {
       cur.push(nr); props_().setProperty('SMART_RULES', JSON.stringify(cur));
       var ap = applyRulesAll_(); bump_(); return { ok: true, rules: cur.length, applied: ap };
     }
+    case 'delrule': {
+      var dn = String(prm.name), cur2 = JSON.parse(props_().getProperty('SMART_RULES') || '[]');
+      props_().setProperty('SMART_RULES', JSON.stringify(cur2.filter(function (x) { return x.name !== dn; })));
+      var sh3 = ss_().getSheetByName(SHEET_TX), rs = sh3.getRange(2, 1, sh3.getLastRow() - 1, TX_HEADERS.length).getValues(), nn = 0;
+      rs.forEach(function (r, i) {
+        if (String(r[COL['가맹점']]) !== dn) return;
+        var orig = cleanMerchant_(r[COL['상대']]) || cleanMerchant_(r[COL['가맹점']]);
+        r[COL['가맹점']] = orig; r[COL['수정됨']] = '';
+        r[COL['카테고리']] = autoCategory_({ type: r[COL['구분']], amount: Number(r[COL['금액']]), merchant: orig, counterparty: '', account: r[COL['결제수단']], raw: r[COL['원문']] }, getRules_(), getConfig_());
+        sh3.getRange(i + 2, 1, 1, TX_HEADERS.length).setValues([r]); nn++;
+      });
+      bump_(); return { ok: true, reverted: nn };
+    }
+    case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
     case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
     case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay, prm.from) };
@@ -723,6 +737,14 @@ function sameTx_(a, b) {
   return merchKey_(a.merchant) === merchKey_(b.merchant);
 }
 function merchKey_(m) { return String(m || '').replace(/^\(?(주|주식회사|유|㈜)\)?\s*/, '').replace(/\s/g, '').slice(0, 2); }
+/** 같은 결제의 두 이름 중 더 많은 걸 알려주는 쪽 (예: 「카카오」 vs 「카카오구독료」 → 카카오구독료) */
+function betterName_(a, b) {
+  a = cleanMerchant_(a); b = cleanMerchant_(b);
+  if (badMerchant_(a)) return b; if (badMerchant_(b)) return a;
+  var na = a.replace(/\s/g, ''), nb = b.replace(/\s/g, '');
+  if (nb.length > na.length && nb.indexOf(na) >= 0) return b;
+  return a;
+}
 function badMerchant_(m) { return !m || /^(금액|\(알 수 없음\)|결제|승인|\(입금\))$/.test(String(m).trim()); }
 
 /** 중복으로 온 알림의 좋은 정보(통장 잔액·정확한 시각·제대로 된 가게 이름)를 이미 있는 줄에 합침 */
@@ -734,7 +756,15 @@ function mergeInto_(sh, rows, i, t) {
     if (t.date instanceof Date && t.dateFound !== false) r[COL['일시']] = t.date;
     ch = true;
   } else if (newBank && oldBank && t.balance && !r[COL['잔액']]) { r[COL['잔액']] = t.balance; ch = true; }
-  if (r[COL['수정됨']] !== 'Y' && badMerchant_(r[COL['가맹점']]) && !badMerchant_(t.merchant)) { r[COL['가맹점']] = t.merchant; ch = true; }
+  if (r[COL['수정됨']] !== 'Y') {
+    var nm = betterName_(r[COL['가맹점']], t.merchant);
+    if (nm && nm !== r[COL['가맹점']]) {
+      // 이름이 더 자세해지면 분류도 다시 (이전 이름으로 자동 분류된 경우만)
+      var rules = getRules_(), cat = categorize(nm, r[COL['구분']], rules);
+      if (cat !== '미분류' && (!r[COL['카테고리']] || r[COL['카테고리']] === categorize(String(r[COL['가맹점']]), r[COL['구분']], rules))) r[COL['카테고리']] = cat;
+      r[COL['가맹점']] = nm; ch = true;
+    }
+  }
   if (ch) sh.getRange(i + 2, 1, 1, TX_HEADERS.length).setValues([r.slice(0, TX_HEADERS.length).map(function (v) { return v === undefined ? '' : v; })]);
 }
 
@@ -829,6 +859,31 @@ function dedupeAll_() {
   var list = Object.keys(del).map(Number).sort(function (x, y) { return y - x; });
   list.forEach(function (i) { sh.deleteRow(i + 2); });
   return list.length;
+}
+
+/** 수집로그의 원래 알림을 다시 읽어, 이미 있는 거래에 빠진 정보(통장·잔액·자세한 이름)만 채움. 새 거래는 안 만듦 */
+function replayMerge_(since) {
+  var c = getConfig_(), lg = ss_().getSheetByName(SHEET_LOG), sh = ss_().getSheetByName(SHEET_TX);
+  var logs = lg.getRange(2, 1, lg.getLastRow() - 1, LOG_HEADERS.length).getValues();
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues(), n = 0;
+  logs.forEach(function (l) {
+    if (new Date(l[0]) < since || String(l[1]).indexOf('앱:') !== 0 || !/^(등록|중복)/.test(String(l[4]))) return;
+    var t = parseMessage(String(l[3]), { fx: getFx_(), now: new Date(l[0]) });
+    if (!t) return;
+    var app = /^앱:(.*?) \//.exec(String(l[1]));
+    if (!t.account && app) t.account = app[1];
+    var w = String(l[1]).split(' / ')[1] || '';
+    var who = (w === c.partner || w === 'partner' || w === '남편') ? c.partner : c.me;
+    var k = { date: t.date.getTime(), reg: new Date(l[0]).getTime(), type: t.type, amount: t.amount, who: who, merchant: t.merchant,
+      account: t.account || '', src: '알림', timeless: t.dateFound === false };
+    for (var i = rows.length - 1; i >= 0; i--) {
+      if (rows[i][COL['출처']] === '직접입력' || !sameTx_(k, txKey_(rows[i]))) continue;
+      var before = rows[i].join('|'); mergeInto_(sh, rows, i, t); if (rows[i].join('|') !== before) n++;
+      break;
+    }
+  });
+  if (n) bump_();
+  return n;
 }
 
 /** 자동 규칙을 이미 들어온 거래에도 적용 (직접 고친 거래는 그대로) */
