@@ -1230,6 +1230,18 @@ function savePhoneUsage_(body) {
     return { ok: true, saved: add.length };
   } finally { lock.releaseLock(); }
 }
+// 폰이 앱 이름을 못 알려줄 때(안드로이드 11+ 앱 목록 제한) 대신 쓰는 이름
+var PKG_NAMES = { 'com.instagram.android': '인스타그램', 'com.anthropic.claude': 'Claude', 'com.google.android.youtube': '유튜브',
+  'com.android.chrome': '크롬', 'com.nhn.android.nmap': '네이버 지도', 'com.kakao.talk': '카카오톡', 'com.nhn.android.search': '네이버',
+  'com.coupang.mobile': '쿠팡', 'viva.republica.toss': '토스', 'com.kbstar.kbbank': 'KB스타뱅킹', 'com.hanabank.ebk.channel.android.hananbank': '하나원큐',
+  'com.hanaskcard.paycla': '하나Pay', 'com.shcard.smartpay': '신한 SOL페이', 'com.kakaobank.channel': '카카오뱅크', 'com.kakaopay.app': '카카오페이',
+  'com.sampleapp': '배달의민족', 'com.baemin': '배달의민족', 'com.fineapp.yogiyo': '요기요', 'com.coupang.mobile.eats': '쿠팡이츠',
+  'com.netflix.mediaclient': '넷플릭스', 'com.google.android.gm': 'Gmail', 'com.google.android.apps.photos': '구글 포토',
+  'com.samsung.android.messaging': '메시지', 'com.google.android.apps.messaging': '메시지', 'com.lguplus.smartotp': 'U+ 스마트OTP',
+  'com.alphainventor.filemanager': '파일 관리자', 'com.google.android.documentsui': '파일', 'com.sec.android.app.camera': '카메라',
+  'com.samsung.android.app.notes': '삼성 노트', 'com.nhn.android.webtoon': '네이버 웹툰', 'com.ss.android.ugc.trill': '틱톡', 'com.twitter.android': 'X(트위터)',
+  'com.musinsa.store': '무신사', 'com.kurly.delivery': '컬리', 'com.ssg.serviceapp.android.egiftcertificate': 'SSG', 'com.ourhome.ledger': '우리집 가계부' };
+
 /** 최근 N일 요약: 앱별 하루 평균 사용분·연 횟수, 자주 여는 시간대 */
 function phoneSummary_(days) {
   var sh = ss_().getSheetByName(SHEET_PHONE); if (!sh || sh.getLastRow() < 2) return { days: 0, apps: [] };
@@ -1238,7 +1250,7 @@ function phoneSummary_(days) {
   sh.getRange(2, 1, sh.getLastRow() - 1, 7).getValues().forEach(function (r) {
     var d = r[0] instanceof Date ? Utilities.formatDate(r[0], 'Asia/Seoul', 'yyyy-MM-dd') : String(r[0]);
     if (d < since) return; dates[d] = 1;
-    var b = by[r[2]] = by[r[2]] || { app: r[3], min: 0, opens: 0, hours: [] };
+    var b = by[r[2]] = by[r[2]] || { app: r[3] === r[2] ? (PKG_NAMES[r[2]] || r[3]) : r[3], min: 0, opens: 0, hours: [] };
     b.min += Number(r[4]) || 0; b.opens += Number(r[5]) || 0;
     try { JSON.parse(r[6] || '[]').forEach(function (v, h) { b.hours[h] = (b.hours[h] || 0) + v; }); } catch (e) {}
   });
