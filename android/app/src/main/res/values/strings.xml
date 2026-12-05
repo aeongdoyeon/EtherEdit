@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">우리집 가계부</string>
+    <string name="activity_log_desc">네이버 지도 등 정해 둔 앱에서 무엇을 검색했는지, 어디로 길안내를 시작했는지만 기록해 내 가계부 구글시트에 저장합니다. 비밀번호 칸은 읽지 않으며 다른 앱 화면은 보지 않습니다.</string>
 </resources>

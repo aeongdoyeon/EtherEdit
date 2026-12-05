@@ -208,6 +208,18 @@ class DashboardActivity : Activity() {
         fun openUrl(url: String) = runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
 
         @JavascriptInterface
+        fun activityStatus(): String = if (ActivityLogService.enabled(this@DashboardActivity)) (if (prefs.activityOn) "on" else "paused") else "off"
+
+        @JavascriptInterface
+        fun setActivity(on: Boolean) {
+            prefs.activityOn = on
+            if (on && !ActivityLogService.enabled(this@DashboardActivity)) runOnUiThread { ActivityLogService.openSettings(this@DashboardActivity) }
+        }
+
+        @JavascriptInterface
+        fun openAppInfo() = runOnUiThread { ActivityLogService.openAppInfo(this@DashboardActivity) }
+
+        @JavascriptInterface
         fun usageStatus(): String = if (UsageWorker.granted(this@DashboardActivity)) (if (prefs.usageOn) "on" else "paused") else "off"
 
         @JavascriptInterface

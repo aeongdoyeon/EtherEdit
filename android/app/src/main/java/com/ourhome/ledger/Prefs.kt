@@ -27,6 +27,9 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("push", true)
         set(v) = sp.edit().putBoolean("push", v).apply()
 
+    var activityOn: Boolean
+        get() = sp.getBoolean("activityOn", true)
+        set(v) = sp.edit().putBoolean("activityOn", v).apply()
     var usageOn: Boolean
         get() = sp.getBoolean("usageOn", true)
         set(v) = sp.edit().putBoolean("usageOn", v).apply()

@@ -1867,6 +1867,13 @@ function openFixedAdd() {
 
 window.__usageGranted = function () { if (!window.__usageToasted) { window.__usageToasted = 1; } };
 document.addEventListener('click', function (e) {
+  if (e.target.closest && e.target.closest('#sAppInfo')) { e.preventDefault(); window.LedgerApp.openAppInfo(); return; }
+  if (e.target.closest && e.target.closest('#sAct')) {
+    var sa = window.LedgerApp.activityStatus();
+    if (sa === 'on') { if (confirm('앱 안 활동 기록을 멈출까요?')) { window.LedgerApp.setActivity(false); closeSheet(); toast('기록을 멈췄어요'); } }
+    else { window.LedgerApp.setActivity(true); closeSheet(); toast(sa === 'off' ? '「우리집 가계부 · 활동 기록」을 켜 주세요' : '다시 기록해요'); }
+    return;
+  }
   if (e.target.closest && e.target.closest('#sUsage')) {
     var st = window.LedgerApp.usageStatus();
     if (st === 'on') { if (confirm('폰 사용 패턴 수집을 멈출까요?')) { window.LedgerApp.setUsage(false); closeSheet(); toast('수집을 멈췄어요'); } }
@@ -1875,6 +1882,11 @@ document.addEventListener('click', function (e) {
 });
 function openSettings() {
   openSheet('<h3>설정</h3>' + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자·알림 수집 설정</button>' : '') +
+    (window.LedgerApp && window.LedgerApp.activityStatus && S.data.viewer === 'me' ? (function () {
+      var st = window.LedgerApp.activityStatus();
+      return '<button class="btn" style="width:100%;margin-top:10px" id="sAct">앱 안 활동 기록 (네이버 지도 검색·길안내): <b>' + (st === 'on' ? '켜짐' : st === 'paused' ? '잠시 멈춤' : '꺼짐 (켜려면 누르기)') + '</b></button>' +
+        (st === 'off' ? '<div class="note" style="margin-top:4px">접근성 → 설치된 앱 → 「우리집 가계부 · 활동 기록」 켜기. 회색으로 막혀 있으면 <a href="#" id="sAppInfo">앱 정보</a> → 오른쪽 위 ⋮ → 「제한된 설정 허용」 먼저.</div>' : '');
+    })() : '') +
     (window.LedgerApp && window.LedgerApp.usageStatus && S.data.viewer === 'me' ? (function () {
       var st = window.LedgerApp.usageStatus();
       return '<button class="btn" style="width:100%;margin-top:10px" id="sUsage">폰 사용 패턴 수집: <b>' + (st === 'on' ? '켜짐' : st === 'paused' ? '잠시 멈춤' : '꺼짐 (켜려면 누르기)') + '</b></button>' +

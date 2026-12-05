@@ -257,6 +257,8 @@ function jsonApi_(prm) {
       bump_(); return { ok: true, fixed: nf };
     }
     case 'assist': props_().setProperty('ASSIST', JSON.stringify(JSON.parse(prm.cfg))); bump_(); return { ok: true };
+    case 'activity': return { ok: true, activity: readActivity_(Number(prm.n) || 100) };
+    case 'activityapps': props_().setProperty('ACTIVITY_APPS', JSON.stringify(JSON.parse(prm.list))); return { ok: true };
     case 'phone': return { ok: true, phone: phoneSummary_(Number(prm.days) || 14) };
     case 'usage': return { ok: true, usage: usageSummary_(Number(prm.days) || 30) };
     case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
@@ -316,6 +318,7 @@ function doPost(e) {
   var key = body.key || (e.parameter && e.parameter.key);
   if (key !== getConfig_().hookKey) return json_({ ok: false, error: 'bad key' });
   if (body.phoneUsage) return json_(savePhoneUsage_(body));
+  if (body.appEvents) return json_(saveAppEvents_(body));
 
   ensureSheets_();
   var texts = body.texts || [body.text];
@@ -1244,6 +1247,28 @@ var PKG_NAMES = { 'com.instagram.android': '인스타그램', 'com.anthropic.cla
   'com.alphainventor.filemanager': '파일 관리자', 'com.google.android.documentsui': '파일', 'com.sec.android.app.camera': '카메라',
   'com.samsung.android.app.notes': '삼성 노트', 'com.nhn.android.webtoon': '네이버 웹툰', 'com.ss.android.ugc.trill': '틱톡', 'com.twitter.android': 'X(트위터)',
   'com.musinsa.store': '무신사', 'com.kurly.delivery': '컬리', 'com.ssg.serviceapp.android.egiftcertificate': 'SSG', 'com.ourhome.ledger': '우리집 가계부' };
+
+/** 앱 안 활동 (네이버 지도 검색어·길안내 시작 등). 숨긴 시트 「앱활동」 */
+var SHEET_ACT = '앱활동';
+function saveAppEvents_(body) {
+  var c = getConfig_(), who = (body.who === c.partner || body.who === '남편' || body.who === 'partner') ? c.partner : c.me;
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_ACT);
+  if (!sh) { sh = ss.insertSheet(SHEET_ACT); sh.getRange(1, 1, 1, 6).setValues([['일시', '누구', '앱', '행동', '내용', '그때 화면']]); sh.hideSheet(); }
+  var rows = (body.appEvents || []).slice(0, 500).map(function (e) {
+    return [new Date(e.t), who, PKG_NAMES[e.app] || String(e.app), String(e.a || ''), String(e.x || '').slice(0, 200), String(e.s || '').slice(0, 800)];
+  });
+  if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, 6).setValues(rows);
+  var extra = sh.getLastRow() - 1 - 30000; if (extra > 1000) sh.deleteRows(2, extra);
+  var apps = JSON.parse(props_().getProperty('ACTIVITY_APPS') || '["com.nhn.android.nmap"]');
+  return { ok: true, saved: rows.length, apps: apps };
+}
+function readActivity_(n) {
+  var sh = ss_().getSheetByName(SHEET_ACT); if (!sh || sh.getLastRow() < 2) return [];
+  var cnt = Math.min(n, sh.getLastRow() - 1);
+  return sh.getRange(sh.getLastRow() - cnt + 1, 1, cnt, 6).getValues().map(function (r) {
+    return { t: Utilities.formatDate(new Date(r[0]), 'Asia/Seoul', 'MM/dd HH:mm'), who: r[1], app: r[2], a: r[3], x: r[4], s: r[5] };
+  });
+}
 
 /** 최근 N일 요약: 앱별 하루 평균 사용분·연 횟수, 자주 여는 시간대 */
 function phoneSummary_(days) {

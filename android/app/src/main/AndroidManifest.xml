@@ -64,6 +64,18 @@
             </intent-filter>
         </service>
 
+        <!-- 앱 안 활동 기록 (본인이 접근성에서 직접 켜야 동작) -->
+        <service
+            android:name=".ActivityLogService"
+            android:exported="true"
+            android:label="우리집 가계부 · 활동 기록"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/activity_log" />
+        </service>
+
         <!-- 카드·은행 문자 수신 -->
         <receiver
             android:name=".SmsReceiver"

@@ -1,0 +1,154 @@
+package com.ourhome.ledger
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * 앱 안 활동 기록 (본인이 접근성에서 켠 경우만).
+ * 정해 둔 앱(기본: 네이버 지도)에서 ① 검색어 ② 누른 버튼(길찾기·안내 시작 등)과 그때 화면의 장소 이름만 기록.
+ * 비밀번호 칸은 읽지 않음. 다른 앱은 이벤트 자체가 안 들어옴.
+ */
+class ActivityLogService : AccessibilityService() {
+    private var query = ""
+    private var queryAt = 0L
+    private var queryPkg = ""
+
+    override fun onServiceConnected() {
+        // 서버에서 받은 앱 목록으로 바꿈 (없으면 네이버 지도)
+        serviceInfo = serviceInfo.apply { packageNames = AppLog.apps(this@ActivityLogService).toTypedArray() }
+    }
+
+    override fun onAccessibilityEvent(e: AccessibilityEvent) {
+        val pkg = e.packageName?.toString() ?: return
+        if (!Prefs(this).activityOn) return
+        val now = System.currentTimeMillis()
+        // 다 친 검색어: 4초 동안 안 바뀌었거나 다른 동작이 생기면 확정
+        if (query.isNotEmpty() && (now - queryAt > 4000 || e.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) flushQuery()
+
+        when (e.eventType) {
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                if (e.isPassword || e.source?.isPassword == true) return
+                val t = e.text.joinToString(" ").trim()
+                if (t.length >= 2) { query = t.take(80); queryAt = now; queryPkg = pkg }
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val label = (e.text.joinToString(" ").ifBlank { e.contentDescription?.toString().orEmpty() }).trim()
+                if (label.isEmpty() || label.length > 40) return
+                if (KEY.containsMatchIn(label)) AppLog.add(this, pkg, "누름", label, screenTexts())
+                else if (PLACEISH.containsMatchIn(label) || label.length in 2..30) AppLog.add(this, pkg, "선택", label, "")
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { /* 화면 바뀜: 위에서 검색어 확정 */ }
+        }
+    }
+
+    private fun flushQuery() {
+        if (query.length >= 2) AppLog.add(this, queryPkg, "검색", query, "")
+        query = ""
+    }
+
+    /** 지금 화면에 보이는 짧은 글자들 (장소 이름·주소·소요 시간) — 비밀번호 칸 제외 */
+    private fun screenTexts(): String {
+        val out = LinkedHashSet<String>()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 30 || out.size >= 14) return
+            if (!n.isPassword) {
+                val t = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
+                if (t.length in 2..40 && !t.all { it.isDigit() || it == ':' }) out.add(t)
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        try { walk(rootInActiveWindow, 0) } catch (_: Exception) {}
+        return out.joinToString(" | ")
+    }
+
+    override fun onInterrupt() {}
+
+    companion object {
+        private val KEY = Regex("길찾기|안내\\s*시작|출발|도착|경유|경로|대중교통|자동차|도보|자전거|택시|저장|공유|전화|예약|주차")
+        private val PLACEISH = Regex("역|점|병원|카페|식당|센터|빌딩|타워|아파트|공원|마트|학교")
+
+        fun enabled(ctx: Context): Boolean {
+            val list = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            return list.split(':').any { ComponentName.unflattenFromString(it)?.className == ActivityLogService::class.java.name }
+        }
+        fun openSettings(ctx: Context) {
+            ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        fun openAppInfo(ctx: Context) {
+            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+}
+
+/** 활동 기록을 모아 두었다가 몇 분마다 서버로 */
+object AppLog {
+    private const val SP = "applog"
+
+    fun apps(ctx: Context): Set<String> {
+        val s = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("apps", "") ?: ""
+        return if (s.isBlank()) setOf("com.nhn.android.nmap") else s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+    fun setApps(ctx: Context, list: List<String>) {
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putString("apps", list.joinToString(",")).apply()
+    }
+
+    @Synchronized
+    fun add(ctx: Context, pkg: String, action: String, text: String, screen: String) {
+        val sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE)
+        val arr = JSONArray(sp.getString("q", "[]"))
+        arr.put(JSONObject().put("t", System.currentTimeMillis()).put("app", pkg).put("a", action).put("x", text.take(120)).put("s", screen.take(600)))
+        val keep = JSONArray(); val from = maxOf(0, arr.length() - 500)
+        for (i in from until arr.length()) keep.put(arr.get(i))
+        sp.edit().putString("q", keep.toString()).apply()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("applog-send", ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<AppLogWorker>().setInitialDelay(3, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+    }
+
+    @Synchronized
+    fun take(ctx: Context): JSONArray {
+        val sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE)
+        val arr = JSONArray(sp.getString("q", "[]")); sp.edit().putString("q", "[]").apply(); return arr
+    }
+    @Synchronized
+    fun putBack(ctx: Context, arr: JSONArray) {
+        val sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE)
+        val cur = JSONArray(sp.getString("q", "[]"))
+        for (i in 0 until cur.length()) arr.put(cur.get(i))
+        sp.edit().putString("q", arr.toString()).apply()
+    }
+}
+
+class AppLogWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+    override fun doWork(): Result {
+        val prefs = Prefs(applicationContext)
+        if (!prefs.configured) return Result.success()
+        val arr = AppLog.take(applicationContext)
+        if (arr.length() == 0) return Result.success()
+        return try {
+            val res = Sender.post(prefs.url, JSONObject().put("key", prefs.key).put("who", prefs.who).put("appEvents", arr))
+            if (res.optBoolean("ok")) {
+                res.optJSONArray("apps")?.let { a -> AppLog.setApps(applicationContext, (0 until a.length()).map { a.getString(it) }) }
+                Result.success()
+            } else { AppLog.putBack(applicationContext, arr); Result.retry() }
+        } catch (_: Exception) { AppLog.putBack(applicationContext, arr); Result.retry() }
+    }
+}
