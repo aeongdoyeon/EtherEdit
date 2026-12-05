@@ -30,15 +30,18 @@ class ActivityLogService : AccessibilityService() {
     private var query = ""
     private var queryAt = 0L
     private var queryPkg = ""
+    private var skip: Set<String> = emptySet()
 
     override fun onServiceConnected() {
         // 서버에서 받은 앱 목록으로 바꿈 (없으면 네이버 지도)
-        serviceInfo = serviceInfo.apply { packageNames = AppLog.apps(this@ActivityLogService).toTypedArray() }
+        val apps = AppLog.apps(this)
+        serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray() }
+        skip = AppLog.skipPackages(this)
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         val pkg = e.packageName?.toString() ?: return
-        if (!Prefs(this).activityOn) return
+        if (pkg in skip || !Prefs(this).activityOn) return
         val now = System.currentTimeMillis()
         // 다 친 검색어: 4초 동안 안 바뀌었거나 다른 동작이 생기면 확정
         if (query.isNotEmpty() && (now - queryAt > 4000 || e.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) flushQuery()
@@ -47,20 +50,20 @@ class ActivityLogService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
                 if (e.isPassword || e.source?.isPassword == true) return
                 val t = e.text.joinToString(" ").trim()
-                if (t.length >= 2) { query = t.take(80); queryAt = now; queryPkg = pkg }
+                if (t.length >= 2) { query = AppLog.mask(t).take(80); queryAt = now; queryPkg = pkg }
             }
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val label = (e.text.joinToString(" ").ifBlank { e.contentDescription?.toString().orEmpty() }).trim()
-                if (label.isEmpty() || label.length > 40) return
-                if (KEY.containsMatchIn(label)) AppLog.add(this, pkg, "누름", label, screenTexts())
-                else if (PLACEISH.containsMatchIn(label) || label.length in 2..30) AppLog.add(this, pkg, "선택", label, "")
+                if (label.isEmpty() || label.length > 40 || BORING.matches(label)) return
+                if (KEY.containsMatchIn(label)) AppLog.add(this, pkg, "누름", AppLog.mask(label), screenTexts())
+                else if (label.length >= 2) AppLog.add(this, pkg, "선택", AppLog.mask(label), "")
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { /* 화면 바뀜: 위에서 검색어 확정 */ }
         }
     }
 
     private fun flushQuery() {
-        if (query.length >= 2) AppLog.add(this, queryPkg, "검색", query, "")
+        if (query.length >= 2) AppLog.add(this, queryPkg, if (queryPkg in AppLog.MESSENGERS) "입력" else "검색", query, "")
         query = ""
     }
 
@@ -71,7 +74,7 @@ class ActivityLogService : AccessibilityService() {
             if (n == null || depth > 30 || out.size >= 14) return
             if (!n.isPassword) {
                 val t = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
-                if (t.length in 2..40 && !t.all { it.isDigit() || it == ':' }) out.add(t)
+                if (t.length in 2..40 && !t.all { it.isDigit() || it == ':' }) out.add(AppLog.mask(t))
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
@@ -83,7 +86,7 @@ class ActivityLogService : AccessibilityService() {
 
     companion object {
         private val KEY = Regex("길찾기|안내\\s*시작|출발|도착|경유|경로|대중교통|자동차|도보|자전거|택시|저장|공유|전화|예약|주차")
-        private val PLACEISH = Regex("역|점|병원|카페|식당|센터|빌딩|타워|아파트|공원|마트|학교")
+        private val BORING = Regex("확인|취소|닫기|뒤로|뒤로 가기|더보기|이전|다음|홈|메뉴|검색|X|OK|Back|Close|Navigate up|탐색|위로 이동")
 
         fun enabled(ctx: Context): Boolean {
             val list = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
@@ -104,8 +107,25 @@ object AppLog {
 
     fun apps(ctx: Context): Set<String> {
         val s = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("apps", "") ?: ""
-        return if (s.isBlank()) setOf("com.nhn.android.nmap") else s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        return if (s.isBlank()) setOf("*") else s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
+    val MESSENGERS = setOf("com.kakao.talk", "jp.naver.line.android", "com.facebook.orca", "org.telegram.messenger",
+        "com.samsung.android.messaging", "com.google.android.apps.messaging", "com.instagram.android", "com.discord")
+
+    /** 6자리 넘는 숫자(인증번호·카드·계좌번호)는 가림 */
+    fun mask(t: String): String = t.replace(Regex("\\d[\\d\\- ]{5,}\\d")) { m -> m.value.take(2) + "•".repeat(4) }
+
+    /** 기록 안 하는 앱: 이 앱, 키보드, 시스템 화면, 홈 화면 */
+    fun skipPackages(ctx: Context): Set<String> {
+        val s = mutableSetOf(ctx.packageName, "com.android.systemui", "com.android.settings", "android")
+        try {
+            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.inputMethodList.forEach { s.add(it.packageName) }
+        } catch (_: Exception) {}
+        ctx.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName?.let { s.add(it) }
+        return s
+    }
+
     fun setApps(ctx: Context, list: List<String>) {
         ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putString("apps", list.joinToString(",")).apply()
     }

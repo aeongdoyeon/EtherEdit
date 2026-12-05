@@ -1259,7 +1259,7 @@ function saveAppEvents_(body) {
   });
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, 6).setValues(rows);
   var extra = sh.getLastRow() - 1 - 30000; if (extra > 1000) sh.deleteRows(2, extra);
-  var apps = JSON.parse(props_().getProperty('ACTIVITY_APPS') || '["com.nhn.android.nmap"]');
+  var apps = JSON.parse(props_().getProperty('ACTIVITY_APPS') || '["*"]');
   return { ok: true, saved: rows.length, apps: apps };
 }
 function readActivity_(n) {

@@ -14,9 +14,12 @@ class PushListenerService : NotificationListenerService() {
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val ex = n.extras
         // 활동 기록 대상 앱(네이버 지도 등)의 알림: 「길안내 중 · 목적지」 같은 것
-        if (sbn.packageName in AppLog.apps(this)) {
-            val t = (ex.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() + " " +
-                ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()).trim()
+        val logApps = AppLog.apps(this)
+        if ((("*" in logApps) || sbn.packageName in logApps) && sbn.packageName != packageName) {
+            val ttl = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            // 메신저는 남이 보낸 내용 대신 보낸 사람만
+            val t = AppLog.mask(if (sbn.packageName in AppLog.MESSENGERS) "$ttl (메시지)" else
+                (ttl + " " + ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()).trim())
             if (t.isNotEmpty() && Dedup.firstSeen("act:" + t)) AppLog.add(this, sbn.packageName, "알림", t, "")
         }
         if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return
