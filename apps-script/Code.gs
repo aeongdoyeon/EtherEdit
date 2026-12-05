@@ -256,6 +256,7 @@ function jsonApi_(prm) {
       });
       bump_(); return { ok: true, fixed: nf };
     }
+    case 'usage': return { ok: true, usage: usageSummary_(Number(prm.days) || 30) };
     case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
     case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
@@ -352,7 +353,8 @@ function appRpc_(b) {
   if (!(c.hookKey && b.h === c.hookKey) && !viewerOf_(b.k)) return { ok: false, error: 'bad key' };
   var fns = { apiLoad: apiLoad, apiVersion: apiVersion, apiRaw: apiRaw, apiUpdate: apiUpdate, apiAdd: apiAdd, apiDelete: apiDelete,
     apiSetBudget: apiSetBudget, apiSetSettings: apiSetSettings, apiSetCard: apiSetCard, apiSetFixed: apiSetFixed, apiSetBalance: apiSetBalance,
-    apiSetPrivate: apiSetPrivate, apiScanNow: apiScanNow, apiUnlock: apiUnlock, apiSetRecurStop: apiSetRecurStop };
+    apiSetPrivate: apiSetPrivate, apiScanNow: apiScanNow, apiUnlock: apiUnlock, apiSetRecurStop: apiSetRecurStop,
+    apiPhotoSet: apiPhotoSet, apiPhotoGet: apiPhotoGet, apiUsage: apiUsage };
   var f = fns[b.rpc];
   if (!f) return { ok: false, error: 'unknown function' };
   try { return { ok: true, result: f.apply(null, [b.k].concat(b.args || [])) }; }
@@ -1056,6 +1058,7 @@ function apiLoad(key) {
   var sh = ss.getSheetByName(SHEET_TX);
   var since = new Date(); since.setMonth(since.getMonth() - 13); since.setDate(1);
   var rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, TX_HEADERS.length).getValues() : [];
+  var photoIds = photoIdSet_();
   var txs = rows.filter(function (r) {
     return r[COL['ID']] && new Date(r[COL['일시']]) >= since && canSee_(viewer, String(r[COL['결제수단']]), c);
   }).map(function (r) {
@@ -1065,7 +1068,7 @@ function apiLoad(key) {
       merchant: String(r[COL['가맹점']]), category: String(r[COL['카테고리']]), who: String(r[COL['누구']]),
       account: String(r[COL['결제수단']]), source: String(r[COL['출처']]), memo: String(r[COL['메모']]),
       balance: r[COL['잔액']] === '' ? null : Number(r[COL['잔액']]), counterparty: String(r[COL['상대']] || ''),
-      raw: String(r[COL['원문']] || '').slice(0, 160), link: String(r[COL['연결']] || '')
+      raw: String(r[COL['원문']] || '').slice(0, 160), link: String(r[COL['연결']] || ''), photo: !!photoIds[String(r[COL['ID']])]
     };
   });
   var bsh = ss.getSheetByName(SHEET_BUDGET);
@@ -1155,6 +1158,74 @@ function apiUpdate(key, id, patch) {
     bump_();
     return true;
   } finally { lock.releaseLock(); }
+}
+
+/* ───────────── 사진 (영수증·산 물건) : 시트 「사진」에 나눠 저장 (드라이브 권한 없이) ───────────── */
+var SHEET_PHOTO = '사진', PHOTO_CHUNK = 45000;
+function photoSheet_() {
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_PHOTO);
+  if (!sh) { sh = ss.insertSheet(SHEET_PHOTO); sh.getRange(1, 1, 1, 3).setValues([['거래ID', '저장시각', '사진(나눠 저장)']]); sh.hideSheet(); }
+  return sh;
+}
+function photoIdSet_() {
+  var sh = ss_().getSheetByName(SHEET_PHOTO), set = {};
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().forEach(function (r) { if (r[0]) set[String(r[0])] = 1; });
+  return set;
+}
+function photoRow_(sh, id) {
+  if (sh.getLastRow() < 2) return -1;
+  var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 2;
+  return -1;
+}
+/** dataUrl: 'data:image/jpeg;base64,...' (폰에서 줄여서 보냄). 빈 값이면 사진 삭제 */
+function apiPhotoSet(key, id, dataUrl) {
+  var v = auth_(key), sh = ss_().getSheetByName(SHEET_TX);
+  assertCanSee_(v, sh, findRow_(sh, id), getConfig_());
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var ps = photoSheet_(), row = photoRow_(ps, id);
+    if (row > 0) ps.deleteRow(row);
+    if (dataUrl) {
+      if (String(dataUrl).length > 1200000) throw new Error('사진이 너무 커요');
+      var parts = []; for (var i = 0; i < dataUrl.length; i += PHOTO_CHUNK) parts.push(dataUrl.slice(i, i + PHOTO_CHUNK));
+      ps.getRange(ps.getLastRow() + 1, 1, 1, 2 + parts.length).setValues([[String(id), new Date()].concat(parts)]);
+    }
+    bump_();
+    return true;
+  } finally { lock.releaseLock(); }
+}
+function apiPhotoGet(key, id) {
+  var v = auth_(key), sh = ss_().getSheetByName(SHEET_TX);
+  assertCanSee_(v, sh, findRow_(sh, id), getConfig_());
+  var ps = ss_().getSheetByName(SHEET_PHOTO); if (!ps) return '';
+  var row = photoRow_(ps, id); if (row < 0) return '';
+  return ps.getRange(row, 3, 1, Math.max(1, ps.getLastColumn() - 2)).getValues()[0].join('');
+}
+
+/* ───────────── 앱 사용 기록 (어떤 화면·기능을 자주 쓰는지 → 위젯·비서 기능 고르는 데 씀) ───────────── */
+var SHEET_USAGE = '사용기록';
+function apiUsage(key, events) {
+  var v = auth_(key);
+  if (!events || !events.length) return true;
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_USAGE);
+  if (!sh) { sh = ss.insertSheet(SHEET_USAGE); sh.getRange(1, 1, 1, 4).setValues([['일시', '누구', '행동', '내용']]); sh.hideSheet(); }
+  var who = v.role === 'shared' ? '공용' : v.name;
+  var rows = events.slice(0, 50).map(function (e) { return [new Date(e.t || Date.now()), who, String(e.a || '').slice(0, 40), String(e.d || '').slice(0, 80)]; });
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, 4).setValues(rows);
+  var extra = sh.getLastRow() - 1 - 20000; if (extra > 1000) sh.deleteRows(2, extra);
+  return true;
+}
+/** 최근 N일 사용 요약 (행동별·내용별 횟수) */
+function usageSummary_(days) {
+  var sh = ss_().getSheetByName(SHEET_USAGE); if (!sh || sh.getLastRow() < 2) return {};
+  var since = Date.now() - days * 86400000, out = {};
+  sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (r) {
+    if (new Date(r[0]).getTime() < since) return;
+    var k = r[1] + ' | ' + r[2] + (r[3] ? ' | ' + r[3] : '');
+    out[k] = (out[k] || 0) + 1;
+  });
+  return out;
 }
 
 function learnRule_(keyword, category) {

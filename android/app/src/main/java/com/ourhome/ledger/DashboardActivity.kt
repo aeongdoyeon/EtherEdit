@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -34,6 +36,7 @@ class DashboardActivity : Activity() {
     private var shownUi: String? = null
     @Volatile private var servedCache = false
     @Volatile private var pendingFresh: String? = null
+    private var fileCb: ValueCallback<Array<Uri>>? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,6 +72,17 @@ class DashboardActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.addJavascriptInterface(Bridge(), "LedgerApp")
+        // 사진 붙이기: 가계부 화면의 파일 선택 → 갤러리/카메라
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCb?.onReceiveValue(null)
+                fileCb = cb
+                return try {
+                    val pick = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                    startActivityForResult(Intent.createChooser(pick, "사진 고르기"), REQ_FILE); true
+                } catch (_: Exception) { fileCb = null; false }
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url.toString()
@@ -85,6 +99,16 @@ class DashboardActivity : Activity() {
         val cached = if (uiFile.exists()) uiFile.readText() else null
         if (cached != null) show(cached) else web.loadDataWithBaseURL(BASE, assets.open("boot.html").bufferedReader().readText(), "text/html", "utf-8", null)
         io.execute { refreshUi() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_FILE) {
+            val uri = if (resultCode == RESULT_OK) data?.data else null
+            fileCb?.onReceiveValue(if (uri != null) arrayOf(uri) else null); fileCb = null
+            return
+        }
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onResume() {
@@ -171,5 +195,5 @@ class DashboardActivity : Activity() {
         if (::web.isInitialized && web.canGoBack()) web.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
-    companion object { const val BASE = "https://ledger.app/" }
+    companion object { const val BASE = "https://ledger.app/"; private const val REQ_FILE = 41 }
 }
