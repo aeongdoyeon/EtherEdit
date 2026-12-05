@@ -256,6 +256,7 @@ function jsonApi_(prm) {
       });
       bump_(); return { ok: true, fixed: nf };
     }
+    case 'assist': props_().setProperty('ASSIST', JSON.stringify(JSON.parse(prm.cfg))); bump_(); return { ok: true };
     case 'phone': return { ok: true, phone: phoneSummary_(Number(prm.days) || 14) };
     case 'usage': return { ok: true, usage: usageSummary_(Number(prm.days) || 30) };
     case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
@@ -1088,6 +1089,8 @@ function apiLoad(key) {
     privateAccounts: Object.keys(c.privateAccounts).filter(function (a) { return c.privateAccounts[a] === viewer.name; }),
     aliases: c.aliases,
     subs: viewer.role === 'me' ? readSubs_() : [],
+    // 비서 설정 (집·회사·출퇴근·브리핑 시간) — 본인 화면에만
+    assist: viewer.role === 'me' ? JSON.parse(props_().getProperty('ASSIST') || 'null') : null,
     notices: readNotices_(),
     fixedManual: c.fixedManual,
     recurStop: c.recurStop,

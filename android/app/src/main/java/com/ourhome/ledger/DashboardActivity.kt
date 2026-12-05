@@ -92,8 +92,12 @@ class DashboardActivity : Activity() {
             }
         }
         // 가계부 푸시 알림: 권한 요청(안드로이드 13+) + 1시간마다 확인 예약
+        val need = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+            need.add(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.READ_CALENDAR)   // 비서: 오늘 일정 챙기기
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 7)
         AlertWorker.ensureChannel(this)
         AlertWorker.schedule(this)
         if (UsageWorker.granted(this)) UsageWorker.schedule(this)
@@ -193,6 +197,15 @@ class DashboardActivity : Activity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun calendar(from: Double, to: Double): String = Native.calendar(this@DashboardActivity, from.toLong(), to.toLong())
+
+        @JavascriptInterface
+        fun geocode(addr: String): String = Native.geocode(this@DashboardActivity, addr)
+
+        @JavascriptInterface
+        fun openUrl(url: String) = runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }
 
         @JavascriptInterface
         fun usageStatus(): String = if (UsageWorker.granted(this@DashboardActivity)) (if (prefs.usageOn) "on" else "paused") else "off"

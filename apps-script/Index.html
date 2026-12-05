@@ -1159,8 +1159,81 @@ function pushAlerts() {
       if (a.expireYearly && now.getMonth() === 11 && now.getDate() >= 20 && bal.amount >= 10000)
         out.push({ id: 'corpexp:' + a.name + ':' + now.getFullYear() + ':' + (now.getDate() >= 28 ? 'last' : 'early'), title: a.name.replace(/\s*\(.*\)/, '') + ' ' + won(bal.amount) + ' 남았어요', body: '12/31에 소멸돼요. 그 전에 쓰세요.' });
     });
+    if (S.data.viewer === 'me' && S.data.assist) assistAlerts(out, now, ymd);
   } finally { S.who = keepWho; }
   return out;
+}
+
+/* ───── 비서: 아침·저녁 브리핑, 일정 알림, 출퇴근 길안내 (안드로이드 앱이 15분마다 불러 줌) ───── */
+function hm(str) { var m = /(\d{1,2}):(\d{2})/.exec(str || ''); return m ? +m[1] * 60 + +m[2] : 0; }
+function calToday(from, to) {
+  if (!window.LedgerApp || !window.LedgerApp.calendar) return null;
+  try { var r = JSON.parse(window.LedgerApp.calendar(from.getTime(), to.getTime())); return r ? r.map(function (e) { e.s = new Date(e.start); e.e = new Date(e.end); return e; }) : null; } catch (e) { return null; }
+}
+function geo(addr) {
+  var k = 'geo.' + addr, v = null;
+  try { v = localStorage.getItem(k); } catch (e) {}
+  if (!v && window.LedgerApp && window.LedgerApp.geocode) { v = window.LedgerApp.geocode(addr); if (v) try { localStorage.setItem(k, v); } catch (e) {} }
+  return v ? v.split(',').map(Number) : null;
+}
+/** 네이버 지도 대중교통 길찾기 (출발지 없으면 현재 위치) */
+function nmapRoute(from, to, toName, fromName) {
+  var d = geo(to), q = 'appname=com.ourhome.ledger';
+  if (!d) return 'nmap://search?query=' + encodeURIComponent(to) + '&' + q;
+  var s0 = from ? geo(from) : null;
+  return 'nmap://route/public?' + (s0 ? 'slat=' + s0[0] + '&slng=' + s0[1] + '&sname=' + encodeURIComponent(fromName || '출발') + '&' : '') +
+    'dlat=' + d[0] + '&dlng=' + d[1] + '&dname=' + encodeURIComponent(toName || to) + '&' + q;
+}
+function assistAlerts(out, now, ymd) {
+  var A = S.data.assist, mins = now.getHours() * 60 + now.getMinutes(), dow = now.getDay();
+  var d0 = midnight(now), d1 = new Date(d0.getTime() + 86400000), d2 = new Date(d0.getTime() + 2 * 86400000);
+  var cal = calToday(d0, d2), today = (cal || []).filter(function (e) { return e.s < d1 && e.e > d0; }), tmr = (cal || []).filter(function (e) { return e.s >= d1 && e.s < d2; });
+  var timed = function (e) { return e.allDay ? '종일 ' + e.title : hhmm(e.s) + ' ' + e.title; };
+  var off = today.some(function (e) { return e.allDay && /휴일|공휴일|Holiday|연차|휴가|휴무|쉬는|대체/i.test(e.title + ' ' + e.cal); });
+  var workday = dow >= 1 && dow <= 5 && !off;
+  var todo = [];   // 아직 안 한 일
+  cardBills().forEach(function (b) { var sh = billShort(b); if (sh && ddays(b.due) <= 7) todo.push(sh.acct + '에 ' + won(sh.need) + ' 넣기 (' + md(b.due) + ' ' + String(alias(b.name)).replace(/\(.*\)/, '') + ' 카드값)'); });
+  var unc = S.data.txs.filter(function (t) { return t.category === '미분류' && inYm(t, curCycle()); }).length;
+  if (unc) todo.push('분류 안 된 거래 ' + unc + '건 정리');
+  today.filter(function (e) { return /\[할\s*일\]|할일:|TODO/i.test(e.title); }).forEach(function (e) { todo.push(e.title.replace(/\[할\s*일\]|할일:|TODO/i, '').trim()); });
+
+  // 아침 브리핑
+  var am = hm(A.briefAm || '08:00');
+  if (mins >= am && mins < am + 180) {
+    var L = [];
+    var evs = today.filter(function (e) { return !/\[할\s*일\]|할일:|TODO/i.test(e.title); });
+    L.push('📅 ' + (cal === null ? '캘린더 권한을 허용하면 일정도 챙겨요' : evs.length ? evs.map(timed).join(', ') : '오늘 일정 없어요'));
+    var up = upcomingItems(1).filter(function (u) { return !u.paid && ddays(u.date) <= 1 && u.amount; });
+    if (up.length) L.push('💳 ' + up.map(function (u) { return (ddays(u.date) ? '내일 ' : '오늘 ') + u.name + ' ' + manW(u.amount); }).join(', '));
+    todo.forEach(function (x) { L.push('☐ ' + x); });
+    (S.data.accounts || []).filter(function (a) { return a.kind === 'corp'; }).forEach(function (a) { var b = acctBalance(a); if (b && workday) L.push('🍱 법인카드 남은 돈 ' + won(b.amount)); });
+    out.push({ id: 'am:' + ymd(now), title: '좋은 아침이에요 ☀️ 오늘 챙길 것 ' + (evs.length + todo.length + up.length) + '개', body: L.join('\n') });
+  }
+  // 저녁 정리
+  var pm = hm(A.briefPm || '21:00');
+  if (mins >= pm && mins < pm + 150) {
+    var spent = S.data.txs.filter(function (t) { return t.type === '지출' && t.d >= d0 && t.d < d1 && ['내부이동', '카드대금', '저축/투자'].indexOf(t.category) < 0; });
+    var tot = spent.reduce(function (s2, t) { return s2 + t.amount; }, 0);
+    var P = ['💸 오늘 ' + (spent.length ? won(tot) + ' 썼어요 (' + spent.sort(function (a, b) { return b.amount - a.amount; }).slice(0, 3).map(function (t) { return txTitle(t) + ' ' + manW(t.amount); }).join(', ') + ')' : '쓴 돈이 없어요 👍')];
+    if (cal !== null) P.push('📅 내일 ' + (tmr.length ? tmr.map(timed).join(', ') : '일정 없어요'));
+    if (todo.length) P.push('아직 안 한 일'); todo.forEach(function (x) { P.push('☐ ' + x); });
+    out.push({ id: 'pm:' + ymd(now), title: '오늘 하루 정리 🌙', body: P.join('\n') });
+  }
+  // 일정 30분쯤 전
+  today.concat(tmr).forEach(function (e) {
+    if (e.allDay) return;
+    var left = (e.s - now) / 60000;
+    if (left > 5 && left <= 40) out.push({ id: 'ev:' + e.start + ':' + e.title, title: Math.round(left) + '분 뒤 · ' + e.title, body: hhmm(e.s) + (e.location ? ' · ' + e.location + ' (누르면 길안내)' : ''),
+      url: e.location ? nmapRoute(null, e.location, e.location) : '' });
+  });
+  // 출퇴근 길안내
+  if (workday && A.home && A.work) {
+    var ws = hm(A.workStart || '09:00'), we = hm(A.workEnd || '19:00'), lead = A.commuteMin || 75;
+    if (mins >= ws - lead - 10 && mins < ws - 20)
+      out.push({ id: 'go:' + ymd(now), title: '🚇 회사 가는 길', body: hhmm(new Date(d0.getTime() + ws * 60000)) + ' 출근 · 누르면 네이버 지도 길안내가 열려요', url: nmapRoute(A.home, A.work, '회사', '집') });
+    if (mins >= we && mins < we + 90)
+      out.push({ id: 'back:' + ymd(now), title: '🏠 집에 가는 길', body: '수고했어요! 누르면 네이버 지도 길안내가 열려요', url: nmapRoute(A.work, A.home, '집', '회사') });
+  }
 }
 
 function subKeyOf(n) { var m = /[A-Za-z0-9]+|[가-힣]+/.exec(String(n || '')); return m ? m[0].toLowerCase() : ''; }
