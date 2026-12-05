@@ -148,7 +148,9 @@ table.data td { padding: 5px 0; border-top: 1px solid var(--line); text-align: r
   border-radius: 18px; border: 0; background: var(--text); color: var(--bg); font-size: 28px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.18); z-index: 10; }
 .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; z-index: 26; }
 .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 760px; margin: 0 auto; background: var(--surface);
-  border-radius: 20px 20px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); z-index: 27; transform: translateY(110%); transition: transform .2s ease; max-height: 90vh; overflow-y: auto; }
+  border-radius: 20px 20px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); z-index: 27; transform: translateY(110%); transition: transform .2s ease; max-height: 90vh; overflow-y: auto; overscroll-behavior: contain; }
+body.sheet-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
+.sheet-bg { touch-action: none; }
 .sheet.open { transform: none; }
 .sheet h3 { margin: 0 0 4px; font-size: 18px; word-break: break-all; }
 .field { margin-top: 12px; }
@@ -1447,8 +1449,20 @@ function renderList() {
 }
 
 /* ───── 편집 시트 ───── */
-function openSheet(html) { $('sheet').innerHTML = html; $('sheet').classList.add('open'); $('sheetBg').style.display = 'block'; }
-function closeSheet() { $('sheet').classList.remove('open'); $('sheetBg').style.display = 'none'; }
+/* 팝업이 떠 있는 동안 뒤 화면은 스크롤되지 않게 고정 */
+var sheetScrollY = 0;
+function openSheet(html) {
+  $('sheet').innerHTML = html; $('sheet').scrollTop = 0; $('sheet').classList.add('open'); $('sheetBg').style.display = 'block';
+  if (!document.body.classList.contains('sheet-lock')) {
+    sheetScrollY = window.scrollY; document.body.style.top = -sheetScrollY + 'px'; document.body.classList.add('sheet-lock');
+  }
+}
+function closeSheet() {
+  $('sheet').classList.remove('open'); $('sheetBg').style.display = 'none';
+  if (document.body.classList.contains('sheet-lock')) {
+    document.body.classList.remove('sheet-lock'); document.body.style.top = ''; window.scrollTo(0, sheetScrollY);
+  }
+}
 $('sheetBg').onclick = closeSheet;
 /* ── 누구로 볼까 (링크 하나로 쓰기) ── */
 function openWho() {
@@ -1529,19 +1543,21 @@ function openQuick(id) {
 }
 /* 길게 누르기 감지 */
 (function () {
-  var timer = null, sx = 0, sy = 0, row = null, fired = false;
+  var timer = null, sx = 0, sy = 0, row = null, fired = 0;
   var cancel = function () { clearTimeout(timer); timer = null; if (row) row.classList.remove('pressing'); row = null; };
   document.addEventListener('touchstart', function (e) {
+    fired = 0;   // 새로 누르기 시작하면 이전 길게 누르기 효과는 끝
     var r = e.target.closest && e.target.closest('.bank-row[data-id]'); if (!r) return;
-    fired = false; row = r; sx = e.touches[0].clientX; sy = e.touches[0].clientY; r.classList.add('pressing');
-    timer = setTimeout(function () { fired = true; var id = row.dataset.id; cancel(); openQuick(id); }, 480);
+    row = r; sx = e.touches[0].clientX; sy = e.touches[0].clientY; r.classList.add('pressing');
+    timer = setTimeout(function () { fired = Date.now(); var id = row.dataset.id; cancel(); openQuick(id); }, 480);
   }, { passive: true });
   document.addEventListener('touchmove', function (e) { if (timer && (Math.abs(e.touches[0].clientX - sx) > 10 || Math.abs(e.touches[0].clientY - sy) > 10)) cancel(); }, { passive: true });
   document.addEventListener('touchend', function () { if (timer) cancel(); });
   document.addEventListener('touchcancel', cancel);
   document.addEventListener('contextmenu', function (e) { var r = e.target.closest && e.target.closest('.bank-row[data-id]'); if (r) { e.preventDefault(); if (!fired) openQuick(r.dataset.id); } });
   // 길게 누른 뒤 손 뗄 때 생기는 클릭은 무시
-  document.addEventListener('click', function (e) { if (fired) { fired = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  // 길게 누른 손가락을 뗄 때 생기는 클릭 한 번만 무시 (메뉴가 바로 닫히지 않게)
+  document.addEventListener('click', function (e) { if (fired) { fired = 0; e.stopPropagation(); e.preventDefault(); } }, true);
 })();
 
 function openEdit(id) {
