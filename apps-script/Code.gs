@@ -316,6 +316,7 @@ function doPost(e) {
   try { body = JSON.parse(e.postData.contents); } catch (err) { body = e.parameter || {}; }
   if (body.rpc) return json_(appRpc_(body));
   if (body.at) return json_(assistCmd_(body));
+  if (body.pair) return json_(assistPair_(body));
   var key = body.key || (e.parameter && e.parameter.key);
   if (key !== getConfig_().hookKey) return json_({ ok: false, error: 'bad key' });
   if (body.phoneUsage) return json_(savePhoneUsage_(body));
@@ -1097,6 +1098,7 @@ function apiLoad(key) {
     assist: viewer.role === 'me' ? JSON.parse(props_().getProperty('ASSIST') || 'null') : null,
     assistToken: viewer.role === 'me' ? assistToken_() : '',
     assistLast: viewer.role === 'me' ? Number(props_().getProperty('ASSIST_LAST') || 0) : 0,
+    assistPair: viewer.role === 'me' ? pairPending_() : null,
     notices: readNotices_(),
     fixedManual: c.fixedManual,
     recurStop: c.recurStop,
@@ -1290,6 +1292,11 @@ function apiAssist(key, kind, arg) {
     case 'usage': return usageSummary_(Math.min(Number(arg) || 14, 90));
     case 'memory': return mem();
     case 'msgs': return readAssistMsgs_(Math.min(Number(arg) || 60, 200));
+    case 'pair_ok': {
+      var pr = null; try { pr = JSON.parse(pp.getProperty('ASSIST_PAIR') || 'null'); } catch (e) {}
+      if (!pr || pr.ok || Date.now() - pr.at > 30 * 60000) throw new Error('연결 요청이 만료됐어요');
+      pr.ok = true; pp.setProperty('ASSIST_PAIR', JSON.stringify(pr)); return true;
+    }
     case 'ask': {
       var text = String(arg || '').trim().slice(0, 2000); if (!text) return false;
       assistSheet_().appendRow([new Date(), text, '', 'u', '']);
@@ -1334,6 +1341,24 @@ function readAssistMsgs_(n) {
     var act = null; try { act = r[4] ? JSON.parse(r[4]) : null; } catch (e) {}
     return { at: new Date(r[0]).getTime(), t: String(r[1]), link: String(r[2] || ''), r: r[3] === 'u' ? 'u' : 'a', act: act };
   });
+}
+/* 딸깍 연결: 비서 세션이 요청 → 도연님이 앱에서 「연결 허용」 → 세션이 토큰을 한 번 받아 감 */
+function pairPending_() {
+  try { var p = JSON.parse(props_().getProperty('ASSIST_PAIR') || 'null'); } catch (e) { return null; }
+  return p && !p.ok && Date.now() - p.at < 30 * 60000 ? { short: p.code.slice(-4).toUpperCase(), at: p.at } : null;
+}
+function assistPair_(b) {
+  var pp = props_(), code = String(b.code || '');
+  if (!/^[a-z0-9]{24,64}$/.test(code)) return { ok: false, error: 'bad code' };
+  var p = null; try { p = JSON.parse(pp.getProperty('ASSIST_PAIR') || 'null'); } catch (e) {}
+  if (b.pair === 'req') { pp.setProperty('ASSIST_PAIR', JSON.stringify({ code: code, at: Date.now(), ok: false })); bump_(); return { ok: true, short: code.slice(-4).toUpperCase() }; }
+  if (b.pair === 'poll') {
+    if (!p || p.code !== code || Date.now() - p.at > 30 * 60000) return { ok: false, error: 'expired' };
+    if (!p.ok) return { ok: true, waiting: true };
+    pp.deleteProperty('ASSIST_PAIR');
+    return { ok: true, token: assistToken_() };
+  }
+  return { ok: false, error: 'bad' };
 }
 function assistCmd_(b) {
   var tok = props_().getProperty('ASSIST_TOKEN');

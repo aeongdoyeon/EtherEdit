@@ -2170,7 +2170,9 @@ function renderChat() {
   var live = claudeLive(), msgs = Chat.msgs || [];
   var head = '<div class="chead">' + AV() + '<div class="csp"><div class="cnm">비서</div><div class="cst"><i' + (live ? '' : ' class="off"') + '></i>' +
     (waiting() ? '답장 쓰는 중…' : live ? '보통 1분 안에 답해요' : '연결 전') + '</div></div><button class="icon-btn" id="chatMenu" aria-label="비서 메뉴">' + ic('dots', 22) + '</button></div>';
-  var notice = !live && !msgs.length ? '<div class="cnotice"><b>비서는 지금 쓰는 Claude 구독으로 움직여요.</b><br>처음 한 번만: 연결 토큰을 복사해서 Claude 앱 클라우드 환경 설정에 <code>LEDGER_TOKEN</code>으로 넣어 주세요.<button class="btn" id="copyTok">연결 토큰 복사</button></div>' : '';
+  var pr = S.data.assistPair;
+  var notice = pr ? '<div class="cnotice"><b>Claude 비서가 연결하려고 해요</b><br>연결 코드 <code>' + esc(pr.short) + '</code> · ' + hhmm(new Date(pr.at)) + ' 요청<button class="btn" id="pairOk" style="background:var(--accent);color:#fff">연결 허용</button></div>' :
+    !live && !msgs.length ? '<div class="cnotice"><b>비서는 지금 쓰는 Claude 구독으로 움직여요.</b><br>연결 요청이 오면 여기에 「연결 허용」 버튼이 떠요. 한 번만 누르면 돼요.</div>' : '';
   var body;
   if (Chat.msgs == null) body = '<div class="cday">불러오는 중…</div>';
   else if (!msgs.length) body = '<div class="chero">' + AV() + '<h3>무엇을 도와드릴까요?</h3><p>가계부·캘린더·폰 기록을 보고 챙겨 드려요</p><div class="cgrid">' +
@@ -2246,6 +2248,7 @@ document.addEventListener('click', function (e) {
   if (t.closest('#copyTok')) { copyText(S.data.assistToken || ''); return; }
   if (t.closest('#chatGo')) { chatSend($('chatIn').value); return; }
   if (t.closest('#chatMenu')) { openChatMenu(); return; }
+  if (t.closest('#pairOk')) { call('apiAssist', 'pair_ok').then(function () { S.data.assistPair = null; toast('비서를 연결했어요'); chatDraw(); }).catch(function (e2) { toast(e2.message); }); return; }
   if (t.closest('#chatPlus')) { openChatPlus(); return; }
   if (t.closest('#chatNew')) { chatScroll(); return; }
   var pf = t.closest('[data-prefill]'); if (pf) { closeSheet(); Chat.draft = pf.dataset.prefill; chatDraw(); var ci = $('chatIn'); ci.focus(); ci.setSelectionRange(ci.value.length, ci.value.length); return; }

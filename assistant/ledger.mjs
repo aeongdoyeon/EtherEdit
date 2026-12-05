@@ -2,8 +2,28 @@
 // 비서(구독 Claude 클라우드 세션)가 가계부를 보는 도구.
 // 환경 변수: LEDGER_URL (가계부 웹 앱 /exec 주소), LEDGER_TOKEN (앱 설정 「비서 연결 토큰」)
 // 사용: node assistant/ledger.mjs <명령> [인자...]   — 명령 목록은 맨 아래 help
-const URL_ = process.env.LEDGER_URL, TOKEN = process.env.LEDGER_TOKEN;
-if (!URL_ || !TOKEN) { console.error('LEDGER_URL / LEDGER_TOKEN 환경 변수가 없어요. (클라우드 환경 설정에 넣어야 함)'); process.exit(2); }
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto';
+// 연결 정보: 환경 변수, 없으면 `pair`로 받아 둔 ~/.ledger-assist.json
+const CFG = path.join(os.homedir(), '.ledger-assist.json');
+const saved = (() => { try { return JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch { return {}; } })();
+const URL_ = process.env.LEDGER_URL || saved.url, TOKEN = process.env.LEDGER_TOKEN || saved.token;
+const [cmd0, ...args0] = process.argv.slice(2);
+if (cmd0 === 'pair') {   // pair <가계부 /exec 주소> : 도연님이 앱 비서 탭에서 「연결 허용」을 누르면 연결됨
+  const url = args0[0] || URL_; if (!url) { console.error('pair <가계부 /exec 주소>'); process.exit(2); }
+  const code = crypto.randomBytes(16).toString('hex');
+  const post = async body => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'follow' })).json();
+  const r = await post({ pair: 'req', code });
+  if (!r.ok) { console.error('요청 실패: ' + r.error); process.exit(1); }
+  console.log('연결 코드 ' + r.short + ' — 가계부 앱 비서 탭에서 「연결 허용」을 눌러 주세요 (30분 안에)');
+  for (let i = 0; i < 180; i++) {
+    await new Promise(res => setTimeout(res, 10000));
+    const p = await post({ pair: 'poll', code }).catch(() => ({}));
+    if (p.token) { fs.writeFileSync(CFG, JSON.stringify({ url, token: p.token }), { mode: 0o600 }); console.log('연결됐어요'); process.exit(0); }
+    if (p.error === 'expired') { console.error('만료됐어요. 다시 pair 하세요'); process.exit(1); }
+  }
+  console.error('시간 초과'); process.exit(1);
+}
+if (!URL_ || !TOKEN) { console.error('아직 연결 안 됨: node assistant/ledger.mjs pair <가계부 /exec 주소> 를 실행하고 도연님께 앱에서 「연결 허용」을 눌러 달라고 하세요.'); process.exit(2); }
 
 async function api(cmd, ...args) {
   const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: TOKEN, cmd, args }), redirect: 'follow' });
@@ -90,6 +110,6 @@ const C = {
   },
   help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | inbox | wait [분] | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
-const [cmd = 'help', ...rest] = process.argv.slice(2);
+const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';
 (C[cmd] || C.help)(rest).catch(e => { console.error('오류: ' + e.message); process.exit(1); });
