@@ -204,7 +204,19 @@ class ActivityLogService : AccessibilityService() {
             return dp[a.length][b.length].toDouble() / b.length * 0.85
         }
         /** 접근성 서비스가 켜져 있으면 그 이름으로 화면을 띄움 (다른 앱을 쓰는 중에도 뜸) */
-        fun show(i: Intent): Boolean = live?.let { s -> try { s.startActivity(i); true } catch (_: Exception) { false } } ?: false
+        /**
+         * 다른 앱(인스타 등)을 쓰는 중에도 대화창을 띄움.
+         * 안드로이드는 뒤에서 화면을 여는 걸 막는데, 우리 앱 창이 하나라도 떠 있으면 허용 → 작은 표시창을 먼저 띄우고 연다.
+         */
+        fun show(i: Intent): Boolean {
+            val s = live ?: return false
+            s.ui.post {
+                PhoneAgent.showStatus(s, "비서를 부르는 중")
+                s.ui.postDelayed({ try { s.startActivity(i) } catch (_: Exception) {} }, 250)
+                s.ui.postDelayed({ PhoneAgent.hidePill() }, 2500)
+            }
+            return true
+        }
         private val KEY = Regex("길찾기|안내\\s*시작|출발|도착|경유|경로|대중교통|자동차|도보|자전거|택시|저장|공유|전화|예약|주차")
         private val BORING = Regex("확인|취소|닫기|뒤로|뒤로 가기|더보기|이전|다음|홈|메뉴|검색|X|OK|Back|Close|Navigate up|탐색|위로 이동")
 

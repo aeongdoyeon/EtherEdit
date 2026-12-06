@@ -71,9 +71,26 @@ class WakeService : Service(), RecognitionListener {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         // 지금 보는 앱 위에 바로 띄움: ① 접근성(화면 가져오기 버튼)이 켜져 있으면 그쪽에서 ② 「다른 앱 위에 표시」 허용이면 직접
         talking = true
-        if (ActivityLogService.show(i)) return
-        if (Settings.canDrawOverlays(this)) try { startActivity(i); return } catch (_: Exception) {}
-        // 둘 다 없으면 알림으로 (누르면 대화)
+        var tried = ActivityLogService.show(i)
+        if (!tried && Settings.canDrawOverlays(this)) tried = try { showWithOverlay(i); true } catch (_: Exception) { false }
+        // 3초 안에 대화창이 안 뜨면(폰이 막았으면) 알림으로 대신 + 다시 듣기
+        if (tried) { h.postDelayed({ if (!VoiceActivity.open) notifyFallback(i) }, 3000); return }
+        notifyFallback(i)
+    }
+
+    /** 「다른 앱 위에 표시」 허용일 때: 작은 표시창을 먼저 띄우고 열기 */
+    private fun showWithOverlay(i: Intent) {
+        val wm = getSystemService(android.view.WindowManager::class.java)
+        val v = android.view.View(this)
+        val lp = android.view.WindowManager.LayoutParams(1, 1, android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, android.graphics.PixelFormat.TRANSLUCENT)
+        wm.addView(v, lp)
+        h.postDelayed({ try { startActivity(i) } catch (_: Exception) {} }, 250)
+        h.postDelayed({ try { wm.removeView(v) } catch (_: Exception) {} }, 2500)
+    }
+
+    private fun notifyFallback(i: Intent) {
+        // 둘 다 안 되면 알림으로 (누르면 대화)
         val pi = PendingIntent.getActivity(this, 8, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(this, ChatNotify.CHANNEL).setSmallIcon(R.drawable.ic_notify).setContentTitle("비서")
             .setContentText("네, 말씀하세요").setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true)
