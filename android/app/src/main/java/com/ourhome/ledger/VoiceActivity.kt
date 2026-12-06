@@ -103,6 +103,8 @@ class VoiceActivity : Activity() {
     }
     private var locked = false
     private var audioErr = 0
+    @Volatile private var grabbing = false
+    @Volatile private var grabNote = ""
     private var deferred = false
     private fun begin() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -197,7 +199,8 @@ class VoiceActivity : Activity() {
                 }
                 if (closed) return@Thread
                 ui.post {
-                    if (answer != null) speak(answer!!, "a")
+                    // 카톡 가져오기를 시켰으면 말 끝나고 대화창을 닫아 카톡이 보이게
+                    if (answer != null) speak(answer!! + grabNote, if (grabbing) "bye" else "a")
                     else { ReplyWorker.start(applicationContext, prefs.viewKey); end("답이 늦어지고 있어요. 오면 알림으로 알려 드릴게요.") }
                 }
             } catch (e: Exception) { ui.post { if (!closed) end("인터넷 연결을 확인해 주세요.") } }
@@ -220,6 +223,14 @@ class VoiceActivity : Activity() {
                 if (Native.calendarAdd(this, a.optString("title", "일정"), st, en, allDay, a.optString("location"), a.optString("note")) != "ok") return
             }
             "upload_recent" -> Files.uploadRecent(this, prefs.viewKey, a.optString("kind"), a.optInt("n", 1), id)
+            "grab_room" -> {
+                // 말이 끝난 뒤에 카톡을 열도록 살짝 늦게
+                val room = a.optString("room"); val then = a.optString("then")
+                if (!ActivityLogService.running()) { grabNote = "\n다만 「화면 가져오기 버튼」 권한이 꺼져 있어 가져올 수 없습니다. 앱 설정의 폰 권한에서 켜 주세요."; return }
+                grabbing = true
+                ui.postDelayed({ ActivityLogService.grabRoom(applicationContext, room, then, id) }, 3500)
+                return
+            }
             else -> return
         }
         sp.edit().putStringSet("done", (done + id).toList().takeLast(100).toSet()).apply()
