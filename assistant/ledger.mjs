@@ -96,6 +96,11 @@ const C = {
   async msgs(a) { (await api('msgs', +(a[0] || 20))).forEach(m => console.log(fmt(m.at) + ' | ' + (m.r === 'u' ? '도연님' : '비서') + ' | ' + m.t.replace(/\n/g, ' / ') + att(m))); },
   async say(a) {       // say "메시지" [--link url] [--cal-title .. --cal-start "YYYY-MM-DD HH:mm" --cal-end .. --cal-location ..]
     const link = opt(a, 'link') || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
+    const gr = opt(a, 'grab-room');
+    if (gr) {   // 폰이 카톡을 열어 그 방 대화·사진을 가져와 보내 줌 → wait로 받기
+      await api('say', a.join(' '), link, { type: 'grab_room', room: gr, then: opt(a, 'then') || '정리해 주세요' });
+      return console.log(`보냈어요 (폰이 카톡 「${gr}」 방을 가져와요 — wait로 받기)`);
+    }
     const need = opt(a, 'need'), n = +(opt(a, 'n') || 1), st = opt(a, 'share-text'), sf = opt(a, 'share-files'), sto = opt(a, 'share-to');
     if (st != null || sf) {   // 카톡 공유창 띄우기: 주인이 받을 사람만 고르고 보내기
       const files = (sf || '').split(',').map(x => x.trim()).filter(Boolean);
@@ -145,7 +150,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

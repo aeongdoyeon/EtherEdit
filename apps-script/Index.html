@@ -2429,6 +2429,13 @@ function runActs(msgs) {
       done.push(String(m.at)); changed = true; toast('비서에게 ' + recentLabel(m.act.kind) + ' 보내는 중');
       window.LedgerApp.uploadRecent(VIEW_KEY, m.act.kind, m.act.n || 1, String(m.at)); return;
     }
+    // 비서가 「카톡 ○○방 가져올게요」 → 폰이 카톡을 열고 그 방 대화·사진을 자동으로 가져옴 (방금 온 말만)
+    if (m.act.type === 'grab_room' && window.LedgerApp.grabRoom && Date.now() - m.at < 30 * 60000) {
+      var gr = window.LedgerApp.grabRoom(m.act.room || '', m.act.then || '', String(m.at));
+      done.push(String(m.at)); changed = true;
+      if (gr === 'noperm') openPerms(); else if (gr === 'ok') toast('카톡에서 「' + (m.act.room || '') + '」 방을 가져오는 중');
+      return;
+    }
     if (m.act.type !== 'calendar_add' || !window.LedgerApp.calendarAdd || Date.now() - m.at > 3 * 86400000) return;
     var a = m.act, st = parseWhen(a.start), en = parseWhen(a.end), allDay = !/\d:\d/.test(a.start || '');
     if (!st) return;

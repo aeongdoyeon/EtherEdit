@@ -38,9 +38,12 @@ class ScreenGrab(private val svc: AccessibilityService) {
     /** 이번 페이지에서 새로 본 사진 칸 → 하나씩 눌러 카톡 「저장」으로 원본을 받아 둠 */
     private val toSave = ArrayDeque<Rect>()
 
-    fun start(onDone: () -> Unit) {
+    /** 비서가 시켜서 열었을 때: 다 모으면 묻지 않고 이 말과 함께 바로 보냄 */
+    private var auto: String? = null
+
+    fun start(onDone: () -> Unit, autoText: String? = null) {
         if (busy) return
-        done = onDone
+        done = onDone; auto = autoText
         val root = svc.rootInActiveWindow ?: run { toast("화면을 읽을 수 없어요"); onDone(); return }
         pkg = root.packageName?.toString().orEmpty()
         if (pkg == svc.packageName) { toast("다른 앱 화면에서 눌러 주세요"); onDone(); return }
@@ -248,7 +251,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
         val files = arrayListOf(txt.path); files.addAll(pics.map { it.path })
         svc.startActivity(Intent(svc, QuickAskActivity::class.java).setAction("grab")
             .putStringArrayListExtra("files", files).putExtra("title", "$app${if (title.isNotEmpty()) " · $title" else ""}")
-            .putExtra("lines", lines.size).putExtra("photos", if (orig.isNotEmpty()) orig.size else photos.size).putExtra("orig", orig.isNotEmpty())
+            .putExtra("lines", lines.size).putExtra("photos", if (orig.isNotEmpty()) orig.size else photos.size).putExtra("orig", orig.isNotEmpty()).putExtra("auto", auto)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     }
 

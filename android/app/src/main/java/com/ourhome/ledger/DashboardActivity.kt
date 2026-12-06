@@ -301,6 +301,10 @@ class DashboardActivity : Activity() {
         @JavascriptInterface
         fun actDone(id: String): Boolean = getSharedPreferences("acts", MODE_PRIVATE).getStringSet("done", emptySet())!!.contains(id)
 
+        /** 비서가 시킨 카톡 방 가져오기. 결과: ok | done | noperm */
+        @JavascriptInterface
+        fun grabRoom(room: String, then: String, actId: String): String = ActivityLogService.grabRoom(this@DashboardActivity, room, then, actId)
+
         @JavascriptInterface
         fun filesAllowed(): Boolean = Files.allowed()
 

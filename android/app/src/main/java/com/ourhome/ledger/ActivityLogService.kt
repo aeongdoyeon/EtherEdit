@@ -43,11 +43,7 @@ class ActivityLogService : AccessibilityService() {
         grab = ScreenGrab(this)
         try {
             accessibilityButtonController.registerAccessibilityButtonCallback(object : android.accessibilityservice.AccessibilityButtonController.AccessibilityButtonCallback() {
-                override fun onClicked(c: android.accessibilityservice.AccessibilityButtonController) {
-                    // 누른 동안만 모든 앱 화면을 읽을 수 있게 잠깐 풀었다가, 끝나면 원래대로
-                    grabbing = true; serviceInfo = serviceInfo.apply { packageNames = null }
-                    grab?.start { grabbing = false; val apps = AppLog.apps(this@ActivityLogService); serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray() } }
-                }
+                override fun onClicked(c: android.accessibilityservice.AccessibilityButtonController) { runGrab(null) }
             })
         } catch (_: Exception) {}
         // 서버에서 받은 앱 목록으로 바꿈 (없으면 네이버 지도)
@@ -101,8 +97,101 @@ class ActivityLogService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    /** 누른 동안만 모든 앱 화면을 읽을 수 있게 잠깐 풀었다가, 끝나면 원래대로 */
+    private fun unlock() { grabbing = true; serviceInfo = serviceInfo.apply { packageNames = null } }
+    private fun relock() { grabbing = false; val apps = AppLog.apps(this); serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray() } }
+    private fun runGrab(auto: String?) { unlock(); grab?.start({ relock() }, auto) }
+
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * 비서가 「잘앤제니뜨 대화 가져와」를 시켰을 때: 카톡을 열고 그 방을 찾아 들어가 화면 가져오기를 자동으로.
+     * 방 목록에서 이름이 가장 비슷한 방을 찾음. 못 찾으면 알려 주고 멈춤.
+     */
+    private fun openRoom(room: String, then: String) {
+        val li = packageManager.getLaunchIntentForPackage(ScreenGrab.KAKAO) ?: run { toast("카카오톡이 없어요"); return }
+        unlock()
+        try { startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { relock(); toast("카카오톡을 못 열었어요"); return }
+        toast("카톡에서 「$room」 방을 찾는 중")
+        var tries = 0; var tab = false; var scrolls = 0; var backs = 0
+        val want = norm(room)
+        fun tick() {
+            if (++tries > 30) { relock(); toast("「$room」 방을 못 찾았어요. 방을 열고 화면 가져오기 버튼을 눌러 주세요"); return }
+            val root = rootInActiveWindow
+            if (root == null || root.packageName?.toString() != ScreenGrab.KAKAO) { ui.postDelayed({ tick() }, 700); return }
+            val nodes = mutableListOf<AccessibilityNodeInfo>(); var input = false
+            val dm = resources.displayMetrics; var top = ""
+            fun walk(n: AccessibilityNodeInfo?, d: Int) {
+                if (n == null || d > 40) return
+                if (n.isEditable) input = true
+                val t = n.text?.toString()?.trim().orEmpty()
+                if (t.length in 1..60) { val r = android.graphics.Rect(); n.getBoundsInScreen(r)
+                    if (r.bottom < dm.heightPixels * 0.13) { if (top.isEmpty()) top = t } else nodes.add(n) }
+                for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+            }
+            walk(root, 0)
+            // 이미 그 방 안이면 바로 가져오기
+            if (input && sim(norm(top), want) >= 0.6) { grab?.start({ relock() }, then); return }
+            // 다른 방 안이면 목록으로
+            if (input && backs < 3) { backs++; performGlobalAction(GLOBAL_ACTION_BACK); ui.postDelayed({ tick() }, 800); return }
+            val best = nodes.map { it to sim(norm(it.text.toString()), want) }.filter { it.second >= 0.6 }.maxByOrNull { it.second }?.first
+            if (best != null) { var c: AccessibilityNodeInfo? = best; var d = 0
+                while (c != null && !c.isClickable && d < 6) { c = c.parent; d++ }
+                c?.performAction(AccessibilityNodeInfo.ACTION_CLICK); ui.postDelayed({ tick() }, 1300); return }
+            // 채팅 탭으로
+            if (!tab) { tab = true
+                val t = findBy(root) { s -> s == "채팅" || s.startsWith("채팅 탭") || s.startsWith("채팅,") }
+                if (t != null) { var c: AccessibilityNodeInfo? = t; var d = 0; while (c != null && !c.isClickable && d < 4) { c = c.parent; d++ }
+                    c?.performAction(AccessibilityNodeInfo.ACTION_CLICK); ui.postDelayed({ tick() }, 900); return } }
+            // 목록을 아래로 넘기며 찾기
+            if (scrolls < 12) { scrolls++
+                var big: AccessibilityNodeInfo? = null; var area = 0
+                fun sw(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 30) return
+                    if (n.isScrollable) { val r = android.graphics.Rect(); n.getBoundsInScreen(r); if (r.width() * r.height() > area) { area = r.width() * r.height(); big = n } }
+                    for (i in 0 until n.childCount) sw(n.getChild(i), d + 1) }
+                sw(root, 0)
+                if (big?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true) { ui.postDelayed({ tick() }, 700); return }
+            }
+            tries = 99; tick()
+        }
+        ui.postDelayed({ tick() }, 1200)
+    }
+
+    private fun findBy(root: AccessibilityNodeInfo, ok: (String) -> Boolean): AccessibilityNodeInfo? {
+        var hit: AccessibilityNodeInfo? = null
+        fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40 || hit != null) return
+            val s = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty(); if (s.isNotEmpty() && ok(s)) { hit = n; return }
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
+        walk(root, 0); return hit
+    }
+
+    private fun toast(s: String) = ui.post { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show() }
+
     companion object {
         @Volatile private var live: ActivityLogService? = null
+        fun running() = live != null
+        /** 비서가 시킨 「카톡 방 가져오기」 — 같은 일은 한 번만. 결과: ok | done | noperm */
+        fun grabRoom(ctx: Context, room: String, then: String, actId: String): String {
+            val sp = ctx.getSharedPreferences("acts", Context.MODE_PRIVATE)
+            synchronized(this) {
+                val done = sp.getStringSet("done", emptySet())!!
+                if (actId in done) return "done"
+                val s = live ?: return "noperm"
+                sp.edit().putStringSet("done", (done + actId).toList().takeLast(200).toSet()).apply()
+                s.ui.post { s.openRoom(room, then) }
+            }
+            return "ok"
+        }
+        fun norm(s: String) = s.replace(Regex("[\\s\\d()\\[\\]·,.]"), "").lowercase()
+        /** 이름 비슷한 정도 (0~1): 같은 글자가 순서대로 얼마나 겹치나 */
+        fun sim(a: String, b: String): Double {
+            if (a.isEmpty() || b.isEmpty()) return 0.0
+            if (a == b) return 1.0
+            if (a.startsWith(b) && b.length >= 2) return 0.95
+            val dp = Array(a.length + 1) { IntArray(b.length + 1) }
+            for (i in 1..a.length) for (j in 1..b.length) dp[i][j] = if (a[i - 1] == b[j - 1]) dp[i - 1][j - 1] + 1 else maxOf(dp[i - 1][j], dp[i][j - 1])
+            return dp[a.length][b.length].toDouble() / maxOf(a.length, b.length)
+        }
         /** 접근성 서비스가 켜져 있으면 그 이름으로 화면을 띄움 (다른 앱을 쓰는 중에도 뜸) */
         fun show(i: Intent): Boolean = live?.let { s -> try { s.startActivity(i); true } catch (_: Exception) { false } } ?: false
         private val KEY = Regex("길찾기|안내\\s*시작|출발|도착|경유|경로|대중교통|자동차|도보|자전거|택시|저장|공유|전화|예약|주차")

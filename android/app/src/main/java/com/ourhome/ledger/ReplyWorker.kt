@@ -38,6 +38,8 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                             val r = Files.uploadRecent(applicationContext, k, act.optString("kind"), act.optInt("n", 1), m.optLong("at").toString())
                             if (r.startsWith("ok")) return Result.success()   // uploadRecent가 새 ReplyWorker를 시작함
                         }
+                        if (act != null && act.optString("type") == "grab_room" && !DashboardActivity.visible)
+                            ActivityLogService.grabRoom(applicationContext, act.optString("room"), act.optString("then"), m.optLong("at").toString())
                         if (!DashboardActivity.visible) {
                             val id = "chat:" + m.optLong("at")
                             prefs.seenAlerts = (prefs.seenAlerts + id).takeLast(300)

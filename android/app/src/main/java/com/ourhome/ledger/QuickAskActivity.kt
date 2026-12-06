@@ -91,6 +91,7 @@ class QuickAskActivity : Activity() {
             setBackgroundResource(R.drawable.input_bg); setPadding(dp(14), dp(12), dp(14), dp(12)); gravity = Gravity.TOP
         }
         sheet.addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val auto = intent.getStringExtra("auto")
         if (grabbed.isNotEmpty() || act == "screenshot" || uris.isNotEmpty()) {
             val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
             for (c in listOf("령기오빠한테 보내 줘", "정리해 줘", "보관해 둬")) chips.addView(TextView(this).apply {
@@ -131,11 +132,16 @@ class QuickAskActivity : Activity() {
                     }
                 } catch (e: Exception) { "err:" + (e.message ?: "인터넷을 확인해 주세요") }
                 runOnUiThread {
-                    if (r.startsWith("ok")) { Toast.makeText(ctx, "보냈습니다. 답은 알림으로 드립니다", Toast.LENGTH_SHORT).show(); finish() }
+                    if (r.startsWith("ok")) { Toast.makeText(ctx, "보냈습니다. 답은 알림으로 드립니다", Toast.LENGTH_SHORT).show()
+                        // 비서가 시켜서 가져온 거면 비서 탭으로 돌아가 답을 바로 보게
+                        if (!auto.isNullOrEmpty()) try { startActivity(Intent(ctx, DashboardActivity::class.java).putExtra("open", "chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                        finish() }
                     else { send.isEnabled = true; send.text = "보내기"; Toast.makeText(ctx, "못 보냈어요: " + r.removePrefix("err:"), Toast.LENGTH_LONG).show() }
                 }
             }.start()
         }
+        // 비서가 시켜서 가져온 거면 묻지 않고 바로 보냄
+        if (!auto.isNullOrEmpty() && grabbed.isNotEmpty()) { input.setText(auto); send.post { send.performClick() } }
         setContentView(root)
         input.requestFocus()
     }
