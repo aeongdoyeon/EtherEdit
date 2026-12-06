@@ -325,6 +325,16 @@ body.chatmode { background: var(--chat-bg); }
 .cbub.card .ch { display: flex; align-items: center; gap: 7px; padding: 10px 13px; font-weight: 700; background: color-mix(in srgb, var(--accent) 10%, var(--bubble-ai)); border-bottom: 1px solid var(--line); }
 .cbub.card .cbd { padding: 9px 13px 11px; }
 .cmeta { font-size: 11px; color: var(--text-3); margin: 3px 4px 0; }
+.bsub { color: var(--text-2); font-size: 13px; margin: 4px 2px 10px; }
+.bbar { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; } .bbar input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; }
+.bbar .chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.brow { display: flex; align-items: center; gap: 12px; padding: 11px 8px 11px 14px; border-top: 1px solid var(--line); cursor: pointer; } .plist .brow:first-child { border-top: 0; }
+.brow .pic { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); flex: none; }
+.brow .ptx { flex: 1; min-width: 0; } .brow .ptx b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .brow .ptx small { display: block; font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bdel { border: 0; background: none; color: var(--text-3); padding: 8px; cursor: pointer; }
+.bempty { text-align: center; color: var(--text-2); padding: 28px 0; font-size: 14px; }
+.bnote { margin: 10px 0; padding: 12px; border-radius: 12px; background: color-mix(in srgb, var(--text) 5%, transparent); line-height: 1.6; white-space: pre-wrap; }
+.cfile[data-fid] { cursor: pointer; }
 .kcard { margin-top: 10px; padding: 12px; border-radius: 14px; background: color-mix(in srgb, #fee500 22%, var(--bubble-ai)); }
 .kcard .kh { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; }
 .kcard .kprev { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--bubble-ai); font-size: 13px; color: var(--text-2); white-space: pre-wrap; max-height: 120px; overflow: hidden; }
@@ -435,6 +445,9 @@ var ICONS = {
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   download: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   shot: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/>',
@@ -2239,7 +2252,7 @@ function bubbleHtml(m) {
   if (m.act && m.act.type === 'file') {
     var f = m.act, isImg = /^image\//.test(f.mime), cached = Chat.files[f.id];
     var att = isImg ? '<img class="cimg" data-fid="' + esc(f.id) + '" alt="' + esc(f.name) + '"' + (cached ? ' src="' + cached + '"' : '') + '>'
-      : '<div class="cfile">' + ic(/pdf|sheet|excel|word|text/.test(f.mime) ? 'file' : 'download', 20) + '<div><b>' + esc(f.name) + '</b><small>' + fsize(f.size) + (f.src ? ' · ' + esc(f.src) : '') + '</small></div></div>';
+      : '<div class="cfile" data-fid="' + esc(f.id) + '" data-name="' + esc(f.name) + '">' + ic(/pdf|sheet|excel|word|text/.test(f.mime) ? 'file' : 'download', 20) + '<div><b>' + esc(f.name) + '</b><small>' + fsize(f.size) + (f.src ? ' · ' + esc(f.src) : '') + '</small></div></div>';
     return '<div class="cbub att' + (isImg ? ' img' : '') + '">' + att + (m.t ? '<div class="ctext">' + mdLite(m.t) + '</div>' : '') + '</div>';
   }
   if (m.act && m.act.type === 'share_kakao') {
@@ -2279,7 +2292,7 @@ function renderChat() {
   if (Chat.msgs == null && !Chat.loading) chatFetch();
   var live = claudeLive(), msgs = Chat.msgs || [];
   var head = '<div class="chead">' + AV() + '<div class="csp"><div class="cnm">비서</div><div class="cst"><i' + (live ? '' : ' class="off"') + '></i>' +
-    (waiting() ? '답장 쓰는 중…' : live ? '보통 1분 안에 답해요' : '연결 전') + '</div></div>' + (window.LedgerApp && LedgerApp.voice ? '<button class="icon-btn" id="chatVoice" aria-label="음성 대화">' + ic('mic', 22) + '</button>' : '') + '<button class="icon-btn" id="chatMenu" aria-label="비서 메뉴">' + ic('dots', 22) + '</button></div>';
+    (waiting() ? '답장 쓰는 중…' : live ? '보통 1분 안에 답해요' : '연결 전') + '</div></div>' + '<button class="icon-btn" id="chatBox2" aria-label="보관함">' + ic('folder', 22) + '</button>' + (window.LedgerApp && LedgerApp.voice ? '<button class="icon-btn" id="chatVoice" aria-label="음성 대화">' + ic('mic', 22) + '</button>' : '') + '<button class="icon-btn" id="chatMenu" aria-label="비서 메뉴">' + ic('dots', 22) + '</button></div>';
   var pr = S.data.assistPair;
   var notice = pr ? '<div class="cnotice"><b>Claude 비서가 연결하려고 해요</b><br>연결 코드 <code>' + esc(pr.short) + '</code> · ' + hhmm(new Date(pr.at)) + ' 요청<button class="btn" id="pairOk" style="background:var(--accent);color:#fff">연결 허용</button></div>' :
     !live && !msgs.length ? '<div class="cnotice"><b>비서는 지금 쓰는 Claude 구독으로 움직여요.</b><br>연결 요청이 오면 여기에 「연결 허용」 버튼이 떠요. 한 번만 누르면 돼요.</div>' : '';
@@ -2325,6 +2338,62 @@ function wakeHtml(st) {
 }
 window.__shared = function (r) { if (/^err/.test(r)) toast('못 열었어요: ' + r.slice(4)); };
 window.__wake = function (st) { var b = $('wakeBox'); if (b) b.innerHTML = wakeHtml(st); if (st === 'on') toast('이제 「비서야」 하고 부르세요'); };
+/* ───────────── 보관함: 도연님·비서가 함께 쓰는 파일·링크·메모 ───────────── */
+var Box = { list: null, q: '' };
+async function openBox() {
+  openSheet('<div id="boxWrap">' + boxHtml() + '</div>');
+  try { Box.list = await call('apiAssist', 'box', ''); } catch (e) { Box.list = []; toast(e.message); }
+  boxDraw();
+}
+function boxDraw() { var w = $('boxWrap'); if (!w) return; var keep = document.activeElement && document.activeElement.id === 'boxQ'; w.innerHTML = boxHtml(); if (keep) { var q = $('boxQ'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+function boxHtml() {
+  var q = Box.q.toLowerCase(), L = (Box.list || []).filter(function (x) { return !q || [x.title, x.url, x.memo, x.tags, x.file && x.file.name].join(' ').toLowerCase().indexOf(q) >= 0; });
+  var icn = function (x) { return x.kind === 'link' ? 'link' : x.kind === 'note' ? 'memo' : /^image\//.test(x.file && x.file.mime) ? 'image' : 'file'; };
+  return '<h3>보관함</h3><p class="bsub">비서와 함께 쓰는 서랍이에요. 비서에게 "이거 보관해 둬"라고 해도 돼요.</p>' +
+    '<div class="bbar"><input id="boxQ" placeholder="찾기" value="' + esc(Box.q) + '"><button class="chip" id="boxAddLink">' + ic('link', 15) + ' 링크·메모</button><button class="chip" id="boxAddFile">' + ic('plus', 15) + ' 파일</button></div>' +
+    (Box.list == null ? '<div class="bempty">불러오는 중…</div>' : !L.length ? '<div class="bempty">' + (q ? '찾는 게 없어요' : '아직 비어 있어요') + '</div>' :
+      '<div class="plist">' + L.map(function (x) {
+        return '<div class="brow" data-box="' + esc(x.id) + '"><span class="pic">' + ic(icn(x), 19) + '</span><span class="ptx"><b>' + esc(x.title) + '</b><small>' +
+          esc([new Date(x.at).getMonth() + 1 + '/' + new Date(x.at).getDate(), x.by === '비서' ? '비서가 저장' : '', x.file ? fsize(x.file.size) : x.url ? x.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 30) : x.memo.replace(/\n/g, ' ').slice(0, 40), x.tags ? '#' + x.tags : ''].filter(Boolean).join(' · ')) +
+          '</small></span><button class="bdel" data-boxdel="' + esc(x.id) + '" aria-label="지우기">' + ic('trash', 17) + '</button></div>';
+      }).join('') + '</div>');
+}
+function boxOpen(x) {
+  if (x.kind === 'link') { if (window.LedgerApp && LedgerApp.openUrl) LedgerApp.openUrl(x.url); else window.open(x.url, '_blank'); return; }
+  if (x.kind === 'note') { openSheet('<h3>' + esc(x.title) + '</h3><div class="bnote">' + mdLite(x.memo) + '</div><div class="actions"><button class="btn" onclick="openBox()">보관함</button><button class="btn primary" id="boxCopy">복사</button></div>'); $('boxCopy').onclick = function () { copyText(x.memo); }; return; }
+  if (/^image\//.test(x.file.mime)) {
+    openSheet('<h3>' + esc(x.title) + '</h3><div class="bempty">불러오는 중…</div>');
+    call('apiAssist', 'fileget', x.file.id).then(function (f) { openSheet('<h3>' + esc(x.title) + '</h3><img src="data:' + f.mime + ';base64,' + f.data + '" style="width:100%;border-radius:12px">' + (x.memo ? '<div class="bnote">' + mdLite(x.memo) + '</div>' : '') +
+      '<div class="actions"><button class="btn" onclick="openBox()">보관함</button>' + (window.LedgerApp && LedgerApp.shareFiles ? '<button class="btn primary" onclick="LedgerApp.shareFiles(VIEW_KEY,\'' + JSON.stringify([x.file.id]).replace(/"/g, '&quot;') + '\')">보내기</button>' : '') + '</div>'); });
+    return;
+  }
+  if (window.LedgerApp && LedgerApp.openFile) { toast('여는 중'); LedgerApp.openFile(VIEW_KEY, x.file.id); } else toast('폰 앱에서 열 수 있어요');
+}
+function boxAddLink() {
+  openSheet('<h3>링크·메모 저장</h3><div class="field"><label>제목</label><input id="bT" placeholder="예: 웨딩홀 계약서 링크"></div><div class="field"><label>링크 (없으면 비워 두기)</label><input id="bU" inputmode="url" placeholder="https://"></div>' +
+    '<div class="field"><label>메모</label><textarea id="bM" rows="3"></textarea></div><div class="field"><label>태그</label><input id="bG" placeholder="예: 결혼준비"></div>' +
+    '<div class="actions"><button class="btn" onclick="openBox()">취소</button><button class="btn primary" id="bSave">저장</button></div>');
+  $('bSave').onclick = async function () {
+    try { await call('apiAssist', 'box_add', { title: $('bT').value, url: $('bU').value, memo: $('bM').value, tags: $('bG').value }); toast('보관했어요'); openBox(); } catch (e) { toast(e.message); }
+  };
+}
+function boxAddFile() {
+  var inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.style.display = 'none'; document.body.appendChild(inp);
+  inp.onchange = async function () {
+    var fs = Array.prototype.slice.call(inp.files || []); inp.remove(); if (!fs.length) return;
+    toast('보관하는 중');
+    for (var i = 0; i < fs.length; i++) {
+      var f = fs[i], img = /^image\//.test(f.type) && !/gif/.test(f.type);
+      if (!img && f.size > 8 * 1048576) { toast(f.name + ': 8MB까지'); continue; }
+      var url = img ? await shrinkImg(f, 2400) : await new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = no; r.readAsDataURL(f); });
+      try { await call('apiAssist', 'box_file', { name: img ? f.name.replace(/\.\w+$/, '') + '.jpg' : f.name, mime: img ? 'image/jpeg' : (f.type || 'application/octet-stream'), data: url.split(',')[1] }); } catch (e) { toast(e.message); }
+    }
+    toast('보관했어요'); openBox();
+  };
+  inp.click();
+}
+// 대화의 첨부를 보관함으로
+async function keepAttach(fid, name) { try { await call('apiAssist', 'box_add', { fileId: fid, title: name }); toast('보관함에 저장했어요'); } catch (e) { toast(e.message); } }
 function openChatPlus() {
   var Q = [['receipt', '가계부에 기록', '현금 '], ['calendar', '캘린더에 일정', '캘린더에 넣어줘: '], ['clock', '알림 예약', '내일 아침에 알려줘: '], ['wallet', '이번 달 정리', '이번 달 소비 정리해줘']];
   var F = [['image', '사진', 'pick:image/*'], ['file', '파일', 'pick:*/*'], ['shot', '최근 스크린샷', 'recent:screenshot'], ['download', '최근 다운로드', 'recent:download']];
@@ -2412,6 +2481,7 @@ function copyText(t) {
   try { navigator.clipboard.writeText(t).then(function () { toast('복사했어요'); }, fallback); } catch (e) { fallback(); }
   function fallback() { var i = document.createElement('textarea'); i.value = t; document.body.appendChild(i); i.select(); try { document.execCommand('copy'); toast('복사했어요'); } catch (e2) { toast('복사가 안 돼요'); } i.remove(); }
 }
+document.addEventListener('input', function (e) { if (e.target.id === 'boxQ') { Box.q = e.target.value; boxDraw(); } });
 document.addEventListener('click', function (e) {
   var t = e.target;
   if (t.closest('#copyTok')) { copyText(S.data.assistToken || ''); return; }
@@ -2425,6 +2495,16 @@ document.addEventListener('click', function (e) {
     if (!km || !window.LedgerApp || !LedgerApp.shareText) { toast('폰 앱에서만 돼요'); return; }
     if (kt) LedgerApp.shareText(km.act.text); else { toast('사진·파일 준비 중'); LedgerApp.shareFiles(VIEW_KEY, JSON.stringify(km.act.files || [])); }
     (kt || kf).classList.add('done'); return;
+  }
+  if (t.closest('#chatBox2')) { Box.q = ''; openBox(); return; }
+  if (t.closest('#boxAddLink')) { boxAddLink(); return; }
+  if (t.closest('#boxAddFile')) { boxAddFile(); return; }
+  var bd = t.closest('[data-boxdel]'); if (bd) { if (confirm('보관함에서 지울까요?')) call('apiAssist', 'box_del', bd.dataset.boxdel).then(function () { Box.list = Box.list.filter(function (x) { return x.id !== bd.dataset.boxdel; }); boxDraw(); toast('지웠어요'); }); return; }
+  var br = t.closest('[data-box]'); if (br) { var bx = (Box.list || []).filter(function (x) { return x.id === br.dataset.box; })[0]; if (bx) boxOpen(bx); return; }
+  var kp = t.closest('[data-keep]'); if (kp) { closeSheet(); keepAttach(kp.dataset.keep, kp.dataset.name); return; }
+  var cf = t.closest('.cfile[data-fid]'); if (cf) {
+    openSheet('<h3>' + esc(cf.dataset.name) + '</h3><div class="actions"><button class="btn" data-keep="' + esc(cf.dataset.fid) + '" data-name="' + esc(cf.dataset.name) + '">보관함에 저장</button>' +
+      (window.LedgerApp && LedgerApp.openFile ? '<button class="btn primary" onclick="closeSheet();LedgerApp.openFile(VIEW_KEY,\'' + esc(cf.dataset.fid) + '\')">열기</button>' : '') + '</div>'); return;
   }
   if (t.closest('#openPerms')) { closeSheet(); setTimeout(openPerms, 250); return; }
   var pm = t.closest('[data-perm]'); if (pm) {
@@ -2448,7 +2528,7 @@ document.addEventListener('click', function (e) {
     var txt = (Chat.draft || '').trim(); if (txt) { Chat.draft = ''; chatSend(txt); }
     toast(recentLabel(a[1]) + ' 보내는 중'); LedgerApp.uploadRecent(VIEW_KEY, a[1], 1, ''); return;
   }
-  var ci2 = t.closest('img.cimg'); if (ci2 && ci2.src) { openSheet('<img src="' + ci2.src + '" style="width:100%;border-radius:12px">'); return; }
+  var ci2 = t.closest('img.cimg'); if (ci2 && ci2.src) { openSheet('<img src="' + ci2.src + '" style="width:100%;border-radius:12px"><div class="actions"><button class="btn" data-keep="' + esc(ci2.dataset.fid) + '" data-name="' + esc(ci2.alt) + '">보관함에 저장</button></div>'); return; }
   if (t.closest('#chatNew')) { chatScroll(); return; }
   var pf = t.closest('[data-prefill]'); if (pf) { closeSheet(); Chat.draft = pf.dataset.prefill; chatDraw(); var ci = $('chatIn'); ci.focus(); ci.setSelectionRange(ci.value.length, ci.value.length); return; }
   var ask = t.closest('[data-ask]'); if (ask) { if (document.body.classList.contains('sheet-lock')) closeSheet(); chatSend(ask.dataset.ask); return; }

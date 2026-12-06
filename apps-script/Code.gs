@@ -1313,6 +1313,16 @@ function apiAssist(key, kind, arg) {
       var now = new Date(); assistSheet_().appendRow([now, text, '', 'u', '']);
       pp.setProperty('ASSIST_PENDING', String(Date.now())); return now.getTime();   // 서버 시각 (음성 대화가 이 뒤의 답을 기다림)
     }
+    case 'box': return readBox_(String(arg || ''));
+    case 'box_add': return addBox_(arg || {}, 'me');
+    case 'box_file': {   // 보관함에 바로 파일 넣기 (대화에는 안 올림)
+      var bf = arg || {}, bd = String(bf.data || '');
+      if (!bd || bd.length > 11500000) throw new Error('파일이 너무 커요 (8MB까지)');
+      var fid = saveAssistFile_(String(bf.name || 'file').slice(0, 120), String(bf.mime || 'application/octet-stream'), bd);
+      return addBox_({ fileId: fid, title: bf.title, memo: bf.memo, tags: bf.tags }, 'me');
+    }
+    case 'box_del': return delBox_(String(arg || ''));
+    case 'msgsearch': return searchAssistMsgs_(String(arg || ''));
     case 'calendar_put': pp.setProperty('ASSIST_CAL', JSON.stringify({ at: Date.now(), events: (arg || []).slice(0, 60) }).slice(0, 9000)); return true;
     case 'remember': {
       var m = mem(), x = String(arg || '').trim().slice(0, 300);
@@ -1368,10 +1378,64 @@ function saveAssistFile_(name, mime, data) {
   return id;
 }
 function readAssistFile_(id) {
-  var sh = ss_().getSheetByName(SHEET_AFILE); if (!sh || !id || sh.getLastRow() < 1) return null;
-  var f = sh.getRange(1, 1, sh.getLastRow(), 1).createTextFinder(id).matchEntireCell(true).findNext(); if (!f) return null;
+  var f = null, sh = null;
+  [SHEET_BOXF, SHEET_AFILE].some(function (n) {   // 보관한 것 먼저 (지워지지 않음), 없으면 최근 대화 첨부
+    var x = ss_().getSheetByName(n); if (!x || !id || x.getLastRow() < 1) return false;
+    var g = x.getRange(1, 1, x.getLastRow(), 1).createTextFinder(id).matchEntireCell(true).findNext();
+    if (g) { f = g; sh = x; return true; } return false;
+  });
+  if (!f) return null;
   var r = f.getRow(), row = sh.getRange(r, 1, 1, sh.getLastColumn()).getValues()[0];
   return { id: id, name: String(row[2]), mime: String(row[3]), data: row.slice(4).join('') };
+}
+/* 비서 보관함: 도연님과 비서가 함께 쓰는 파일·링크·메모 저장소 (숨긴 시트 「비서보관함」, 파일 본문은 「비서보관파일」 — 자동으로 안 지움) */
+var SHEET_BOX = '비서보관함', SHEET_BOXF = '비서보관파일';
+function boxSheet_() {
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_BOX);
+  if (!sh) { sh = ss.insertSheet(SHEET_BOX); sh.getRange(1, 1, 1, 9).setValues([['id', '일시', '종류', '제목', '링크', '파일', '메모', '태그', '누가']]); sh.hideSheet(); }
+  return sh;
+}
+function readBox_(q) {
+  var sh = ss_().getSheetByName(SHEET_BOX); if (!sh || sh.getLastRow() < 2) return [];
+  q = q.toLowerCase();
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues().map(function (r) {
+    var f = null; try { f = r[5] ? JSON.parse(r[5]) : null; } catch (e) {}
+    return { id: String(r[0]), at: new Date(r[1]).getTime(), kind: String(r[2]), title: String(r[3]), url: String(r[4] || ''), file: f, memo: String(r[6] || ''), tags: String(r[7] || ''), by: String(r[8] || '') };
+  }).filter(function (x) { return !q || [x.title, x.url, x.memo, x.tags, x.file && x.file.name].join(' ').toLowerCase().indexOf(q) >= 0; }).reverse();
+}
+/** o: { title, url?, fileId?, memo?, tags?, text? } — fileId는 대화로 받은 첨부 id, 보관하면 지워지지 않는 곳으로 복사 */
+function addBox_(o, by) {
+  var title = String(o.title || '').trim().slice(0, 120), url = String(o.url || '').trim().slice(0, 1000), memo = String(o.memo || o.text || '').slice(0, 20000), f = null;
+  if (o.fileId) {
+    var src = readAssistFile_(String(o.fileId)); if (!src) throw new Error('파일을 못 찾았어요');
+    var ss = ss_(), sh = ss.getSheetByName(SHEET_BOXF); if (!sh) { sh = ss.insertSheet(SHEET_BOXF); sh.hideSheet(); }
+    var parts = []; for (var i = 0; i < src.data.length; i += AFILE_CHUNK) parts.push(src.data.slice(i, i + AFILE_CHUNK));
+    if (sh.getMaxColumns() < 4 + parts.length) sh.insertColumnsAfter(sh.getMaxColumns(), 4 + parts.length - sh.getMaxColumns());
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 4 + parts.length).setValues([[src.id, new Date(), src.name, src.mime].concat(parts)]);
+    f = { id: src.id, name: src.name, mime: src.mime, size: Math.round(src.data.length * 3 / 4) };
+    if (!title) title = src.name;
+  }
+  if (!title) title = url ? url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60) : memo.split('\n')[0].slice(0, 40);
+  if (!title) throw new Error('저장할 내용이 없어요');
+  var id = 'b' + Date.now().toString(36), kind = f ? 'file' : url ? 'link' : 'note';
+  boxSheet_().appendRow([id, new Date(), kind, title, url, f ? JSON.stringify(f) : '', memo, String(o.tags || '').slice(0, 200), by === 'ai' ? '비서' : '나']);
+  return { id: id, kind: kind, title: title };
+}
+function delBox_(id) {
+  var sh = ss_().getSheetByName(SHEET_BOX); if (!sh || !id || sh.getLastRow() < 2) return false;
+  var f = sh.getRange(2, 1, sh.getLastRow() - 1, 1).createTextFinder(id).matchEntireCell(true).findNext(); if (!f) return false;
+  var meta = null; try { meta = JSON.parse(sh.getRange(f.getRow(), 6).getValue() || 'null'); } catch (e) {}
+  sh.deleteRow(f.getRow());
+  var fs = meta && ss_().getSheetByName(SHEET_BOXF);
+  if (fs && fs.getLastRow() > 0) { var g = fs.getRange(1, 1, fs.getLastRow(), 1).createTextFinder(meta.id).matchEntireCell(true).findNext(); if (g) fs.deleteRow(g.getRow()); }
+  return true;
+}
+/** 지난 비서 대화 전체에서 찾기 */
+function searchAssistMsgs_(q) {
+  var sh = ss_().getSheetByName(SHEET_ASSIST); if (!sh || sh.getLastRow() < 2 || !q) return [];
+  q = q.toLowerCase();
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().filter(function (r) { return (String(r[1]) + ' ' + String(r[4])).toLowerCase().indexOf(q) >= 0; })
+    .slice(-40).map(function (r) { return { at: new Date(r[0]).getTime(), r: r[3] === 'u' ? 'u' : 'a', t: String(r[1]).slice(0, 600) }; });
 }
 /* 딸깍 연결: 비서 세션이 요청 → 도연님이 앱에서 「연결 허용」 → 세션이 토큰을 한 번 받아 감 */
 function pairPending_() {
@@ -1400,6 +1464,10 @@ function assistCmd_(b) {
       case 'load': return { ok: true, result: apiLoad(k) };
       case 'phone': case 'activity': case 'usage': case 'memory': case 'remember': case 'forget': case 'msgs':
         return { ok: true, result: apiAssist(k, b.cmd, a[0]) };
+      case 'box': return { ok: true, result: readBox_(String(a[0] || '')) };
+      case 'keep': return { ok: true, result: addBox_(a[0] || {}, 'ai') };
+      case 'unkeep': return { ok: true, result: delBox_(String(a[0] || '')) };
+      case 'msgsearch': return { ok: true, result: searchAssistMsgs_(String(a[0] || '')) };
       case 'calendar': return { ok: true, result: JSON.parse(props_().getProperty('ASSIST_CAL') || 'null') };
       case 'file': return { ok: true, result: readAssistFile_(String(a[0] || '')) };
       case 'update': return { ok: true, result: apiUpdate(k, String(a[0]), a[1] || {}) };

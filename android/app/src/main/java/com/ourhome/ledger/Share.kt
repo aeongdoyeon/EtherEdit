@@ -24,7 +24,7 @@ object Share {
         a.runOnUiThread { launch(a, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t)) }
 
     /** 서버에 있는 첨부(id들)를 받아 카톡으로. 결과: ok | err:.. */
-    fun files(a: Activity, k: String, ids: List<String>): String {
+    fun files(a: Activity, k: String, ids: List<String>, view: Boolean = false): String {
         val p = Prefs(a)
         val dir = File(a.cacheDir, "share").apply { deleteRecursively(); mkdirs() }
         val uris = ArrayList<Uri>(); val types = HashSet<String>()
@@ -36,6 +36,11 @@ object Share {
             uris.add(FileProvider.getUriForFile(a, "com.ourhome.ledger.share", out)); types.add(f.optString("mime", "*/*"))
         }
         if (uris.isEmpty()) return "err:파일을 못 받았어요"
+        if (view) {   // 보관함에서 열기: 그 파일을 볼 수 있는 앱으로
+            val v = Intent(Intent.ACTION_VIEW).setDataAndType(uris[0], types.first()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            a.runOnUiThread { try { a.startActivity(Intent.createChooser(v, "열기")) } catch (_: Exception) {} }
+            return "ok"
+        }
         val type = if (types.size == 1) types.first() else if (types.all { it.startsWith("image/") }) "image/*" else "*/*"
         val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
             else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)

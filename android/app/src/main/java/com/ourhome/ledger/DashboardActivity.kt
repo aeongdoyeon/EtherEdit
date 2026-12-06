@@ -284,6 +284,15 @@ class DashboardActivity : Activity() {
             }.start()
         }
 
+        /** 보관함·대화 첨부 열기 (PDF·문서 등) */
+        @JavascriptInterface
+        fun openFile(k: String, id: String) {
+            Thread {
+                val r = try { Share.files(this@DashboardActivity, k, listOf(id), true) } catch (e: Exception) { "err:" + e.message }
+                runOnUiThread { web.evaluateJavascript("window.__shared && __shared(" + JSONObject.quote(r) + ")", null) }
+            }.start()
+        }
+
         /** 음성 대화 열기 */
         @JavascriptInterface
         fun voice() = runOnUiThread { startActivity(Intent(this@DashboardActivity, VoiceActivity::class.java)) }
