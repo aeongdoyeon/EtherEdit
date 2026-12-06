@@ -10,18 +10,25 @@ const URL_ = process.env.LEDGER_URL || saved.url, TOKEN = process.env.LEDGER_TOK
 const [cmd0, ...args0] = process.argv.slice(2);
 if (cmd0 === 'pair') {   // pair <가계부 /exec 주소> : 도연님이 앱 비서 탭에서 「연결 허용」을 누르면 연결됨
   const url = args0[0] || URL_; if (!url) { console.error('pair <가계부 /exec 주소>'); process.exit(2); }
-  const code = crypto.randomBytes(16).toString('hex');
+  // 이미 보낸 요청이 있으면 그 코드로 계속 기다림 (세션이 잠들었다 깨도 허용 누른 게 이어짐)
+  const PEND = CFG.replace(/\.json$/, '-pending.json');
   const post = async body => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'follow' })).json();
-  const r = await post({ pair: 'req', code });
-  if (!r.ok) { console.error('요청 실패: ' + r.error); process.exit(1); }
-  console.log('연결 코드 ' + r.short + ' — 가계부 앱 비서 탭에서 「연결 허용」을 눌러 주세요 (30분 안에)');
-  for (let i = 0; i < 180; i++) {
-    await new Promise(res => setTimeout(res, 10000));
-    const p = await post({ pair: 'poll', code }).catch(() => ({}));
-    if (p.token) { fs.writeFileSync(CFG, JSON.stringify({ url, token: p.token }), { mode: 0o600 }); console.log('연결됐어요'); process.exit(0); }
-    if (p.error === 'expired') { console.error('만료됐어요. 다시 pair 하세요'); process.exit(1); }
+  let code = (() => { try { const p = JSON.parse(fs.readFileSync(PEND, 'utf8')); return p.url === url ? p.code : null; } catch { return null; } })();
+  const done = t => { fs.writeFileSync(CFG, JSON.stringify({ url, token: t }), { mode: 0o600 }); try { fs.unlinkSync(PEND); } catch {} console.log('연결됐어요'); process.exit(0); };
+  if (code) { const p = await post({ pair: 'poll', code }).catch(() => ({})); if (p.token) done(p.token); if (p.error) code = null; }
+  if (!code) {
+    code = crypto.randomBytes(16).toString('hex');
+    const r = await post({ pair: 'req', code });
+    if (!r.ok) { console.error('요청 실패: ' + r.error); process.exit(1); }
+    fs.writeFileSync(PEND, JSON.stringify({ url, code }), { mode: 0o600 });
   }
-  console.error('시간 초과'); process.exit(1);
+  console.log('연결 코드 ' + code.slice(-4).toUpperCase() + ' — 가계부 앱 비서 탭에 「연결 허용」이 떠 있어요 (7일 동안 유효). 누를 때까지 기다려요');
+  for (let i = 0; ; i++) {
+    const p = await post({ pair: 'poll', code }).catch(() => ({}));
+    if (p.token) done(p.token);
+    if (p.error === 'expired' || p.error === 'bad code') { try { fs.unlinkSync(PEND); } catch {} console.error('요청이 없어졌어요. 다시 pair 하세요'); process.exit(1); }
+    await new Promise(res => setTimeout(res, 10000));
+  }
 }
 if (!URL_ || !TOKEN) { console.error('아직 연결 안 됨: node assistant/ledger.mjs pair <가계부 /exec 주소> 를 실행하고 도연님께 앱에서 「연결 허용」을 눌러 달라고 하세요.'); process.exit(2); }
 

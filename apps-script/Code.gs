@@ -1345,7 +1345,7 @@ function readAssistMsgs_(n) {
 /* 딸깍 연결: 비서 세션이 요청 → 도연님이 앱에서 「연결 허용」 → 세션이 토큰을 한 번 받아 감 */
 function pairPending_() {
   try { var p = JSON.parse(props_().getProperty('ASSIST_PAIR') || 'null'); } catch (e) { return null; }
-  return p && !p.ok && Date.now() - p.at < 30 * 60000 ? { short: p.code.slice(-4).toUpperCase(), at: p.at } : null;
+  return p && !p.ok && Date.now() - p.at < 7 * 864e5 ? { short: p.code.slice(-4).toUpperCase(), at: p.at } : null;
 }
 function assistPair_(b) {
   var pp = props_(), code = String(b.code || '');
@@ -1353,7 +1353,7 @@ function assistPair_(b) {
   var p = null; try { p = JSON.parse(pp.getProperty('ASSIST_PAIR') || 'null'); } catch (e) {}
   if (b.pair === 'req') { pp.setProperty('ASSIST_PAIR', JSON.stringify({ code: code, at: Date.now(), ok: false })); bump_(); return { ok: true, short: code.slice(-4).toUpperCase() }; }
   if (b.pair === 'poll') {
-    if (!p || p.code !== code || Date.now() - p.at > 30 * 60000) return { ok: false, error: 'expired' };
+    if (!p || p.code !== code || Date.now() - p.at > 7 * 864e5) return { ok: false, error: 'expired' };
     if (!p.ok) return { ok: true, waiting: true };
     pp.deleteProperty('ASSIST_PAIR');
     return { ok: true, token: assistToken_() };
