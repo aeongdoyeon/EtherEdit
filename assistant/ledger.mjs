@@ -87,7 +87,7 @@ const C = {
   },
   async calendar() { const c = await api('calendar'); if (!c) return console.log('아직 폰에서 일정을 안 올렸어요 (가계부 앱을 한 번 열면 올라감)');
     console.log(`(폰에서 ${fmt(c.at)}에 올린 앞으로 3일 일정)`); c.events.forEach(e => console.log((e.allDay ? fmt(e.start).slice(0, 10) + ' 종일' : fmt(e.start) + '~' + fmt(e.end).slice(11)) + ' | ' + e.title + (e.location ? ' | ' + e.location : ''))); },
-  async phone(a) { console.log(JSON.stringify(await api('phone', +(a[0] || 7)), null, 1)); },
+  async apps(a) { console.log(JSON.stringify(await api('phone', +(a[0] || 7)), null, 1)); },   // 앱별 사용 시간 (예전 이름 phone [일]도 됨)
   async activity(a) { (await api('activity', +(a[0] || 80))).forEach(e => console.log([e.t, e.app, e.a, e.x, e.s ? '화면: ' + String(e.s).slice(0, 150) : ''].filter(Boolean).join(' | '))); },
   async usage(a) { console.log(JSON.stringify(await api('usage', +(a[0] || 14)), null, 1)); },
   async memory() { (await api('memory')).forEach((m, i) => console.log(i + '. ' + m.x + ' (' + m.t + ')')); },
@@ -114,6 +114,7 @@ const C = {
   // 폰 직접 다루기: phone open|screen|tap|scroll|back|home|type|grab [--app 패키지] [--n 번호] [--text 글] [--dir up|down] [--then 할일] [--note 설명]
   // 폰이 한 동작을 하고 바뀐 화면을 「[폰 화면] …」 말로 보내 줌 → wait로 받아서 다음 동작을 정함
   async phone(a) {
+    if (!a.length || /^\d+$/.test(a[0])) return C.apps(a);   // phone 7 = 예전 사용 시간 명령
     const op = a.shift(); const act = { type: 'phone', op };
     for (const k of ['app', 'text', 'dir', 'then', 'note']) { const v = opt(a, k); if (v != null) act[k] = v; }
     const n = opt(a, 'n'); if (n != null) act.n = +n;
@@ -158,7 +159,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';
