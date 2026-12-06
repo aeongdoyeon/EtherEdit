@@ -89,7 +89,7 @@ class VoiceActivity : Activity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
         val root = FrameLayout(this).apply { setBackgroundColor(0) }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(22), dp(24), dp(20))
+        col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(22), dp(24), dp(20))
             background = GradientDrawable().apply { setColor(0xF2151519.toInt()); cornerRadii = floatArrayOf(dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), 0f, 0f, 0f, 0f) } }
         root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         reply = TextView(this).apply { textSize = 18f; setTextColor(0xFFFFFFFF.toInt()); setLineSpacing(0f, 1.35f); gravity = Gravity.START }
@@ -105,7 +105,15 @@ class VoiceActivity : Activity() {
         col.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val close = TextView(this).apply { text = "끝내기"; textSize = 15f; setTextColor(0xFFFFFFFF.toInt()); setPadding(dp(20), dp(10), dp(20), dp(10)); setOnClickListener { end(null) } }
         col.addView(close, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        closeBtn = close
         setContentView(root)
+        // 「비서야」로 깼으면 처음엔 작은 표시만 (잠금 화면에서 깬 경우는 그대로)
+        if (intent.getBooleanExtra("wake", false) && !intent.getBooleanExtra("resume", false) && !locked) {
+            quiet = true
+            reply.visibility = View.GONE; heard.visibility = View.GONE; close.visibility = View.GONE
+            orb.layoutParams = orb.layoutParams.apply { width = dp(30); height = dp(30) }
+            col.setPadding(dp(16), dp(12), dp(16), dp(6))
+        }
 
         if (prefs.viewKey.isEmpty()) { status.text = "가계부 앱의 비서 탭을 한 번 열어 주세요"; return }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { status.text = "이 폰에서 음성 인식을 쓸 수 없어요"; return }
@@ -121,6 +129,24 @@ class VoiceActivity : Activity() {
         if (locked) { deferred = true; status.text = "잠금을 풀면 바로 들을게요" } else begin()
     }
     private var locked = false
+    /** 「비서야」로 깼을 때 처음엔 작은 표시로만 조용히 들음 → 진짜 말이 들리면 그때 큰 창. 소음·헛들음이면 아무 말 없이 사라짐 */
+    private var quiet = false
+    private lateinit var closeBtn: TextView
+    private lateinit var col: LinearLayout
+    private fun expand() {
+        if (!quiet) return
+        quiet = false
+        reply.visibility = View.VISIBLE; heard.visibility = View.VISIBLE; closeBtn.visibility = View.VISIBLE
+        orb.layoutParams = orb.layoutParams.apply { width = dp(64); height = dp(64) }
+        col.setPadding(dp(24), dp(22), dp(24), dp(20))
+    }
+    /** 사람 말이 아닌 것 (소음·「음」「어」 같은 소리·한두 글자) */
+    private fun junk(t: String, conf: Float): Boolean {
+        val x = t.replace(Regex("[\\s.,!?~]"), "")
+        if (x.length < 2) return true
+        if (Regex("^(음+|어+|아+|으+|흠+|에+|오+|응+|네|예|헤이|비서|비서야|야)+$").matches(x)) return true
+        return conf in 0.01f..0.3f
+    }
     private var audioErr = 0
     @Volatile private var grabbing = false
     @Volatile private var awaiting = false
@@ -150,6 +176,7 @@ class VoiceActivity : Activity() {
             override fun onEndOfSpeech() { state("…", false) }
             override fun onError(e: Int) {
                 if (closed) return
+                if (quiet && !Speech.engineError(e) && e != SpeechRecognizer.ERROR_RECOGNIZER_BUSY && e != SpeechRecognizer.ERROR_CLIENT) { closed = true; finish(); return }
                 if (Speech.engineError(e)) { Speech.avoidGoogle = true; try { sr?.destroy() } catch (_: Exception) {}; sr = Speech.create(this@VoiceActivity); sr?.setRecognitionListener(this); listen(); return }
                 if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     // 비서가 일하는 중이면 조용히 계속 들음 (말 안 해도 끝내지 않음). 너무 오래 걸리면 알림으로 넘김
@@ -162,12 +189,16 @@ class VoiceActivity : Activity() {
                 else state("잘 안 들렸어요. 동그라미를 누르면 다시 들어요", false)
             }
             // 말하는 도중의 글자는 흐리게만 (중간 추측이라 엉뚱할 수 있음) → 다 말하면 진하게 확정된 문장으로 바뀜
-            override fun onPartialResults(r: Bundle?) { r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard.alpha = 0.45f; heard.text = it } }
+            override fun onPartialResults(r: Bundle?) { if (quiet) return; r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard.alpha = 0.45f; heard.text = it } }
             override fun onEvent(t: Int, p: Bundle?) {}
             override fun onResults(r: Bundle?) {
                 val all = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
                 val t = all.firstOrNull().orEmpty()
+                val conf = r?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.firstOrNull() ?: -1f
+                // 깬 직후 들린 게 소음·헛소리면 아무 말 없이 사라짐 (UI도 안 커짐)
+                if (quiet && (t.isEmpty() || junk(t, conf) || notCalled(t))) { closed = true; finish(); return }
                 if (t.isEmpty()) { listen(); return }
+                expand()
                 silent = 0; heard.alpha = 1f; heard.text = t; lastMove = System.currentTimeMillis()
                 // 잘못 알아들었을 수 있으니 다른 후보도 같이 보냄 → 비서가 뜻으로 판단
                 val alt = all.drop(1).distinct().take(2)
@@ -180,6 +211,7 @@ class VoiceActivity : Activity() {
             when {
                 // 카톡 가져오기를 마치고 돌아옴: 비서가 정리하는 걸 기다리며 들음
                 intent.getBooleanExtra("resume", false) -> { working = true; reply.text = "가져온 내용을 비서가 정리하고 있어요."; listen() }
+                quiet -> listen()
                 intent.getBooleanExtra("wake", false) -> speak("네, 말씀하세요.", "hi")
                 else -> listen()
             } } }, 600)

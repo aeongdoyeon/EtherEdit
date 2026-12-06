@@ -71,8 +71,15 @@ class WakeService : Service(), RecognitionListener {
         val words = o.optJSONArray("result")
         if (words != null) {
             var low = false
-            for (k in 0 until minOf(words.length(), 2)) if (words.getJSONObject(k).optDouble("conf", 1.0) < 0.9) low = true
+            for (k in 0 until minOf(words.length(), 2)) if (words.getJSONObject(k).optDouble("conf", 1.0) < 0.95) low = true
             if (low) return
+            // 「비서」와 「야」가 이어서 또박또박 들렸을 때만 (TV·남의 말 속 「비서 … 야」는 사이가 벎)
+            if (words.length() >= 2) {
+                val gap = words.getJSONObject(1).optDouble("start", 0.0) - words.getJSONObject(0).optDouble("end", 0.0)
+                if (gap > 0.35) return
+            }
+            // 긴 말 한가운데 섞인 「비서야」(드라마 대사 등)는 무시
+            if (words.length() > 9) return
         }
         pause()
         val i = Intent(this, VoiceActivity::class.java).putExtra("wake", true)
