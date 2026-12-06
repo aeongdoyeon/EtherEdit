@@ -136,7 +136,7 @@ class VoiceActivity : Activity() {
     }
 
     private fun start() {
-        sr = SpeechRecognizer.createSpeechRecognizer(this)
+        sr = Speech.create(this)
         sr?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(p: Bundle?) { state(when { working -> "비서가 하는 중 · 말씀하시면 들어요"; awaiting -> "생각 중 · 더 말씀하셔도 돼요"; else -> "듣고 있어요" }, !working && !awaiting) }
             override fun onBeginningOfSpeech() {}
@@ -145,6 +145,7 @@ class VoiceActivity : Activity() {
             override fun onEndOfSpeech() { state("…", false) }
             override fun onError(e: Int) {
                 if (closed) return
+                if (Speech.engineError(e)) { Speech.avoidGoogle = true; try { sr?.destroy() } catch (_: Exception) {}; sr = Speech.create(this@VoiceActivity); sr?.setRecognitionListener(this); listen(); return }
                 if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     // 비서가 일하는 중이면 조용히 계속 들음 (말 안 해도 끝내지 않음). 너무 오래 걸리면 알림으로 넘김
                     if (working || awaiting) {
@@ -155,13 +156,14 @@ class VoiceActivity : Activity() {
                     WakeService.send(this@VoiceActivity, "pause"); ui.postDelayed({ listen() }, 600) }
                 else state("잘 안 들렸어요. 동그라미를 누르면 다시 들어요", false)
             }
-            override fun onPartialResults(r: Bundle?) { r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard.text = it } }
+            // 말하는 도중의 글자는 흐리게만 (중간 추측이라 엉뚱할 수 있음) → 다 말하면 진하게 확정된 문장으로 바뀜
+            override fun onPartialResults(r: Bundle?) { r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard.alpha = 0.45f; heard.text = it } }
             override fun onEvent(t: Int, p: Bundle?) {}
             override fun onResults(r: Bundle?) {
                 val all = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
                 val t = all.firstOrNull().orEmpty()
                 if (t.isEmpty()) { listen(); return }
-                silent = 0; heard.text = t; lastMove = System.currentTimeMillis()
+                silent = 0; heard.alpha = 1f; heard.text = t; lastMove = System.currentTimeMillis()
                 // 잘못 알아들었을 수 있으니 다른 후보도 같이 보냄 → 비서가 뜻으로 판단
                 val alt = all.drop(1).distinct().take(2)
                 if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t + if (alt.isNotEmpty()) " (다른 후보: ${alt.joinToString(" / ")})" else "")
@@ -190,14 +192,7 @@ class VoiceActivity : Activity() {
     private fun listen() {
         if (closed) return
         tts?.stop()
-        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-        // 자주 나오는 이름(카톡 방·사람)을 잘 알아듣게 (안드로이드 13+)
-        if (android.os.Build.VERSION.SDK_INT >= 33) i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(PhoneAgent.words(this)))
+        val i = Speech.intent(this)
         try { sr?.cancel(); sr?.startListening(i) } catch (_: Exception) {}
     }
 

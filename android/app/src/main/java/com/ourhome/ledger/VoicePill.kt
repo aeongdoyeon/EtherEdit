@@ -44,7 +44,7 @@ object VoicePill {
             @Deprecated("") override fun onError(id: String?) { ui.post { speaking = false; if (active) listen() } }
         })
         if (SpeechRecognizer.isRecognitionAvailable(s)) {
-            sr = SpeechRecognizer.createSpeechRecognizer(s).apply { setRecognitionListener(listener) }
+            sr = Speech.create(s).apply { setRecognitionListener(listener) }
             ui.postDelayed({ listen() }, 700)
         }
         watch(s)
@@ -63,11 +63,7 @@ object VoicePill {
         if (!active || speaking) return
         val s = svc ?: return
         if (System.currentTimeMillis() - lastMove > 180_000) { stop(); return }   // 3분 넘게 아무 일 없으면 듣기 끝
-        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-        if (android.os.Build.VERSION.SDK_INT >= 33) i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(PhoneAgent.words(s)))
+        val i = Speech.intent(s)
         try { sr?.cancel(); sr?.startListening(i) } catch (_: Exception) {}
     }
 
@@ -83,6 +79,7 @@ object VoicePill {
         }
         override fun onError(e: Int) {
             if (!active) return
+            if (Speech.engineError(e)) { Speech.avoidGoogle = true; try { sr?.destroy() } catch (_: Exception) {}; val l = this; sr = svc?.let { Speech.create(it).apply { setRecognitionListener(l) } } }
             ui.postDelayed({ listen() }, if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_AUDIO) 800 else 150)
         }
         override fun onResults(r: Bundle?) {
