@@ -38,8 +38,13 @@ class VoiceActivity : Activity() {
         /** 「됐어·그만·빠이」 같은 끝내는 말 */
         fun bye(t: String): Boolean {
             val x = t.replace(" ", "").replace(Regex("[.!?~]"), "")
+            if (notCalled(t)) return true
             return x.length <= 12 && Regex("^(됐어|됐어요|됐다|그만|그만해|멈춰|스톱|끝|끝내|끝내자|끝났어|빠이|바이|빠빠이|안녕|잘가|고마워|고마워요|감사합니다|이제됐어|수고했어|오케이됐어)").containsMatchIn(x)
         }
+        /** 「안 불렀어」「잘못 불렀어」: 호출어를 잘못 알아들은 것 → 바로 닫음 */
+        fun notCalled(t: String) = Regex("안불렀|안부른|잘못불렀|잘못들었|부른거아니|부른게아니|안불러|안찾았").containsMatchIn(t.replace(" ", ""))
+        /** 비서가 대화를 마치는 말 (「편히 쉬세요」「필요하시면 불러 주세요」) → 창 닫음 */
+        private val CLOSE = Regex("쉬십시오|쉬세요|불러 ?주세요|불러 ?주십시오|좋은 하루|좋은 밤|들어가세요|주무세요|다음에 (또|뵐)|언제든 (말씀|불러)")
         /** 「~하겠습니다」처럼 비서가 아직 하는 중인 말 */
         private val WORK = Regex("겠습니다|잠시만|기다려 주세요|하는 중|확인 중|가져오는 중|찾는 중|정리 중")
     }
@@ -166,7 +171,7 @@ class VoiceActivity : Activity() {
                 silent = 0; heard.alpha = 1f; heard.text = t; lastMove = System.currentTimeMillis()
                 // 잘못 알아들었을 수 있으니 다른 후보도 같이 보냄 → 비서가 뜻으로 판단
                 val alt = all.drop(1).distinct().take(2)
-                if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t + if (alt.isNotEmpty()) " (다른 후보: ${alt.joinToString(" / ")})" else "")
+                if (notCalled(t)) end("네.") else if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t + if (alt.isNotEmpty()) " (다른 후보: ${alt.joinToString(" / ")})" else "")
             }
         })
         // 호출어 듣던 마이크가 풀릴 때까지 잠깐 기다렸다가 시작
@@ -244,7 +249,9 @@ class VoiceActivity : Activity() {
 
     private fun answer(text: String, handOff: Boolean, acted: Boolean) {
         awaiting = false; lastMove = System.currentTimeMillis()
-        working = acted || WORK.containsMatchIn(text)
+        // 「알겠습니다」는 하는 중이 아니라 대답일 뿐
+        working = acted || WORK.containsMatchIn(text.replace(Regex("알겠습니다|알겠어요|감사하겠습니다"), ""))
+        if (!handOff && !acted && !working && CLOSE.containsMatchIn(text)) { end(text); return }
         // 폰을 직접 다뤄야 하면 말을 마치고 창을 내려서 화면을 비켜 줌 (조작 중엔 아래쪽 「비서가 폰을 다루는 중」 표시)
         if (handOff) { this.handOff = true; closed = true; sr?.cancel(); speak(text.ifBlank { "폰에서 직접 해 보겠습니다." } + grabNote, "bye"); return }
         speak(text + grabNote, "a"); grabNote = ""
