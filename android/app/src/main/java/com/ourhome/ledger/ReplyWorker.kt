@@ -52,7 +52,7 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                         }
                     }
                 }
-                if (got) return Result.success()
+                if (got) { Pet.replied(); return Result.success() }
             } catch (_: Exception) {}
         }
         return Result.success()
@@ -60,6 +60,7 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
 
     companion object {
         fun start(ctx: Context, k: String) {
+            Pet.thinking()
             WorkManager.getInstance(ctx).enqueueUniqueWork("reply-wait", ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<ReplyWorker>()
                     .setInputData(workDataOf("k" to k, "since" to System.currentTimeMillis() - 5_000))

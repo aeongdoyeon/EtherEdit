@@ -249,6 +249,7 @@ class VoiceActivity : Activity() {
     /** 내 말 보내기 — 답은 watch()가 받아서 읽어 줌. 기다리는 동안에도 계속 들어서 끼어들 수 있음 */
     private fun ask(t: String) {
         awaiting = true; lastMove = System.currentTimeMillis(); reply.text = ""
+        Pet.thinking()
         state(if (working) "전해 드렸어요 · 하던 일에 반영할게요" else "생각 중 · 더 말씀하셔도 돼요", false)
         Thread { try { post(JSONArray().put("ask").put("[음성] $t")) } catch (_: Exception) { ui.post { if (!closed) end("인터넷 연결을 확인해 주세요.") } } }.start()
         listen()
@@ -282,6 +283,7 @@ class VoiceActivity : Activity() {
 
     private fun answer(text: String, handOff: Boolean, acted: Boolean) {
         awaiting = false; lastMove = System.currentTimeMillis()
+        Pet.replied()
         // 「알겠습니다」는 하는 중이 아니라 대답일 뿐
         working = acted || WORK.containsMatchIn(text.replace(Regex("알겠습니다|알겠어요|감사하겠습니다"), ""))
         if (!handOff && !acted && !working && CLOSE.containsMatchIn(text)) { end(text); return }

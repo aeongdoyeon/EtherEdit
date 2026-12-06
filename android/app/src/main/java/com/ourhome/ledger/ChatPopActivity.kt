@@ -103,6 +103,7 @@ class ChatPopActivity : Activity() {
         try { val a = JSONArray(sp().getString("msgs", "[]")); for (i in 0 until a.length()) msgs.add(a.getJSONObject(i)) } catch (_: Exception) {}
         render()
         watch()
+        Pet.perch(resources.displayMetrics.heightPixels - h)   // 고양이가 채팅창 위에 올라앉음
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -112,7 +113,7 @@ class ChatPopActivity : Activity() {
 
     override fun onPause() { super.onPause(); sp().edit().putString("draft", input.text.toString()).apply() }
 
-    override fun onDestroy() { closed = true; open = false; poller?.interrupt(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() { Pet.unperch(); closed = true; open = false; poller?.interrupt(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
 
     private fun post(args: JSONArray): JSONObject =
         Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", prefs.viewKey).put("args", args))
@@ -155,6 +156,7 @@ class ChatPopActivity : Activity() {
             val have = msgs.filter { !it.optBoolean("pending") }.map { it.optLong("at") }.toSet()
             val news = got.filter { it.optLong("at") !in have }
             if (news.any { it.optString("r") == "u" }) msgs.removeAll { it.optBoolean("pending") }
+            if (news.any { it.optString("r") == "a" }) Pet.replied()
             msgs.addAll(news); msgs.sortBy { it.optLong("at") }
         }
         val p = Prefs(this)
