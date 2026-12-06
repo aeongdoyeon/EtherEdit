@@ -102,7 +102,9 @@ object PhoneAgent {
                             val p = Prefs(s)
                             val (uris, type) = if (what == "files") Share.fetch(s, p.viewKey, shareFiles) else (ArrayList<android.net.Uri>() to "text/plain")
                             if (what == "files" && uris.isEmpty()) { ui.post { fail("보낼 파일을 못 받았어요") }; return@Thread }
-                            ui.post { try { s.startActivity(Share.kakaoIntent(s, shareText, uris, type)); next(1800) } catch (e: Exception) { fail("카톡 공유창을 못 열었어요") } }
+                            ui.post { try { s.startActivity(Share.kakaoIntent(s, shareText, uris, type))
+                                // 공유창에 「나」 등이 미리 선택돼 있으면 모두 해제 (엉뚱한 데로 가지 않게)
+                                ui.postDelayed({ if (g == gen) { clearPicked(s); next(700) } }, 1800) } catch (e: Exception) { fail("카톡 공유창을 못 열었어요") } }
                         } catch (e: Exception) { ui.post { fail("공유 준비 실패: ${e.message}") } }
                     }.start(); return
                 }
@@ -174,6 +176,24 @@ object PhoneAgent {
         if (VoicePill.active) showPill(it, "비서가 다음 일을 정하는 중 · 말씀하시면 들어요") else hidePill()
         it.relockAll() } }
 
+    /** 카톡 공유창에서 미리 선택된 대상(「선택함, …」)을 모두 해제 */
+    private fun clearPicked(s: ActivityLogService) {
+        val root = s.rootInActiveWindow ?: return
+        for (n in picked(root)) { var c: AccessibilityNodeInfo? = n; var d = 0
+            while (c != null && !c.isClickable && d < 4) { c = c.parent; d++ }
+            c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+    }
+    private fun picked(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+        val out = mutableListOf<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40) return
+            val t = (n.contentDescription ?: n.text)?.toString().orEmpty()
+            if (t.startsWith("선택함")) out.add(n)
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
+        walk(root, 0); return out
+    }
+    /** 보내기 버튼 (「보내기」「1 보내기」「전송」 등) */
+    private val SEND = Regex("^(\\d+\\s*)?(보내기|전송|send)$|^(\\d+\\s*)보내기$", RegexOption.IGNORE_CASE)
+
     /** 번호(지난 화면의 n번) 또는 글자로 누르기 */
     private fun tap(s: ActivityLogService, a: JSONObject): String {
         val root = s.rootInActiveWindow ?: return "화면을 못 읽었어요"
@@ -193,9 +213,20 @@ object PhoneAgent {
         var x = target; var d = 0
         val block = if (allowSend) BLOCK_ALWAYS else BLOCK
         while (x != null && d < 4) { val t = (x.text ?: x.contentDescription)?.toString()?.trim().orEmpty(); if (block.matches(t)) return "「$t」은 주인이 직접 눌러야 해서 안 눌렀어요"; x = x.parent; d++ }
+        // 보내기: 받는 사람이 꼭 1명일 때만, 그리고 화면의 진짜 버튼을 누를 때만 (좌표로 대신 누르지 않음)
+        val tt = (target?.text ?: target?.contentDescription)?.toString()?.trim().orEmpty()
+        val isSend = SEND.matches(tt)
+        if (isSend) {
+            if (!allowSend) return "「$tt」은 주인이 직접 눌러야 해서 안 눌렀어요"
+            // 같은 사람이 목록·위쪽 칩에 두 번 나올 수 있어 이름으로 셈
+            val cnt = picked(root).map { (it.contentDescription ?: it.text).toString().removePrefix("선택함").trim(',', ' ') }.toSet().size
+            val num = Regex("^(\\d+)").find(tt)?.groupValues?.get(1)?.toIntOrNull()
+            if (cnt != 1 || (num != null && num != 1)) return "받는 사람이 ${maxOf(cnt, num ?: 0)}명 선택돼 있어서 안 보냈어요 (1명만 골라야 보냄)"
+        }
         var c = target; d = 0
         while (c != null && !c.isClickable && d < 6) { c = c.parent; d++ }
         if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return ""
+        if (isSend || target == null && allowSend) return "보내기 버튼을 못 눌렀어요 (글자로 「tap 보내기」를 써 주세요)"
         val b = box ?: return "못 눌렀어요"
         val p = Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()) }
         return if (s.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)) "" else "못 눌렀어요"
