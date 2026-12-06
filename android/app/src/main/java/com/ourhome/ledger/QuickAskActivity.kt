@@ -134,7 +134,10 @@ class QuickAskActivity : Activity() {
                 runOnUiThread {
                     if (r.startsWith("ok")) { Toast.makeText(ctx, "보냈습니다. 답은 알림으로 드립니다", Toast.LENGTH_SHORT).show()
                         // 비서가 시켜서 가져온 거면 비서 탭으로 돌아가 답을 바로 보게
-                        if (!auto.isNullOrEmpty()) try { startActivity(Intent(ctx, DashboardActivity::class.java).putExtra("open", "chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                        // 음성으로 시킨 거면 음성 대화로 돌아가 비서가 정리하는 걸 이어서 들려줌
+                        if (!auto.isNullOrEmpty()) try {
+                            if (intent.getBooleanExtra("voice", false)) startActivity(Intent(ctx, VoiceActivity::class.java).putExtra("resume", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            else startActivity(Intent(ctx, DashboardActivity::class.java).putExtra("open", "chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
                         finish() }
                     else { send.isEnabled = true; send.text = "보내기"; Toast.makeText(ctx, "못 보냈어요: " + r.removePrefix("err:"), Toast.LENGTH_LONG).show() }
                 }

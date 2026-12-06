@@ -23,8 +23,11 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
         val since = inputData.getLong("since", System.currentTimeMillis())
         val until = System.currentTimeMillis() + 9 * 60_000
         while (System.currentTimeMillis() < until && !isStopped) {
-            try { Thread.sleep(15_000) } catch (_: InterruptedException) { return Result.success() }
+            // 처음 3분은 3초마다 (폰 조작 주고받기가 빠르게), 그 뒤는 15초마다. 새 답이 있을 때만 목록을 읽음
+            val fast = System.currentTimeMillis() < until - 6 * 60_000
+            try { Thread.sleep(if (fast) 3_000 else 15_000) } catch (_: InterruptedException) { return Result.success() }
             try {
+                if (fast) { val l = Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", k).put("args", JSONArray().put("last"))).optLong("result"); if (l in 1..since) continue }
                 val res = Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", k).put("args", JSONArray().put("msgs").put(5)))
                 val arr = res.optJSONArray("result") ?: continue
                 var got = false
@@ -38,9 +41,11 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                             val r = Files.uploadRecent(applicationContext, k, act.optString("kind"), act.optInt("n", 1), m.optLong("at").toString())
                             if (r.startsWith("ok")) return Result.success()   // uploadRecent가 새 ReplyWorker를 시작함
                         }
+                        if (act != null && act.optString("type") == "phone" && !DashboardActivity.visible && !VoiceActivity.open)
+                            PhoneAgent.handle(applicationContext, act, m.optLong("at").toString())
                         if (act != null && act.optString("type") == "grab_room" && !DashboardActivity.visible)
                             ActivityLogService.grabRoom(applicationContext, act.optString("room"), act.optString("then"), m.optLong("at").toString())
-                        if (!DashboardActivity.visible) {
+                        if (!DashboardActivity.visible && act?.optString("type") != "phone") {
                             val id = "chat:" + m.optLong("at")
                             prefs.seenAlerts = (prefs.seenAlerts + id).takeLast(300)
                             AlertWorker.show(applicationContext, id, "비서", m.optString("t").replace("**", ""), "", "chat")

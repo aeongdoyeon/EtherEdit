@@ -302,6 +302,10 @@ class DashboardActivity : Activity() {
         fun actDone(id: String): Boolean = getSharedPreferences("acts", MODE_PRIVATE).getStringSet("done", emptySet())!!.contains(id)
 
         /** 비서가 시킨 카톡 방 가져오기. 결과: ok | done | noperm */
+        /** 비서가 시킨 폰 조작 한 동작. 결과: ok | done | noperm | stopped */
+        @JavascriptInterface
+        fun phone(act: String, actId: String): String = try { PhoneAgent.handle(this@DashboardActivity, JSONObject(act), actId) } catch (_: Exception) { "err" }
+
         @JavascriptInterface
         fun grabRoom(room: String, then: String, actId: String): String = ActivityLogService.grabRoom(this@DashboardActivity, room, then, actId)
 

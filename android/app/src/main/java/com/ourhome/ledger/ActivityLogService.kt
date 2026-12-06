@@ -102,6 +102,12 @@ class ActivityLogService : AccessibilityService() {
     private fun relock() { grabbing = false; val apps = AppLog.apps(this); serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray() } }
     private fun runGrab(auto: String?) { unlock(); grab?.start({ relock() }, auto) }
 
+    // 비서가 폰을 다룰 때 (PhoneAgent)
+    fun unlockAll() = unlock()
+    fun relockAll() = relock()
+    fun stopGrab() { grab?.cancel() }
+    fun grabFor(then: String, voice: Boolean) { unlock(); grab?.start({ relock(); PhoneAgent.hidePill() }, then, voice) }
+
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -170,6 +176,7 @@ class ActivityLogService : AccessibilityService() {
     companion object {
         @Volatile private var live: ActivityLogService? = null
         fun running() = live != null
+        fun live() = live
         /** 비서가 시킨 「카톡 방 가져오기」 — 같은 일은 한 번만. 결과: ok | done | noperm */
         fun grabRoom(ctx: Context, room: String, then: String, actId: String): String {
             val sp = ctx.getSharedPreferences("acts", Context.MODE_PRIVATE)

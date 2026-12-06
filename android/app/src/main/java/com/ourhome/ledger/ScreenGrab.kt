@@ -41,9 +41,13 @@ class ScreenGrab(private val svc: AccessibilityService) {
     /** 비서가 시켜서 열었을 때: 다 모으면 묻지 않고 이 말과 함께 바로 보냄 */
     private var auto: String? = null
 
-    fun start(onDone: () -> Unit, autoText: String? = null) {
+    private var voice = false
+    @Volatile private var cancelled = false
+    fun cancel() { cancelled = true }
+
+    fun start(onDone: () -> Unit, autoText: String? = null, fromVoice: Boolean = false) {
         if (busy) return
-        done = onDone; auto = autoText
+        done = onDone; auto = autoText; voice = fromVoice; cancelled = false
         val root = svc.rootInActiveWindow ?: run { toast("화면을 읽을 수 없어요"); onDone(); return }
         pkg = root.packageName?.toString().orEmpty()
         if (pkg == svc.packageName) { toast("다른 앱 화면에서 눌러 주세요"); onDone(); return }
@@ -56,6 +60,8 @@ class ScreenGrab(private val svc: AccessibilityService) {
     }
 
     private fun step(i: Int, max: Int) {
+        if (auto != null) (svc as? ActivityLogService)?.let { PhoneAgent.showStatus(it, "비서가 대화를 모으는 중 · ${i + 1}쪽" + if (photos.isNotEmpty()) " · 사진 ${photos.size}장" else "") }
+        if (cancelled) return finish()
         val root = svc.rootInActiveWindow
         if (root == null || root.packageName?.toString() != pkg) return finish()
         val lines = texts(root)
@@ -80,7 +86,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
      */
     private fun saveNext(next: () -> Unit) {
         val box = toSave.removeFirstOrNull()
-        if (box == null || saveTries >= MAX_ORIG || pkg != KAKAO || !Files.allowed()) { toSave.clear(); next(); return }
+        if (box == null || cancelled || saveTries >= MAX_ORIG || pkg != KAKAO || !Files.allowed()) { toSave.clear(); next(); return }
         val root = svc.rootInActiveWindow ?: run { next(); return }
         val before = sig(root)
         saveTries++
@@ -251,7 +257,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
         val files = arrayListOf(txt.path); files.addAll(pics.map { it.path })
         svc.startActivity(Intent(svc, QuickAskActivity::class.java).setAction("grab")
             .putStringArrayListExtra("files", files).putExtra("title", "$app${if (title.isNotEmpty()) " · $title" else ""}")
-            .putExtra("lines", lines.size).putExtra("photos", if (orig.isNotEmpty()) orig.size else photos.size).putExtra("orig", orig.isNotEmpty()).putExtra("auto", auto)
+            .putExtra("lines", lines.size).putExtra("photos", if (orig.isNotEmpty()) orig.size else photos.size).putExtra("orig", orig.isNotEmpty()).putExtra("auto", auto).putExtra("voice", voice)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     }
 

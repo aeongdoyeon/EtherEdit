@@ -307,6 +307,7 @@ body.chatmode { background: var(--chat-bg); }
 .av.sm { width: 32px; height: 32px; border-radius: 12px; }
 .chat { display: flex; flex-direction: column; padding: 8px 12px 168px; }
 .cday { align-self: center; margin: 14px 0 6px; padding: 4px 12px; border-radius: 999px; font-size: 12px; color: var(--text-2); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.csys { display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 12px; color: var(--text-2); margin: 6px 0; }
 .crow { display: flex; gap: 8px; align-items: flex-end; margin-top: 2px; }
 .crow.first { margin-top: 10px; }
 .crow.me { flex-direction: row-reverse; }
@@ -2222,7 +2223,7 @@ function navDraw() {
 function chatUnread() {
   if (!canChat()) return 0;
   var r = lsGet('chat.read', 0), seen = {};
-  return (Chat.msgs || []).concat(Chat.tail || (S.data && S.data.assistTail) || []).filter(function (m) { if (m.r !== 'a' || m.at <= r || seen[m.at]) return false; seen[m.at] = 1; return true; }).length;
+  return (Chat.msgs || []).concat(Chat.tail || (S.data && S.data.assistTail) || []).filter(function (m) { if (m.r !== 'a' || m.at <= r || seen[m.at] || isPhoneMsg(m)) return false; seen[m.at] = 1; return true; }).length;
 }
 // 다른 탭에 있을 때도 30초마다 새 답 확인 → 탭에 빨간 점
 setInterval(function () {
@@ -2276,11 +2277,19 @@ function chatListHtml(msgs) {
     var first = !p || p.r !== m.r || m.at - p.at > 5 * 60000 || new Date(p.at).toDateString() !== day;
     var last = !n || n.r !== m.r || n.at - m.at > 5 * 60000 || new Date(n.at).toDateString() !== day;
     var me = m.r === 'u';
+    // 비서가 폰을 다룬 기록은 한 줄로 작게
+    if (isPhoneMsg(m)) { out += '<div class="csys">' + ic('spark', 13) + esc(phoneLine(m)) + '</div>'; return; }
     out += '<div class="crow ' + (me ? 'me' : 'ai') + (first ? ' first' : '') + (last ? ' last' : '') + '">' +
       (me ? '' : '<div class="cavs">' + (first ? AV(true) : '') + '</div>') +
       '<div class="ccol">' + (!me && first ? '<div class="cwho">비서</div>' : '') + bubbleHtml(m) + (last ? '<div class="cmeta">' + hhmm(d) + '</div>' : '') + '</div></div>';
   });
   return out;
+}
+function isPhoneMsg(m) { return (m.r === 'u' && /^\[폰 화면\]/.test(m.t || '')) || (m.r === 'a' && m.act && m.act.type === 'phone'); }
+function phoneLine(m) {
+  if (m.r === 'u') { var l = (m.t || '').replace(/^\[폰 화면\]\s*/, '').split('\n'); return '폰 화면 확인 · ' + l[0].slice(0, 60); }
+  var a = m.act, op = { open: '앱 열기', tap: '누르기', scroll: '넘기기', back: '뒤로', home: '홈', type: '입력', grab: '대화 가져오기', screen: '화면 보기' }[a.op] || a.op;
+  return '비서가 폰 조작 · ' + op + (a.note ? ' · ' + a.note : a.text ? ' · ' + a.text : '');
 }
 function waiting() { var m = Chat.msgs || []; return m.length && m[m.length - 1].r === 'u'; }
 function quickReplies() {
@@ -2428,6 +2437,13 @@ function runActs(msgs) {
     if (m.act.type === 'upload_recent' && window.LedgerApp.uploadRecent && Date.now() - m.at < 30 * 60000) {
       done.push(String(m.at)); changed = true; toast('비서에게 ' + recentLabel(m.act.kind) + ' 보내는 중');
       window.LedgerApp.uploadRecent(VIEW_KEY, m.act.kind, m.act.n || 1, String(m.at)); return;
+    }
+    // 비서가 폰을 직접 다룸 (화면 보고 판단 → 한 동작씩). 방금 온 것만
+    if (m.act.type === 'phone' && window.LedgerApp.phone && Date.now() - m.at < 10 * 60000) {
+      var pr = window.LedgerApp.phone(JSON.stringify(m.act), String(m.at));
+      done.push(String(m.at)); changed = true;
+      if (pr === 'noperm') openPerms();
+      return;
     }
     // 비서가 「카톡 ○○방 가져올게요」 → 폰이 카톡을 열고 그 방 대화·사진을 자동으로 가져옴 (방금 온 말만)
     if (m.act.type === 'grab_room' && window.LedgerApp.grabRoom && Date.now() - m.at < 30 * 60000) {

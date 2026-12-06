@@ -33,6 +33,11 @@ import java.util.Locale
  * 열기: 홈 위젯 마이크 · 앱 아이콘 길게 누르기 · 비서 탭 마이크 · 「디지털 어시스턴트 앱」으로 지정하면 홈 버튼 길게/모서리 쓸기
  */
 class VoiceActivity : Activity() {
+    companion object {
+        @Volatile var open = false
+        /** 「~하겠습니다」처럼 비서가 아직 하는 중인 말 */
+        private val WORK = Regex("겠습니다|잠시만|기다려 주세요|하는 중|확인 중|가져오는 중|찾는 중|정리 중")
+    }
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
     private var sr: SpeechRecognizer? = null
@@ -51,7 +56,7 @@ class VoiceActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        prefs = Prefs(this)
+        prefs = Prefs(this); open = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // 「비서야」로 불렸을 때: 화면을 켜고, 잠겨 있으면 지문·얼굴로 잠금을 풀어야 대화 시작 (개인 내역 보호)
         if (intent.getBooleanExtra("wake", false) && android.os.Build.VERSION.SDK_INT >= 27) {
@@ -104,6 +109,9 @@ class VoiceActivity : Activity() {
     private var locked = false
     private var audioErr = 0
     @Volatile private var grabbing = false
+    @Volatile private var awaiting = false
+    @Volatile private var working = false
+    private var lastMove = System.currentTimeMillis()
     @Volatile private var grabNote = ""
     private var deferred = false
     private fun begin() {
@@ -119,7 +127,7 @@ class VoiceActivity : Activity() {
     private fun start() {
         sr = SpeechRecognizer.createSpeechRecognizer(this)
         sr?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) { state("듣고 있어요", true) }
+            override fun onReadyForSpeech(p: Bundle?) { state(when { working -> "비서가 하는 중 · 말씀하시면 들어요"; awaiting -> "생각 중 · 더 말씀하셔도 돼요"; else -> "듣고 있어요" }, !working && !awaiting) }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(v: Float) { val s = 1f + (v.coerceIn(0f, 10f) / 40f); orb.scaleX = s; orb.scaleY = s }
             override fun onBufferReceived(b: ByteArray?) {}
@@ -127,7 +135,11 @@ class VoiceActivity : Activity() {
             override fun onError(e: Int) {
                 if (closed) return
                 if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                    if (++silent >= 2) end("말씀이 없으셔서 마칠게요.") else listen()
+                    // 비서가 일하는 중이면 조용히 계속 들음 (말 안 해도 끝내지 않음). 너무 오래 걸리면 알림으로 넘김
+                    if (working || awaiting) {
+                        if (System.currentTimeMillis() - lastMove > 180_000) { ReplyWorker.start(applicationContext, prefs.viewKey); end("시간이 좀 걸리네요. 끝나면 알림으로 알려 드릴게요.") }
+                        else listen()
+                    } else if (++silent >= 2) end("말씀이 없으셔서 마칠게요.") else listen()
                 } else if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT || (e == SpeechRecognizer.ERROR_AUDIO && ++audioErr <= 3)) {
                     WakeService.send(this@VoiceActivity, "pause"); ui.postDelayed({ listen() }, 600) }
                 else state("잘 안 들렸어요. 동그라미를 누르면 다시 들어요", false)
@@ -137,12 +149,19 @@ class VoiceActivity : Activity() {
             override fun onResults(r: Bundle?) {
                 val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (t.isEmpty()) { listen(); return }
-                silent = 0; heard.text = t
+                silent = 0; heard.text = t; lastMove = System.currentTimeMillis()
                 if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t)
             }
         })
         // 호출어 듣던 마이크가 풀릴 때까지 잠깐 기다렸다가 시작
-        ui.postDelayed({ if (!closed) { if (intent.getBooleanExtra("wake", false)) speak("네, 말씀하세요.", "hi") else listen() } }, 600)
+        watch()
+        ui.postDelayed({ if (!closed) {
+            when {
+                // 카톡 가져오기를 마치고 돌아옴: 비서가 정리하는 걸 기다리며 들음
+                intent.getBooleanExtra("resume", false) -> { working = true; reply.text = "가져온 내용을 비서가 정리하고 있어요."; listen() }
+                intent.getBooleanExtra("wake", false) -> speak("네, 말씀하세요.", "hi")
+                else -> listen()
+            } } }, 600)
     }
 
     private fun isBye(t: String): Boolean {
@@ -170,6 +189,7 @@ class VoiceActivity : Activity() {
 
     private fun speak(t: String, id: String) {
         reply.text = t
+        try { sr?.cancel() } catch (_: Exception) {}   // 비서 목소리를 내 말로 잘못 듣지 않게
         if (!ttsReady) { ui.postDelayed({ if (id == "bye") finish() else listen() }, 1500); return }
         state("말하는 중", false)
         val clean = t.replace(Regex("\\*\\*|__|`|#+ |https?://\\S+"), "").replace(Regex("^\\s*[-·•]\\s*", RegexOption.MULTILINE), "")
@@ -179,32 +199,46 @@ class VoiceActivity : Activity() {
     private fun post(args: JSONArray): JSONObject =
         Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", prefs.viewKey).put("args", args))
 
+    /** 내 말 보내기 — 답은 watch()가 받아서 읽어 줌. 기다리는 동안에도 계속 들어서 끼어들 수 있음 */
     private fun ask(t: String) {
-        state("생각 중", false); reply.text = ""
+        awaiting = true; lastMove = System.currentTimeMillis(); reply.text = ""
+        state(if (working) "전해 드렸어요 · 하던 일에 반영할게요" else "생각 중 · 더 말씀하셔도 돼요", false)
+        Thread { try { post(JSONArray().put("ask").put("[음성] $t")) } catch (_: Exception) { ui.post { if (!closed) end("인터넷 연결을 확인해 주세요.") } } }.start()
+        listen()
+    }
+
+    /** 비서 말 지켜보기: 새 말이 오면 바로 읽어 줌 (내가 말 안 해도 비서가 일하면서 하는 말까지) */
+    private fun watch() {
         thread = Thread {
-            try {
-                val since = post(JSONArray().put("ask").put("[음성] $t")).optLong("result", System.currentTimeMillis())
-                val until = System.currentTimeMillis() + 120_000
-                var answer: String? = null
-                while (!closed && System.currentTimeMillis() < until && answer == null) {
-                    Thread.sleep(1500)
-                    val last = post(JSONArray().put("last")).optLong("result")
-                    if (last <= since) continue
+            var seen = try { post(JSONArray().put("last")).optLong("result") } catch (_: Exception) { System.currentTimeMillis() }
+            while (!closed) {
+                try { Thread.sleep(1500) } catch (_: InterruptedException) { return@Thread }
+                try {
+                    val l = post(JSONArray().put("last")).optLong("result"); if (l <= seen) continue
                     val arr = post(JSONArray().put("msgs").put(6)).optJSONArray("result") ?: continue
-                    val parts = mutableListOf<String>()
+                    val parts = mutableListOf<String>(); var phone = false; var acted = false
                     for (i in 0 until arr.length()) { val m = arr.getJSONObject(i)
-                        if (m.optString("r") == "a" && m.optLong("at") >= since) { parts.add(m.optString("t")); doAct(m)
-                            prefs.seenAlerts = (prefs.seenAlerts + ("chat:" + m.optLong("at"))).takeLast(300) } }
-                    if (parts.isNotEmpty()) answer = parts.joinToString("\n")
-                }
-                if (closed) return@Thread
-                ui.post {
-                    // 카톡 가져오기를 시켰으면 말 끝나고 대화창을 닫아 카톡이 보이게
-                    if (answer != null) speak(answer!! + grabNote, if (grabbing) "bye" else "a")
-                    else { ReplyWorker.start(applicationContext, prefs.viewKey); end("답이 늦어지고 있어요. 오면 알림으로 알려 드릴게요.") }
-                }
-            } catch (e: Exception) { ui.post { if (!closed) end("인터넷 연결을 확인해 주세요.") } }
+                        if (m.optString("r") != "a" || m.optLong("at") <= seen) continue
+                        val ty = m.optJSONObject("act")?.optString("type").orEmpty()
+                        if (ty == "phone") phone = true
+                        if (ty.isNotEmpty()) acted = true
+                        if (m.optString("t").isNotBlank()) parts.add(m.optString("t"))
+                        doAct(m); prefs.seenAlerts = (prefs.seenAlerts + ("chat:" + m.optLong("at"))).takeLast(300) }
+                    seen = maxOf(l, seen)
+                    if (parts.isEmpty() && !phone) continue
+                    val text = parts.joinToString("\n")
+                    ui.post { if (!closed) answer(text, phone || grabbing, acted) }
+                } catch (_: Exception) {}
+            }
         }.also { it.start() }
+    }
+
+    private fun answer(text: String, handOff: Boolean, acted: Boolean) {
+        awaiting = false; lastMove = System.currentTimeMillis()
+        working = acted || WORK.containsMatchIn(text)
+        // 폰을 직접 다뤄야 하면 말을 마치고 창을 내려서 화면을 비켜 줌 (조작 중엔 아래쪽 「비서가 폰을 다루는 중」 표시)
+        if (handOff) { closed = true; sr?.cancel(); speak(text.ifBlank { "폰에서 직접 해 보겠습니다." } + grabNote, "bye"); return }
+        speak(text + grabNote, "a"); grabNote = ""
     }
 
     /** 비서가 시킨 일: 캘린더 넣기, 최근 파일 올리기 (앱이 안 열려 있어도) */
@@ -223,6 +257,7 @@ class VoiceActivity : Activity() {
                 if (Native.calendarAdd(this, a.optString("title", "일정"), st, en, allDay, a.optString("location"), a.optString("note")) != "ok") return
             }
             "upload_recent" -> Files.uploadRecent(this, prefs.viewKey, a.optString("kind"), a.optInt("n", 1), id)
+            "phone" -> { PhoneAgent.voice = true; PhoneAgent.handle(applicationContext, a, id); return }
             "grab_room" -> {
                 // 말이 끝난 뒤에 카톡을 열도록 살짝 늦게
                 val room = a.optString("room"); val then = a.optString("then")
@@ -244,7 +279,7 @@ class VoiceActivity : Activity() {
     }
 
     override fun onDestroy() {
-        closed = true; ui.removeCallbacksAndMessages(null)
+        closed = true; open = false; ui.removeCallbacksAndMessages(null); thread?.interrupt()
         try { sr?.destroy() } catch (_: Exception) {}
         tts?.shutdown(); WakeService.send(this, "resume"); super.onDestroy()
     }
