@@ -73,6 +73,16 @@
         </activity>
 
         <!-- 비서와 음성 대화: 위젯 마이크 · 앱 아이콘 길게 · 「디지털 어시스턴트 앱」으로 지정 시 홈 버튼 길게/모서리 쓸기 -->
+        <!-- 어디서든 비서와 채팅 (화면 구석 고양이를 누르면) -->
+        <activity
+            android:name=".ChatPopActivity"
+            android:exported="false"
+            android:label="비서"
+            android:theme="@style/SheetTheme"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".chat"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
         <activity
             android:name=".VoiceActivity"
             android:exported="true"

@@ -1,0 +1,242 @@
+package com.ourhome.ledger
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.text.util.Linkify
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+/**
+ * 어디서든 비서와 글로 대화하는 창 (고양이를 누르면 열림).
+ * 지금 쓰던 앱 위에 아래쪽 패널로 뜨고, 지난 대화가 바로 보임(저장해 둔 걸 먼저 보여 주고 새로 받아 바꿈).
+ * 비서가 폰을 직접 다뤄야 하면 창이 잠깐 내려가 화면을 비켜 줌 → 고양이를 누르면 다시 열림.
+ */
+class ChatPopActivity : Activity() {
+    companion object { @Volatile var open = false }
+
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var prefs: Prefs
+    private lateinit var list: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var input: EditText
+    private lateinit var sub: TextView
+    private var msgs = mutableListOf<JSONObject>()
+    private var poller: Thread? = null
+    @Volatile private var closed = false
+    private val accent = 0xFF257DE0.toInt()
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun sp() = getSharedPreferences("chatpop", MODE_PRIVATE)
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        prefs = Prefs(this); open = true
+        val h = (resources.displayMetrics.heightPixels * 0.72).toInt()
+        window.setLayout(MATCH_PARENT, h); window.setGravity(Gravity.BOTTOM)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(Color.WHITE); val r = dp(22).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+            elevation = dp(12).toFloat(); clipToOutline = true }
+
+        // ── 위: 고양이 · 비서 · 상태 · 음성/앱/닫기
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(6), dp(8)) }
+        head.addView(ImageView(this).apply { setImageDrawable(Pet.avatar(this@ChatPopActivity)) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
+        names.addView(TextView(this).apply { text = "비서"; textSize = 16f; setTextColor(0xFF191919.toInt()); paint.isFakeBoldText = true })
+        sub = TextView(this).apply { textSize = 12f; setTextColor(0xFF888888.toInt()); text = "보통 1분 안에 답해요" }
+        names.addView(sub)
+        head.addView(names, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        fun btn(label: String, desc: String, on: () -> Unit) = TextView(this).apply { text = label; textSize = 20f; gravity = Gravity.CENTER; contentDescription = desc
+            setTextColor(0xFF444444.toInt()); setOnClickListener { on() } }
+        head.addView(btn("🎤", "음성으로") { startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        head.addView(btn("⤢", "가계부 앱에서 보기") { startActivity(Intent(this, DashboardActivity::class.java).putExtra("open", "chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        head.addView(btn("✕", "닫기") { finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        col.addView(head)
+        col.addView(View(this).apply { setBackgroundColor(0xFFEEEEEE.toInt()) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
+
+        // ── 가운데: 대화
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        scroll = ScrollView(this).apply { addView(list); isFillViewport = true; setBackgroundColor(0xFFF7F7F5.toInt()) }
+        col.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+        // ── 아래: 입력
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(8), dp(8), dp(10)) }
+        input = EditText(this).apply { hint = "비서에게 말하기"; textSize = 15f; setTextColor(0xFF191919.toInt()); maxLines = 5
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            background = GradientDrawable().apply { setColor(0xFFF0EFEA.toInt()); cornerRadius = dp(20).toFloat() }
+            setPadding(dp(14), dp(9), dp(14), dp(9)); setText(sp().getString("draft", "")) }
+        bar.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val send = TextView(this).apply { text = "↑"; textSize = 20f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); paint.isFakeBoldText = true
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accent) }; contentDescription = "보내기"; setOnClickListener { sendNow() } }
+        bar.addView(send, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
+        col.addView(bar)
+
+        setContentView(FrameLayout(this).apply { addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
+
+        if (prefs.viewKey.isEmpty()) { sub.text = "가계부 앱의 비서 탭을 한 번 열어 주세요"; return }
+        // 저장해 둔 대화를 먼저 바로 보여 줌 (로딩 화면 없이)
+        try { val a = JSONArray(sp().getString("msgs", "[]")); for (i in 0 until a.length()) msgs.add(a.getJSONObject(i)) } catch (_: Exception) {}
+        render()
+        watch()
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_OUTSIDE) { finish(); return true }   // 창 밖을 누르면 내려감 (쓰던 글은 남겨 둠)
+        return super.onTouchEvent(e)
+    }
+
+    override fun onPause() { super.onPause(); sp().edit().putString("draft", input.text.toString()).apply() }
+
+    override fun onDestroy() { closed = true; open = false; poller?.interrupt(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    private fun post(args: JSONArray): JSONObject =
+        Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", prefs.viewKey).put("args", args))
+
+    private fun sendNow() {
+        val t = input.text.toString().trim(); if (t.isEmpty()) return
+        input.setText(""); sp().edit().putString("draft", "").apply()
+        msgs.add(JSONObject().put("r", "u").put("t", t).put("at", System.currentTimeMillis()).put("pending", true)); render()
+        Thread {
+            try { post(JSONArray().put("ask").put(t)); ReplyWorker.start(applicationContext, prefs.viewKey) }
+            catch (_: Exception) { ui.post { sub.text = "못 보냈어요 · 인터넷 연결을 확인해 주세요"; input.setText(t) } }
+        }.start()
+    }
+
+    /** 대화 받아 오기: 처음 한 번 40개, 그 뒤엔 새 말이 있을 때만 */
+    private fun watch() {
+        poller = Thread {
+            var seen = 0L; var first = true
+            while (!closed) {
+                try {
+                    val l = post(JSONArray().put("last")).optLong("result")
+                    if (first || l > seen) {
+                        val arr = post(JSONArray().put("msgs").put(if (first) 40 else 10)).optJSONArray("result") ?: JSONArray()
+                        val got = (0 until arr.length()).map { arr.getJSONObject(it) }
+                        val prevLast = seen
+                        ui.post { if (!closed) merge(got, first) }
+                        if (!first) for (m in got) if (m.optString("r") == "a" && m.optLong("at") > prevLast) act(m)
+                        if (first) seen = maxOf(l, got.maxOfOrNull { it.optLong("at") } ?: 0L)
+                        seen = maxOf(seen, l); first = false
+                    }
+                } catch (_: Exception) {}
+                try { Thread.sleep(2000) } catch (_: InterruptedException) { return@Thread }
+            }
+        }.also { it.start() }
+    }
+
+    private fun merge(got: List<JSONObject>, replace: Boolean) {
+        if (replace) msgs = got.toMutableList()
+        else {
+            val have = msgs.filter { !it.optBoolean("pending") }.map { it.optLong("at") }.toSet()
+            val news = got.filter { it.optLong("at") !in have }
+            if (news.any { it.optString("r") == "u" }) msgs.removeAll { it.optBoolean("pending") }
+            msgs.addAll(news); msgs.sortBy { it.optLong("at") }
+        }
+        val p = Prefs(this)
+        p.seenAlerts = (p.seenAlerts + msgs.filter { it.optString("r") == "a" }.map { "chat:" + it.optLong("at") }).distinct().takeLast(300)
+        sp().edit().putString("msgs", JSONArray(msgs.filter { !it.optBoolean("pending") }.takeLast(40)).toString()).apply()
+        render()
+    }
+
+    /** 비서가 시킨 일 (폰 조작은 창을 내리고 화면을 비켜 준 뒤) */
+    private fun act(m: JSONObject) {
+        val a = m.optJSONObject("act") ?: return
+        val id = m.optLong("at").toString()
+        when (a.optString("type")) {
+            "phone" -> ui.post { finish(); ui.postDelayed({ PhoneAgent.handle(applicationContext, a, id) }, 450) }
+            "grab_room" -> ui.post { finish(); ui.postDelayed({ ActivityLogService.grabRoom(applicationContext, a.optString("room"), a.optString("then"), id) }, 450) }
+            "upload_recent" -> Files.uploadRecent(applicationContext, prefs.viewKey, a.optString("kind"), a.optInt("n", 1), id)
+            "calendar_add" -> {
+                val sp = getSharedPreferences("acts", MODE_PRIVATE); val done = sp.getStringSet("done", emptySet())!!; if (id in done) return
+                val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA); val fd = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
+                val s = a.optString("start"); val allDay = !s.contains(":")
+                val st = try { (if (allDay) fd else f).parse(s)!!.time } catch (_: Exception) { return }
+                val en = try { (if (allDay) fd else f).parse(a.optString("end"))!!.time } catch (_: Exception) { st + if (allDay) 86_400_000L else 3_600_000L }
+                if (Native.calendarAdd(this, a.optString("title", "일정"), st, en, allDay, a.optString("location"), a.optString("note")) == "ok")
+                    sp.edit().putStringSet("done", (done + id).toList().takeLast(100).toSet()).apply()
+            }
+        }
+    }
+
+    // ── 그리기 ──
+    private fun isSys(m: JSONObject): Boolean {
+        val t = m.optString("t").trim(); val a = m.optJSONObject("act"); val u = m.optString("r") == "u"
+        return (u && t.startsWith("[폰 화면]")) || (!u && a?.optString("type") == "phone" && t.isEmpty()) ||
+            (u && a?.optString("type") == "file" && a.optString("src") == "폰 화면") || (!u && t.isEmpty() && a == null)
+    }
+    private fun sysLine(m: JSONObject): String {
+        val a = m.optJSONObject("act"); val t = m.optString("t").removePrefix("[폰 화면]").trim()
+        if (a?.optString("type") == "file") return "폰 화면 사진을 비서에게 보여 줌"
+        if (m.optString("r") == "u") return when {
+            t.contains("멈추기") -> "폰 조작을 멈췄어요"
+            t.contains("접근성이 꺼져") -> "폰 조작 못 함 · 「화면 가져오기 버튼」 권한이 꺼져 있어요"
+            t.contains("에서 멈춤") -> "폰 조작 중 막힘 · 비서가 화면을 보고 다시 정하는 중"
+            else -> "폰 화면을 비서에게 보여 줌"
+        }
+        if (a == null) return ""
+        if (a.optString("op") == "run") {
+            val st = a.optJSONArray("steps") ?: JSONArray()
+            return "비서가 폰 조작 · " + (0 until st.length()).map { st.getJSONObject(it) }.filter { it.optString("op") in setOf("find", "tap") }.map { it.optString("text") }.filter { it.isNotEmpty() }.joinToString(" → ").take(50)
+        }
+        return "비서가 폰 조작"
+    }
+
+    private fun render() {
+        list.removeAllViews()
+        val tf = SimpleDateFormat("a h:mm", Locale.KOREA)
+        if (msgs.isEmpty()) list.addView(TextView(this).apply { text = "불러오는 중…"; setTextColor(0xFF999999.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(40), 0, 0) })
+        for (m in msgs) {
+            if (isSys(m)) {
+                val s = sysLine(m); if (s.isEmpty()) continue
+                list.addView(TextView(this).apply { text = s; textSize = 11.5f; setTextColor(0xFF999999.toInt()); gravity = Gravity.CENTER; setPadding(dp(20), dp(4), dp(20), dp(4)) },
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                continue
+            }
+            val me = m.optString("r") == "u"
+            var t = m.optString("t").replace("**", "")
+            val voice = t.startsWith("[음성]")
+            if (voice) t = t.removePrefix("[음성]").replace(Regex("\\s*\\(다른 후보:[^)]*\\)"), "").replace(Regex("\\s*\\(폰 조작 중에 한 말\\)"), "").trim()
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = if (me) Gravity.END else Gravity.START; setPadding(0, dp(3), 0, dp(3)) }
+            val bub = TextView(this).apply {
+                text = (if (voice) "🎤 " else "") + t; textSize = 15f; setLineSpacing(0f, 1.3f); setTextIsSelectable(true)
+                setTextColor(if (me) Color.WHITE else 0xFF191919.toInt()); setLinkTextColor(if (me) Color.WHITE else accent)
+                Linkify.addLinks(this, Linkify.WEB_URLS)
+                maxWidth = (resources.displayMetrics.widthPixels * 0.78).toInt()
+                setPadding(dp(13), dp(9), dp(13), dp(9))
+                background = GradientDrawable().apply { setColor(if (me) accent else Color.WHITE); cornerRadius = dp(18).toFloat(); if (!me) setStroke(1, 0xFFE6E6E6.toInt()) }
+                alpha = if (m.optBoolean("pending")) 0.6f else 1f
+            }
+            val time = TextView(this).apply { text = tf.format(m.optLong("at")); textSize = 10f; setTextColor(0xFFAAAAAA.toInt()); setPadding(dp(5), 0, dp(5), dp(2)); gravity = Gravity.BOTTOM }
+            if (me) { row.addView(time); row.addView(bub) } else { row.addView(bub); row.addView(time) }
+            list.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val waiting = msgs.lastOrNull { !isSys(it) }?.optString("r") == "u"
+        sub.text = if (waiting) "답장 쓰는 중…" else "보통 1분 안에 답해요"
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+}

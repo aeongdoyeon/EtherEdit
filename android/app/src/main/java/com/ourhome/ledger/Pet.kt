@@ -21,7 +21,7 @@ import kotlin.math.abs
 /**
  * 화면 구석에 사는 비서 고양이 (도트 그림).
  * - 비서가 폰을 다룰 때: 폰 들고 열심히 일함 / 말할 때: 입 벙긋 / 음성 대화 중: 귀 쫑긋 듣기 / 한참 조용하면: 졸기
- * - 끌어서 옮기기, 누르면 비서 부르기(음성), 길게 누르면 숨기기 (비서 탭 메뉴에서 다시 켬)
+ * - 끌어서 옮기기, 누르면 비서와 채팅(어디서든), 길게 누르면 숨기기 (비서 탭 메뉴에서 다시 켬)
  * 접근성(화면 가져오기)이 켜져 있으면 그 표시창으로, 아니면 「다른 앱 위에 표시」 허용일 때만 보임.
  */
 object Pet {
@@ -44,7 +44,7 @@ object Pet {
     fun current(): String {
         val now = System.currentTimeMillis()
         if (now < moodUntil) return mood
-        if (VoicePill.active || VoiceActivity.open) { lastAct = now; return "listen" }
+        if (VoicePill.active || VoiceActivity.open || ChatPopActivity.open) { lastAct = now; return "listen" }
         return if (now - lastAct > 120_000) "sleep" else "idle"
     }
 
@@ -76,6 +76,10 @@ object Pet {
 
     /** 접근성 서비스가 꺼질 때: 그 표시창이 사라지니 다른 방법으로 다시 */
     fun detach(ctx: Context) { val v = view; if (v != null && v.context is ActivityLogService) { hide(); ui.postDelayed({ ensure(ctx.applicationContext) }, 300) } }
+
+    /** 채팅창 머리의 고양이 얼굴 (도트가 번지지 않게 확대) */
+    fun avatar(ctx: Context): android.graphics.drawable.Drawable =
+        android.graphics.drawable.BitmapDrawable(ctx.resources, Bitmap.createScaledBitmap(frames.getValue("idle")[0], 128, 128, false))
 
     private val frames: Map<String, List<Bitmap>> by lazy {
         PetSprites.FRAMES.mapValues { (_, list) -> list.map { rows ->
@@ -126,10 +130,10 @@ object Pet {
                 MotionEvent.ACTION_UP -> {
                     removeCallbacks(long)
                     if (moved) sp(context).edit().putInt("x", lp.x).putInt("y", lp.y).apply()
-                    else if (System.currentTimeMillis() - downAt < 600) {   // 누르면: 깡총 + 비서 부르기
+                    else if (System.currentTimeMillis() - downAt < 600) {   // 누르면: 깡총 + 채팅창
                         bounce = 4; lastAct = System.currentTimeMillis()
-                        if (!VoiceActivity.open) {
-                            val i = Intent(context, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        if (!ChatPopActivity.open && !VoiceActivity.open) {
+                            val i = Intent(context, ChatPopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             if (!ActivityLogService.show(i)) try { context.startActivity(i) } catch (_: Exception) {}
                         }
                     }
