@@ -35,7 +35,10 @@ class ActivityLogService : AccessibilityService() {
     private var grab: ScreenGrab? = null
     private var grabbing = false
 
+    override fun onDestroy() { if (live === this) live = null; super.onDestroy() }
+
     override fun onServiceConnected() {
+        live = this
         // 「화면 가져오기」 버튼: 누르면 지금 화면(카톡이면 대화 전체)을 비서에게
         grab = ScreenGrab(this)
         try {
@@ -99,6 +102,9 @@ class ActivityLogService : AccessibilityService() {
     override fun onInterrupt() {}
 
     companion object {
+        @Volatile private var live: ActivityLogService? = null
+        /** 접근성 서비스가 켜져 있으면 그 이름으로 화면을 띄움 (다른 앱을 쓰는 중에도 뜸) */
+        fun show(i: Intent): Boolean = live?.let { s -> try { s.startActivity(i); true } catch (_: Exception) { false } } ?: false
         private val KEY = Regex("길찾기|안내\\s*시작|출발|도착|경유|경로|대중교통|자동차|도보|자전거|택시|저장|공유|전화|예약|주차")
         private val BORING = Regex("확인|취소|닫기|뒤로|뒤로 가기|더보기|이전|다음|홈|메뉴|검색|X|OK|Back|Close|Navigate up|탐색|위로 이동")
 

@@ -257,7 +257,7 @@ class DashboardActivity : Activity() {
 
         /** 「비서야」 호출어 상태: off | on | downloading:N | need-mic */
         @JavascriptInterface
-        fun wakeState(): String = if (!WakeService.on(this@DashboardActivity)) "off" else if (WakeService.ready(this@DashboardActivity)) "on" else "downloading"
+        fun wakeState(): String = if (!WakeService.on(this@DashboardActivity)) "off" else if (!WakeService.ready(this@DashboardActivity)) "downloading" else if (WakeService.canShow(this@DashboardActivity)) "on" else "on:noshow"
 
         @JavascriptInterface
         fun wakeSet(on: Boolean) = runOnUiThread {

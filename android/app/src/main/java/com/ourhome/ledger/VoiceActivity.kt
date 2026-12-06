@@ -68,17 +68,20 @@ class VoiceActivity : Activity() {
         }
         WakeService.send(this, "pause")
 
-        val root = FrameLayout(this).apply { setBackgroundColor(0xE6101014.toInt()); setOnClickListener { } }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(28), dp(60), dp(28), dp(40)) }
-        root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        reply = TextView(this).apply { textSize = 20f; setTextColor(0xFFFFFFFF.toInt()); setLineSpacing(0f, 1.35f); gravity = Gravity.START }
+        // 지금 쓰던 앱 위에 아래쪽 패널로 뜸 (뒤 화면이 그대로 보임)
+        val root = FrameLayout(this).apply { setBackgroundColor(0x40000000); setOnClickListener { } }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(22), dp(24), dp(20))
+            background = GradientDrawable().apply { setColor(0xF2151519.toInt()); cornerRadii = floatArrayOf(dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), 0f, 0f, 0f, 0f) } }
+        root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        reply = TextView(this).apply { textSize = 18f; setTextColor(0xFFFFFFFF.toInt()); setLineSpacing(0f, 1.35f); gravity = Gravity.START }
         val sc = android.widget.ScrollView(this).apply { addView(reply) }
-        col.addView(sc, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        heard = TextView(this).apply { textSize = 16f; setTextColor(0xB3FFFFFF.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(20)) }
+        col.addView(sc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        sc.viewTreeObserver.addOnGlobalLayoutListener { val mx = (resources.displayMetrics.heightPixels * 0.38).toInt(); if (sc.height > mx) sc.layoutParams = sc.layoutParams.apply { height = mx } }
+        heard = TextView(this).apply { textSize = 16f; setTextColor(0xB3FFFFFF.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(14)) }
         col.addView(heard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         orb = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF7B61FF.toInt(), 0xFF3D8BFF.toInt())).apply { shape = GradientDrawable.OVAL }
             setOnClickListener { if (sr != null) listen() } }
-        col.addView(orb, LinearLayout.LayoutParams(dp(84), dp(84)))
+        col.addView(orb, LinearLayout.LayoutParams(dp(64), dp(64)))
         status = TextView(this).apply { textSize = 14f; setTextColor(0xB3FFFFFF.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(8)) }
         col.addView(status, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val close = TextView(this).apply { text = "끝내기"; textSize = 15f; setTextColor(0xFFFFFFFF.toInt()); setPadding(dp(20), dp(10), dp(20), dp(10)); setOnClickListener { end(null) } }
@@ -99,6 +102,7 @@ class VoiceActivity : Activity() {
         if (locked) { deferred = true; status.text = "잠금을 풀면 바로 들을게요" } else begin()
     }
     private var locked = false
+    private var audioErr = 0
     private var deferred = false
     private fun begin() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -122,7 +126,8 @@ class VoiceActivity : Activity() {
                 if (closed) return
                 if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     if (++silent >= 2) end("말씀이 없으셔서 마칠게요.") else listen()
-                } else if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT) ui.postDelayed({ listen() }, 400)
+                } else if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT || (e == SpeechRecognizer.ERROR_AUDIO && ++audioErr <= 3)) {
+                    WakeService.send(this@VoiceActivity, "pause"); ui.postDelayed({ listen() }, 600) }
                 else state("잘 안 들렸어요. 동그라미를 누르면 다시 들어요", false)
             }
             override fun onPartialResults(r: Bundle?) { r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard.text = it } }
@@ -134,7 +139,8 @@ class VoiceActivity : Activity() {
                 if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t)
             }
         })
-        if (intent.getBooleanExtra("wake", false)) speak("네, 말씀하세요.", "hi") else listen()
+        // 호출어 듣던 마이크가 풀릴 때까지 잠깐 기다렸다가 시작
+        ui.postDelayed({ if (!closed) { if (intent.getBooleanExtra("wake", false)) speak("네, 말씀하세요.", "hi") else listen() } }, 600)
     }
 
     private fun isBye(t: String): Boolean {

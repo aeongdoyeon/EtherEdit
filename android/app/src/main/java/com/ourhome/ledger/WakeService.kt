@@ -27,6 +27,9 @@ import java.util.zip.ZipInputStream
 class WakeService : Service(), RecognitionListener {
     private var speech: SpeechService? = null
     private var model: Model? = null
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    /** 음성 대화 중 (마이크를 대화에 양보) */
+    private var talking = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -40,12 +43,15 @@ class WakeService : Service(), RecognitionListener {
         try {
             if (Build.VERSION.SDK_INT >= 30) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(NID, n)
         } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }
-        when (i?.action) { "pause" -> pause(); else -> resume() }
+        when (i?.action) {
+            "pause" -> { talking = true; h.removeCallbacksAndMessages(null); pause() }   // 대화 시작: 마이크 양보
+            else -> { talking = false; h.removeCallbacksAndMessages(null); h.postDelayed({ if (!talking) resume() }, 800) }
+        }
         return START_STICKY
     }
 
     private fun resume() {
-        if (speech != null) return
+        if (speech != null || talking) return
         Thread {
             try {
                 if (model == null) model = Model(modelDir(this).path)
@@ -63,20 +69,23 @@ class WakeService : Service(), RecognitionListener {
         pause()
         val i = Intent(this, VoiceActivity::class.java).putExtra("wake", true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        // 다른 앱 위에 표시가 허용돼 있으면 바로 열고, 아니면 화면 전체 알림으로
+        // 지금 보는 앱 위에 바로 띄움: ① 접근성(화면 가져오기 버튼)이 켜져 있으면 그쪽에서 ② 「다른 앱 위에 표시」 허용이면 직접
+        talking = true
+        if (ActivityLogService.show(i)) return
         if (Settings.canDrawOverlays(this)) try { startActivity(i); return } catch (_: Exception) {}
+        // 둘 다 없으면 알림으로 (누르면 대화)
         val pi = PendingIntent.getActivity(this, 8, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(this, ChatNotify.CHANNEL).setSmallIcon(R.drawable.ic_notify).setContentTitle("비서")
             .setContentText("네, 말씀하세요").setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true)
             .setCategory(Notification.CATEGORY_CALL).build()
         try { getSystemService(NotificationManager::class.java).notify(NID + 1, n) } catch (_: SecurityException) {}
-        android.os.Handler(mainLooper).postDelayed({ resume() }, 15_000)   // 알림을 안 누르면 다시 기다림
+        h.postDelayed({ talking = false; resume() }, 20_000)   // 알림을 안 누르면 다시 기다림
     }
 
     override fun onPartialResult(h: String?) = heard(h)
     override fun onResult(h: String?) = heard(h)
     override fun onFinalResult(h: String?) = heard(h)
-    override fun onError(e: Exception?) { pause(); android.os.Handler(mainLooper).postDelayed({ resume() }, 3000) }
+    override fun onError(e: Exception?) { pause(); h.postDelayed({ resume() }, 3000) }
     override fun onTimeout() { pause(); resume() }
 
     override fun onDestroy() { pause(); try { model?.close() } catch (_: Exception) {}; super.onDestroy() }
@@ -92,6 +101,8 @@ class WakeService : Service(), RecognitionListener {
         fun on(ctx: Context) = ctx.getSharedPreferences("wake", MODE_PRIVATE).getBoolean("on", false)
         fun modelDir(ctx: Context) = File(ctx.filesDir, "vosk-ko")
         fun ready(ctx: Context) = File(modelDir(ctx), "am/final.mdl").exists()
+        /** 불렸을 때 다른 앱 위에 바로 뜰 수 있나 */
+        fun canShow(ctx: Context) = ActivityLogService.enabled(ctx) || Settings.canDrawOverlays(ctx)
 
         private fun channel(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
