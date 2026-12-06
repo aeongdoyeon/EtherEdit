@@ -109,10 +109,11 @@ const C = {
     console.log(out + '  (' + f.mime + ', ' + Math.round(fs.statSync(out).size / 1024) + 'KB)');
   },
   async wait(a) {      // wait [분=110] : 도연님이 앱 비서 탭에 말을 쓰면 출력하고 끝남 (10초마다 확인)
-    const until = Date.now() + (+(a[0] || 110)) * 60000;
+    const started = Date.now(), until = started + (+(a[0] || 110)) * 60000;
     while (Date.now() < until) {
       try { const m = await api('inbox'); if (m.length) { console.log('새 말:\n' + m.map(line).join('\n')); return; } } catch (e) { console.error('확인 실패: ' + e.message); }
-      await new Promise(r => setTimeout(r, 10000));
+      // 방금 답한 직후 10분은 2초마다(대화가 이어질 때 빠르게), 그 뒤엔 10초마다
+      await new Promise(r => setTimeout(r, Date.now() - started < 10 * 60000 ? 2000 : 10000));
     }
     console.log('시간 끝 (새 말 없음) — 다시 wait 하세요');
   },

@@ -19,6 +19,9 @@
         <TextView android:id="@+id/w_ask" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
             android:background="@drawable/widget_pill" android:gravity="center_vertical" android:paddingStart="16dp"
             android:text="비서에게 물어보기" android:textColor="@color/text2" android:textSize="14sp" />
+        <ImageView android:id="@+id/w_mic" android:layout_width="44dp" android:layout_height="match_parent" android:layout_marginStart="6dp"
+            android:background="@drawable/widget_pill" android:padding="11dp" android:src="@drawable/ic_mic"
+            android:contentDescription="비서와 음성 대화" />
         <ImageView android:id="@+id/w_shot" android:layout_width="44dp" android:layout_height="match_parent" android:layout_marginStart="6dp"
             android:background="@drawable/widget_pill" android:padding="11dp" android:src="@drawable/ic_shot"
             android:contentDescription="최근 스크린샷 보내기" />

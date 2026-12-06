@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="voice" android:enabled="true" android:icon="@drawable/ic_mic"
+        android:shortcutShortLabel="@string/sc_voice" android:shortcutLongLabel="@string/sc_voice">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.ourhome.ledger" android:targetClass="com.ourhome.ledger.VoiceActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="ask" android:enabled="true" android:icon="@drawable/ic_shot"
+        android:shortcutShortLabel="@string/sc_ask" android:shortcutLongLabel="@string/sc_ask">
+        <intent android:action="ask" android:targetPackage="com.ourhome.ledger" android:targetClass="com.ourhome.ledger.QuickAskActivity" />
+    </shortcut>
+</shortcuts>

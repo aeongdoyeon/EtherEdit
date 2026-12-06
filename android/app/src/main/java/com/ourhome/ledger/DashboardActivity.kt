@@ -246,6 +246,14 @@ class DashboardActivity : Activity() {
             }.start()
         }
 
+        /** 음성 대화 열기 */
+        @JavascriptInterface
+        fun voice() = runOnUiThread { startActivity(Intent(this@DashboardActivity, VoiceActivity::class.java)) }
+
+        /** 음성 대화 중 폰이 이미 한 일(캘린더 넣기 등)인지 */
+        @JavascriptInterface
+        fun actDone(id: String): Boolean = getSharedPreferences("acts", MODE_PRIVATE).getStringSet("done", emptySet())!!.contains(id)
+
         @JavascriptInterface
         fun filesAllowed(): Boolean = Files.allowed()
 

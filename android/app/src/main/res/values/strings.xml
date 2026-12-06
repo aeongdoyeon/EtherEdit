@@ -2,4 +2,6 @@
     <string name="app_name">우리집 가계부</string>
     <string name="activity_log_desc">앱에서 무엇을 검색·입력했는지, 무엇을 눌렀는지 기록해 내 가계부 구글시트에만 저장합니다. 비밀번호 칸은 읽지 않고, 긴 숫자(인증번호·카드번호)는 가려서 저장합니다.</string>
     <string name="widget_desc">홈 화면에서 바로 비서에게 물어보고, 최근 스크린샷을 보내요</string>
+    <string name="sc_voice">비서와 음성 대화</string>
+    <string name="sc_ask">비서에게 물어보기</string>
 </resources>

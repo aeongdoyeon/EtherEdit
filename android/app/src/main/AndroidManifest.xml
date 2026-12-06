@@ -10,6 +10,12 @@
     <!-- 비서: 「방금 다운받은 것·스크린샷 보고 정리해 줘」 (본인이 설정에서 직접 허용) -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- 비서와 음성 대화 (대화 화면이 열려 있을 때만 들음) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
     <!-- 폰 사용 패턴 (본인이 설정에서 직접 허용해야 동작) -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -40,6 +46,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- 비서에게 바로 보내기: 홈 위젯 · 다른 앱에서 「공유 → 비서에게」 -->
@@ -56,6 +63,25 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- 비서와 음성 대화: 위젯 마이크 · 앱 아이콘 길게 · 「디지털 어시스턴트 앱」으로 지정 시 홈 버튼 길게/모서리 쓸기 -->
+        <activity
+            android:name=".VoiceActivity"
+            android:exported="true"
+            android:label="비서 음성 대화"
+            android:theme="@style/SheetTheme"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".voice"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

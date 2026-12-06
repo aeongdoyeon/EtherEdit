@@ -32,6 +32,7 @@ class AssistWidget : AppWidgetProvider() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             v.setOnClickPendingIntent(R.id.w_msg, pi(ctx, 1, chat))
             v.setOnClickPendingIntent(R.id.w_ask, pi(ctx, 2, Intent(ctx, QuickAskActivity::class.java).setAction("ask").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
+            v.setOnClickPendingIntent(R.id.w_mic, pi(ctx, 4, Intent(ctx, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
             v.setOnClickPendingIntent(R.id.w_shot, pi(ctx, 3, Intent(ctx, QuickAskActivity::class.java).setAction("screenshot").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
             mgr.updateAppWidget(ids, v)
         }

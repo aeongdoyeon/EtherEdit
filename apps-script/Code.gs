@@ -1307,10 +1307,11 @@ function apiAssist(key, kind, arg) {
       pp.setProperty('ASSIST_PENDING', String(Date.now())); return meta;
     }
     case 'fileget': return readAssistFile_(String(arg || ''));
+    case 'last': return Number(pp.getProperty('ASSIST_LAST') || 0);   // 비서가 마지막으로 말한 시각 (가볍게 확인용)
     case 'ask': {
       var text = String(arg || '').trim().slice(0, 2000); if (!text) return false;
-      assistSheet_().appendRow([new Date(), text, '', 'u', '']);
-      pp.setProperty('ASSIST_PENDING', String(Date.now())); return true;
+      var now = new Date(); assistSheet_().appendRow([now, text, '', 'u', '']);
+      pp.setProperty('ASSIST_PENDING', String(Date.now())); return now.getTime();   // 서버 시각 (음성 대화가 이 뒤의 답을 기다림)
     }
     case 'calendar_put': pp.setProperty('ASSIST_CAL', JSON.stringify({ at: Date.now(), events: (arg || []).slice(0, 60) }).slice(0, 9000)); return true;
     case 'remember': {
