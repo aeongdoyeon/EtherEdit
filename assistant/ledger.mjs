@@ -35,11 +35,24 @@ if (!URL_ || !TOKEN) { console.error('아직 연결 안 됨: node assistant/ledg
 // 첨부 표시: [사진 이름 (image/jpeg 320KB) → file <id>]
 const att = m => m.act && m.act.type === 'file' ? ` [첨부 ${m.act.name} (${m.act.mime}, ${Math.round((m.act.size || 0) / 1024)}KB${m.act.src ? ', ' + m.act.src : ''}) → node assistant/ledger.mjs file ${m.act.id}]` : '';
 const line = x => fmt(x.at) + ' | ' + (x.t || '') + att(x);
-async function api(cmd, ...args) {
-  const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: TOKEN, cmd, args }), redirect: 'follow' });
+// 서버가 가끔 응답 없이 멈춤 → 25초에 끊고 다시 (say는 실제로 들어갔는지 먼저 보고, 두 번 들어가지 않게)
+async function api1(cmd, args) {
+  const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: TOKEN, cmd, args }), redirect: 'follow', signal: AbortSignal.timeout(25000) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-  if (!j.ok) throw new Error(j.error || 'failed');
+  if (!j.ok) throw Object.assign(new Error(j.error || 'failed'), { server: true });
   return j.result;
+}
+async function api(cmd, ...args) {
+  for (let i = 0; ; i++) {
+    try { return await api1(cmd, args); }
+    catch (e) {
+      if (e.server || i >= 2) throw e;
+      if (cmd === 'say') {   // 끊겼어도 이미 저장됐을 수 있음
+        try { const m = await api1('msgs', [3]); if (m.some(x => x.r === 'a' && (x.t || '') === String(args[0] || '').slice(0, 4000) && Date.now() - x.at < 120000)) return; } catch (_) {}
+      }
+      console.error(`(서버 응답이 늦어서 다시 시도 ${i + 1})`);
+    }
+  }
 }
 const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
 const pad = n => String(n).padStart(2, '0');
@@ -133,13 +146,14 @@ const C = {
         return { op: v };
       });
       if (shot) act.shot = true;
-      await api('say', '', '', act); return console.log(`폰에 ${act.steps.length}단계를 시켰어요 — 끝나거나 막히면 「[폰 화면]」이 와요 (wait)`);
+      await api('say', '', '', act); await Promise.race([api1('status', ['폰 조작 중']).catch(() => {}), new Promise(r => setTimeout(r, 3000))]); console.log(`폰에 ${act.steps.length}단계를 시켰어요 — 끝나거나 막히면 「[폰 화면]」이 와요 (wait)`); process.exit(0);
     }
     for (const k of ['app', 'text', 'dir', 'then', 'note']) { const v = opt(a, k); if (v != null) act[k] = v; }
     for (const k of ['n', 'x', 'y']) { const v = opt(a, k); if (v != null) act[k] = +v; }
     if (a.includes('--shot')) act.shot = true;
     await api('say', '', '', act); console.log(`폰에 시켰어요 (${op}) — wait로 바뀐 화면 받기`);
   },
+  async status(a) { await api('status', a.join(' ')); console.log(a.length ? '상태: ' + a.join(' ') : '상태 지움'); },   // status "카드값 찾아보는 중" — 채팅창에 모찌가 뭐 하는지 보임
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
   async box(a) {       // box [검색어] : 보관함 (도연님·비서가 함께 쓰는 파일·링크·메모)
     const list = await api('box', a.join(' '));
@@ -163,7 +177,7 @@ const C = {
   async wait(a) {      // wait [분=110] : 도연님이 앱 비서 탭에 말을 쓰면 출력하고 끝남 (10초마다 확인)
     const started = Date.now(), until = started + (+(a[0] || 110)) * 60000;
     while (Date.now() < until) {
-      try { const m = await api('inbox'); if (m.length) { console.log('새 말:\n' + m.map(line).join('\n')); return; } } catch (e) { console.error('확인 실패: ' + e.message); }
+      try { const m = await api('inbox'); if (m.length) { console.log('새 말:\n' + m.map(line).join('\n')); await Promise.race([api1('status', ['읽었다냥 · 생각하는 중']).catch(() => {}), new Promise(r => setTimeout(r, 3000))]); process.exit(0); } } catch (e) { console.error('확인 실패: ' + e.message); }
       // 방금 답한 직후 10분은 2초마다(대화가 이어질 때 빠르게), 그 뒤엔 10초마다
       await new Promise(r => setTimeout(r, Date.now() - started < 10 * 60000 ? 2000 : 10000));
     }
@@ -179,7 +193,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

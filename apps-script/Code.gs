@@ -1308,11 +1308,15 @@ function apiAssist(key, kind, arg) {
       return meta;
     }
     case 'fileget': return readAssistFile_(String(arg || ''));
-    case 'last': return Number(pp.getProperty('ASSIST_LAST') || 0);   // 비서가 마지막으로 말한 시각 (가볍게 확인용)
+    case 'last': return Number(pp.getProperty('ASSIST_LAST') || 0);
+    case 'status': {   // 모찌가 지금 하는 일 (답 쓰는 동안 채팅창에 보임): { t, at } 또는 null
+      var st = null; try { st = JSON.parse(pp.getProperty('ASSIST_STATUS') || 'null'); } catch (e) {}
+      return st && Date.now() - st.at < 15 * 60000 ? st : null;
+    }   // 비서가 마지막으로 말한 시각 (가볍게 확인용)
     case 'ask': {
       var text = String(arg || '').trim().slice(0, 2000); if (!text) return false;
       var now = new Date(); assistSheet_().appendRow([now, text, '', 'u', '']);
-      pp.setProperty('ASSIST_PENDING', String(Date.now())); return now.getTime();   // 서버 시각 (음성 대화가 이 뒤의 답을 기다림)
+      pp.setProperty('ASSIST_PENDING', String(Date.now())); pp.deleteProperty('ASSIST_STATUS'); return now.getTime();   // 서버 시각 (음성 대화가 이 뒤의 답을 기다림)
     }
     case 'box': return readBox_(String(arg || ''));
     case 'box_add': return addBox_(arg || {}, 'me');
@@ -1475,7 +1479,12 @@ function assistCmd_(b) {
       case 'add': return { ok: true, result: apiAdd(k, a[0] || {}) };
       case 'say': {
         assistSheet_().appendRow([new Date(), String(a[0] || '').slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
-        var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING');
+        var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING'); pp.deleteProperty('ASSIST_STATUS');
+        return { ok: true };
+      }
+      case 'status': {   // 모찌가 지금 하는 일 알리기 (빈 글이면 지움)
+        var stt = String(a[0] || '').trim().slice(0, 80);
+        if (stt) props_().setProperty('ASSIST_STATUS', JSON.stringify({ t: stt, at: Date.now() })); else props_().deleteProperty('ASSIST_STATUS');
         return { ok: true };
       }
       case 'inbox': {   // 아직 답 안 한 도연님 말 (빠른 확인: 기다리는 말이 없으면 시트를 안 읽음)

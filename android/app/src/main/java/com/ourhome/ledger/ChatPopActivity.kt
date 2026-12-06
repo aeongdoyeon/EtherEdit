@@ -4,14 +4,15 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.text.util.Linkify
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
@@ -44,6 +45,8 @@ class ChatPopActivity : Activity() {
     private var msgs = mutableListOf<JSONObject>()
     private var poller: Thread? = null
     @Volatile private var closed = false
+    @Volatile private var waiting = false; private var waitSince = 0L
+    @Volatile private var status = ""; private var typing: TextView? = null; private var tick = 0
     private val accent = 0xFF257DE0.toInt()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -51,12 +54,13 @@ class ChatPopActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        prefs = Prefs(this); open = true
+        prefs = Prefs(this)
         val h = (resources.displayMetrics.heightPixels * 0.72).toInt()
-        window.setLayout(MATCH_PARENT, h); window.setGravity(Gravity.BOTTOM)
+        // 창은 화면 전체(투명) + 패널만 아래에. 키보드가 올라오면 패널이 키보드 바로 위로 올라가고 마지막 줄이 보이게
+        window.setLayout(MATCH_PARENT, MATCH_PARENT)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
 
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply { setColor(Color.WHITE); val r = dp(22).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
@@ -96,24 +100,38 @@ class ChatPopActivity : Activity() {
         bar.addView(send, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
         col.addView(bar)
 
-        setContentView(FrameLayout(this).apply { addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
+        col.isClickable = true
+        val panel = FrameLayout.LayoutParams(MATCH_PARENT, h, Gravity.BOTTOM)
+        val root = FrameLayout(this).apply { setOnClickListener { finish() }; addView(col, panel) }   // 패널 밖(빈 곳)을 누르면 내려감
+        fun fit(nh: Int, padB: Int) {
+            if (panel.height != nh || col.paddingBottom != padB) { panel.height = nh; col.setPadding(0, 0, 0, padB); col.layoutParams = panel }
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        }
+        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { v, ins ->
+            val ime = ins.getInsets(WindowInsets.Type.ime()).bottom
+            val bars = ins.getInsets(WindowInsets.Type.systemBars())
+            val bottom = maxOf(ime, bars.bottom)
+            val full = if (v.height > 0) v.height else resources.displayMetrics.heightPixels
+            fit(minOf(h, full - bars.top - bottom - dp(8)) + bottom, bottom)
+            ins
+        } else root.addOnLayoutChangeListener { v, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) v.post { fit(minOf(h, v.height - dp(8)), 0) } }
+        col.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> val loc = IntArray(2); v.getLocationOnScreen(loc); Pet.perch(loc[1]) }   // 고양이가 패널 위에 앉음
+        setContentView(root)
 
         if (prefs.viewKey.isEmpty()) { sub.text = "가계부 앱의 비서 탭을 한 번 열어 주세요"; return }
         // 저장해 둔 대화를 먼저 바로 보여 줌 (로딩 화면 없이)
         try { val a = JSONArray(sp().getString("msgs", "[]")); for (i in 0 until a.length()) msgs.add(a.getJSONObject(i)) } catch (_: Exception) {}
         render()
         watch()
-        Pet.perch(resources.displayMetrics.heightPixels - h)   // 고양이가 채팅창 위에 올라앉음
     }
 
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.action == MotionEvent.ACTION_OUTSIDE) { finish(); return true }   // 창 밖을 누르면 내려감 (쓰던 글은 남겨 둠)
-        return super.onTouchEvent(e)
-    }
+    // 보이는 동안만 open (홈 버튼 등으로 뒤로 가면 닫아서, 다음에 고양이를 누르면 언제나 새로 열림)
+    override fun onStart() { super.onStart(); open = true }
+    override fun onStop() { super.onStop(); open = false; if (!isChangingConfigurations) finish() }
 
     override fun onPause() { super.onPause(); sp().edit().putString("draft", input.text.toString()).apply() }
 
-    override fun onDestroy() { Pet.unperch(); closed = true; open = false; poller?.interrupt(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() { Pet.unperch(); closed = true; poller?.interrupt(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
 
     private fun post(args: JSONArray): JSONObject =
         Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", prefs.viewKey).put("args", args))
@@ -143,6 +161,10 @@ class ChatPopActivity : Activity() {
                         if (!first) for (m in got) if (m.optString("r") == "a" && m.optLong("at") > prevLast) act(m)
                         if (first) seen = maxOf(l, got.maxOfOrNull { it.optLong("at") } ?: 0L)
                         seen = maxOf(seen, l); first = false
+                    }
+                    if (waiting) {   // 답 기다리는 동안: 모찌가 지금 뭐 하는지
+                        val st = post(JSONArray().put("status")).optJSONObject("result")?.optString("t").orEmpty()
+                        if (st != status) { status = st; ui.post { drawTyping() } }
                     }
                 } catch (_: Exception) {}
                 try { Thread.sleep(2000) } catch (_: InterruptedException) { return@Thread }
@@ -237,8 +259,33 @@ class ChatPopActivity : Activity() {
             if (me) { row.addView(time); row.addView(bub) } else { row.addView(bub); row.addView(time) }
             list.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        val waiting = msgs.lastOrNull { !isSys(it) }?.optString("r") == "u"
-        sub.text = if (waiting) "답장 쓰는 중…" else "보통 1분 안에 답해요"
+        val lastU = msgs.lastOrNull { !isSys(it) }?.takeIf { it.optString("r") == "u" }
+        waiting = lastU != null
+        typing = null
+        if (lastU != null) {
+            if (waitSince == 0L || lastU.optLong("at") > waitSince) waitSince = minOf(lastU.optLong("at"), System.currentTimeMillis())
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(3)) }
+            row.addView(ImageView(this).apply { setImageDrawable(Pet.avatar(this@ChatPopActivity)) }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(6) })
+            typing = TextView(this).apply { textSize = 13.5f; setTextColor(0xFF666666.toInt()); setPadding(dp(13), dp(8), dp(13), dp(8))
+                background = GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(18).toFloat(); setStroke(1, 0xFFE6E6E6.toInt()) } }
+            row.addView(typing)
+            list.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            ui.removeCallbacks(ticker); ui.post(ticker)
+        } else { waitSince = 0L; status = "" }
+        drawTyping()
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /** 「모찌가 답 쓰는 중」 말풍선: 점 움직임 + 지금 하는 일 + 걸린 시간 */
+    private val ticker = object : Runnable { override fun run() { if (closed || !waiting) return; tick++; drawTyping(); ui.postDelayed(this, 500) } }
+    private fun drawTyping() {
+        val t = typing
+        if (!waiting || t == null) { sub.text = "보통 1분 안에 답해요"; return }
+        val sec = ((System.currentTimeMillis() - waitSince) / 1000).coerceAtLeast(0)
+        val what = status.ifEmpty { if (sec < 15) "모찌한테 전하는 중" else "곧 읽을 거다냥" }
+        val dots = listOf("•  ", "••  ", "•••").let { it[tick % 3] }
+        val time = if (sec < 60) "${sec}초" else "${sec / 60}분 ${sec % 60}초"
+        t.text = "$dots  $what · $time"
+        sub.text = "$what…"
     }
 }

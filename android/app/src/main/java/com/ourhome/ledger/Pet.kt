@@ -212,7 +212,7 @@ object Pet {
 
         private fun move() {
             val a = PetAnims.A[anim] ?: return
-            if (a.dx == 0) return
+            if (a.dx == 0 || System.currentTimeMillis() < holdUntil) return   // 누르는 중엔 제자리 (두 번 톡이 빗나가지 않게)
             val (sw, _) = screen(context)
             var nx = lp.x + (a.dx * u * face).toInt()
             if (nx <= 0 || nx >= sw - lp.width) { face = -face; nx = nx.coerceIn(0, maxOf(0, sw - lp.width)) }   // 끝에 닿으면 돌아섬
@@ -230,7 +230,7 @@ object Pet {
         }
 
         // ── 손 ──
-        private var dx = 0f; private var dy = 0f; private var sx = 0f; private var sy = 0f; private var moved = false; private var downAt = 0L; private var lastTap = 0L
+        private var dx = 0f; private var dy = 0f; private var sx = 0f; private var sy = 0f; private var moved = false; private var downAt = 0L; private var lastTap = 0L; private var holdUntil = 0L
         private val slop = ViewConfiguration.get(c).scaledTouchSlop
         private val long = Runnable { if (!moved) { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); set(context, false)
             Toast.makeText(context.applicationContext, "모찌를 숨겼어요. 가계부 → 비서 메뉴에서 다시 켤 수 있어요", Toast.LENGTH_LONG).show() } }
@@ -243,7 +243,7 @@ object Pet {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; dx = lp.x - e.rawX; dy = lp.y - e.rawY; moved = false; downAt = System.currentTimeMillis(); postDelayed(long, 700) }
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; dx = lp.x - e.rawX; dy = lp.y - e.rawY; moved = false; downAt = System.currentTimeMillis(); holdUntil = downAt + 1200; postDelayed(long, 700) }
                 MotionEvent.ACTION_MOVE -> {
                     if (!moved && (abs(e.rawX - sx) > slop || abs(e.rawY - sy) > slop)) { moved = true; removeCallbacks(long); choose("wait"); playEnd = 0 }
                     if (moved) {
@@ -257,13 +257,11 @@ object Pet {
                     if (moved) { homeY = lp.y; sp(context).edit().putInt("x", lp.x).putInt("y", lp.y).apply(); lastAct = System.currentTimeMillis() }
                     else if (System.currentTimeMillis() - downAt < 600) {
                         val now = System.currentTimeMillis()
-                        if (now - lastTap < 350) {   // 톡톡: 채팅창
+                        if (now - lastTap < 450) {   // 톡톡: 채팅창 (일하는 중이든 뭐든 언제나 열림)
                             removeCallbacks(single); lastTap = 0; lastAct = now
-                            if (!ChatPopActivity.open && !VoiceActivity.open) {
-                                val i = Intent(context, ChatPopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                if (!ActivityLogService.show(i)) try { context.startActivity(i) } catch (_: Exception) {}
-                            }
-                        } else { lastTap = now; postDelayed(single, 360) }
+                            val i = Intent(context, ChatPopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            if (!ActivityLogService.launch(i)) try { context.startActivity(i) } catch (_: Exception) {}
+                        } else { lastTap = now; holdUntil = now + 1200; postDelayed(single, 460) }
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> removeCallbacks(long)

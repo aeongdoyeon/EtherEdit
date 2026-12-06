@@ -210,6 +210,12 @@ class ActivityLogService : AccessibilityService() {
          * 다른 앱(인스타 등)을 쓰는 중에도 대화창을 띄움.
          * 안드로이드는 뒤에서 화면을 여는 걸 막는데, 우리 앱 창이 하나라도 떠 있으면 허용 → 작은 표시창을 먼저 띄우고 연다.
          */
+        /** 그냥 바로 띄우기 (안내 알약 없이 — 모찌가 폰 조작 중이어도 그 알약을 건드리지 않음) */
+        fun launch(i: Intent): Boolean {
+            val s = live ?: return false
+            s.ui.post { try { s.startActivity(i) } catch (_: Exception) {} }
+            return true
+        }
         fun show(i: Intent): Boolean {
             val s = live ?: return false
             s.ui.post {
