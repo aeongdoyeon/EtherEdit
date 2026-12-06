@@ -45,7 +45,7 @@ async function api1(cmd, args, ms = 25000) {
 const RETRY = new Set(['say', 'status', 'load', 'inbox', 'msgs', 'memory', 'box', 'msgsearch', 'calendar', 'file', 'phone', 'activity', 'usage']);   // 읽기 + 중복 확인하는 say + 덮어쓰는 status
 async function api(cmd, ...args) {
   for (let i = 0; ; i++) {
-    try { return await api1(cmd, args, cmd === 'load' ? 60000 : [10000, 15000, 25000][i]); }   // 보통 1~3초면 답함 → 10초 넘으면 멈춘 걸로 보고 바로 다시
+    try { return await api1(cmd, args, cmd === 'load' || cmd === 'file' ? 60000 : !RETRY.has(cmd) || (cmd === 'say' && args[2]) ? 30000 : [10000, 15000, 25000][i]); }   // 보통 1~3초면 답함 → 10초 넘으면 멈춘 걸로 보고 바로 다시
     catch (e) {
       if (e.server || i >= 2 || !RETRY.has(cmd) || (cmd === 'say' && args[2])) throw e;   // 폰 조작·캘린더 같은 할 일이 붙은 say도 다시 안 보냄   // 쓰기 명령(add·keep·update·remember…)은 두 번 들어갈 수 있어 다시 안 보냄
       if (cmd === 'say') {   // 끊겼어도 이미 저장됐을 수 있음
