@@ -325,6 +325,23 @@ body.chatmode { background: var(--chat-bg); }
 .cbub.card .ch { display: flex; align-items: center; gap: 7px; padding: 10px 13px; font-weight: 700; background: color-mix(in srgb, var(--accent) 10%, var(--bubble-ai)); border-bottom: 1px solid var(--line); }
 .cbub.card .cbd { padding: 9px 13px 11px; }
 .cmeta { font-size: 11px; color: var(--text-3); margin: 3px 4px 0; }
+.psum { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: 14px; font-weight: 600; font-size: 14px; margin: 8px 0 4px; }
+.psum.good { background: color-mix(in srgb, var(--good) 12%, transparent); color: var(--good); }
+.psum.warn { background: color-mix(in srgb, #f59e0b 14%, transparent); color: #b45309; }
+.pgt { font-size: 13px; font-weight: 700; color: var(--text-2); margin: 16px 4px 6px; } .pgt small { font-weight: 500; color: var(--text-3); }
+.plist { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--surface); }
+.prow { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.plist .prow:first-child { border-top: 0; }
+.prow.entry { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.prow .pic { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); flex: none; }
+.prow.on .pic { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-2); }
+.prow .ptx { flex: 1; min-width: 0; } .prow .ptx b { display: block; font-size: 15px; } .prow .ptx small { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 1px; }
+.prow .pbtn { flex: none; padding: 7px 14px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; }
+.prow .pon { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good); }
+.prow .pdot { width: 8px; height: 8px; border-radius: 50%; background: #ff3b30; flex: none; } .prow .pgo { color: var(--text-3); font-size: 20px; }
+.ptip { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--text) 5%, transparent); font-size: 13px; line-height: 1.55; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.ptip span { color: var(--text-2); } .ptip .chip { margin-top: 4px; }
+.pfoot { display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; color: var(--text-2); line-height: 1.55; margin: 16px 4px 4px; } .pfoot a { color: var(--accent); white-space: nowrap; }
 .wakebox { margin: 10px 0 4px; }
 .wakerow { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .wakerow div { flex: 1; } .wakerow b { display: block; font-size: 15px; } .wakerow small { color: var(--text-2); font-size: 12.5px; }
@@ -412,6 +429,7 @@ var ICONS = {
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   download: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   shot: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
@@ -1977,19 +1995,47 @@ document.addEventListener('click', function (e) {
     else { window.LedgerApp.setUsage(true); closeSheet(); toast(st === 'off' ? '목록에서 「우리집 가계부」를 찾아 허용해 주세요' : '다시 모으기 시작해요'); track('폰사용수집', 'on'); }
   }
 });
+/* ───────────── 폰 권한: 한 화면에서 보고 바로 켜기 ───────────── */
+var PERMS = [
+  { g: '가계부 자동 기록', need: true, items: [
+    ['push', 'bell', '결제 알림 읽기', '카드·은행·페이 알림으로 자동 기록'],
+    ['sms', 'memo', '문자 읽기', '카드 문자로 자동 기록'],
+    ['notify', 'alert', '앱 알림', '잔액 부족·카드값·비서 메시지'],
+    ['battery', 'shield', '항상 실행', '앱이 꺼져 있어도 놓치지 않게']] },
+  { g: '비서', items: [
+    ['calendar', 'calendar', '캘린더', '일정 챙기기 · "일정 넣어 줘"'],
+    ['mic', 'mic', '마이크', '음성 대화 · 「비서야」'],
+    ['files', 'file', '파일', '"방금 받은 거 정리해 줘"'],
+    ['overlay', 'spark', '다른 앱 위에 표시', '「비서야」 하면 바로 뜨게']] },
+  { g: '맞춤 분석', opt: true, items: [
+    ['usage', 'phone', '앱 사용 시간', '어떤 앱을 언제 쓰는지 (내용은 안 봐요)'],
+    ['activity', 'trend', '앱 안 활동', '검색어·누른 것으로 더 잘 챙기기']] }];
+function permState() { try { return JSON.parse(LedgerApp.perms()); } catch (e) { return {}; } }
+function permEntry() {
+  var st = permState(), off = 0; PERMS.forEach(function (g) { g.items.forEach(function (it) { if (!g.opt && !st[it[0]]) off++; }); });
+  return '<button class="prow entry" id="openPerms" style="margin-top:10px"><span class="pic">' + ic('shield', 20) + '</span><span class="ptx"><b>폰 권한</b><small>' +
+    (off ? off + '개가 꺼져 있어요' : '모두 켜져 있어요') + '</small></span>' + (off ? '<i class="pdot"></i>' : '') + '<span class="pgo">›</span></button>';
+}
+function permsHtml() {
+  var st = permState(), need = PERMS[0].items, ok = need.filter(function (it) { return st[it[0]]; }).length;
+  var blocked = st.restricted && (!st.push || !st.sms || !st.activity);
+  return '<h3>폰 권한</h3><div class="psum ' + (ok === need.length ? 'good' : 'warn') + '">' + ic(ok === need.length ? 'check' : 'alert', 18) +
+    '<span>' + (ok === need.length ? '자동 기록 준비 완료' : '자동 기록에 필요한 권한 ' + (need.length - ok) + '개가 꺼져 있어요') + '</span></div>' +
+    PERMS.map(function (g) {
+      return '<div class="pgt">' + g.g + (g.opt ? ' <small>선택</small>' : '') + '</div><div class="plist">' + g.items.map(function (it) {
+        var on = !!st[it[0]];
+        return '<button class="prow' + (on ? ' on' : '') + '" data-perm="' + it[0] + '"><span class="pic">' + ic(it[1], 19) + '</span><span class="ptx"><b>' + it[2] + '</b><small>' + it[3] + '</small></span>' +
+          (on ? '<span class="pon">' + ic('check', 16) + '</span>' : '<span class="pbtn">켜기</span>') + '</button>';
+      }).join('') + '</div>';
+    }).join('') +
+    (blocked ? '<div class="ptip"><b>켜기 화면에서 회색으로 막혀 있나요?</b><span>앱 정보 → 오른쪽 위 ⋮ → 「제한된 설정 허용」을 먼저 누르고 다시 켜 주세요.</span><button class="chip" data-perm="appinfo">앱 정보 열기</button></div>' : '') +
+    '<div class="pfoot">' + ic('lock', 14) + '모든 기록은 도연님 구글 시트에만 저장되고, 남편 화면에는 안 보여요. <a href="#" data-perm="setup">연결 설정</a></div>';
+}
+function openPerms() { openSheet('<div id="permBox">' + permsHtml() + '</div>'); }
+window.__perms = function () { var b = $('permBox'); if (b) b.innerHTML = permsHtml(); };
 function openSettings() {
-  openSheet('<h3>설정</h3>' + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자·알림 수집 설정</button>' : '') +
+  openSheet('<h3>설정</h3>' + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.perms ? permEntry() : window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자·알림 수집 설정</button>' : '') +
     (canChat() ? '<button class="btn" style="width:100%;margin-top:10px" id="copyTok">비서(Claude) 연결 토큰 복사</button>' : '') +
-    (window.LedgerApp && window.LedgerApp.activityStatus && S.data.viewer === 'me' ? (function () {
-      var st = window.LedgerApp.activityStatus();
-      return '<button class="btn" style="width:100%;margin-top:10px" id="sAct">앱 안 활동 기록 (검색·누른 것, 모든 앱): <b>' + (st === 'on' ? '켜짐' : st === 'paused' ? '잠시 멈춤' : '꺼짐 (켜려면 누르기)') + '</b></button>' +
-        (st === 'off' ? '<div class="note" style="margin-top:4px">접근성 → 설치된 앱 → 「우리집 가계부 · 활동 기록」 켜기. 회색으로 막혀 있으면 <a href="#" id="sAppInfo">앱 정보</a> → 오른쪽 위 ⋮ → 「제한된 설정 허용」 먼저.</div>' : '');
-    })() : '') +
-    (window.LedgerApp && window.LedgerApp.usageStatus && S.data.viewer === 'me' ? (function () {
-      var st = window.LedgerApp.usageStatus();
-      return '<button class="btn" style="width:100%;margin-top:10px" id="sUsage">폰 사용 패턴 수집: <b>' + (st === 'on' ? '켜짐' : st === 'paused' ? '잠시 멈춤' : '꺼짐 (켜려면 누르기)') + '</b></button>' +
-        '<div class="note" style="margin-top:4px">어떤 앱을 언제 얼마나 쓰는지만 모아서 내 구글시트에만 저장해요. 화면 내용·메시지·위치는 안 봐요. 남편 화면엔 안 보여요.</div>';
-    })() : '') +
     '<div class="field"><label>우리 가족 이름 (쉼표로 구분) — 이 이름으로 보낸·받은 돈은 「통장끼리 이동」으로 처리</label><input id="sNames" value="' + esc((S.data.ownNames || []).join(', ')) + '" placeholder="예: 김도연, 홍길동"></div>' +
     '<div class="grid2"><div class="field"><label>나 이름</label><input id="sMe" value="' + esc(S.data.me) + '"></div><div class="field"><label>배우자 이름</label><input id="sPartner" value="' + esc(S.data.partner) + '"></div></div>' +
     '<div class="grid2"><div class="field"><label>가계부 한 달 시작일 (월급일)</label><input id="sCycle" type="number" min="1" max="28" inputmode="numeric" value="' + cstart() + '"></div>' +
@@ -2358,6 +2404,17 @@ document.addEventListener('click', function (e) {
   if (t.closest('#chatMenu')) { openChatMenu(); return; }
   if (t.closest('#pairOk')) { call('apiAssist', 'pair_ok').then(function () { S.data.assistPair = null; toast('비서를 연결했어요'); chatDraw(); }).catch(function (e2) { toast(e2.message); }); return; }
   if (t.closest('#chatPlus')) { openChatPlus(); return; }
+  if (t.closest('#openPerms')) { closeSheet(); setTimeout(openPerms, 250); return; }
+  var pm = t.closest('[data-perm]'); if (pm) {
+    e.preventDefault(); var k = pm.dataset.perm;
+    if (pm.classList.contains('on')) {
+      if (k === 'usage' && confirm('앱 사용 시간 모으기를 멈출까요?')) { LedgerApp.setUsage(false); __perms(); }
+      else if (k === 'activity' && confirm('앱 안 활동 기록을 멈출까요?')) { LedgerApp.setActivity(false); __perms(); }
+      else if (k !== 'usage' && k !== 'activity') toast('이미 켜져 있어요');
+      return;
+    }
+    LedgerApp.permOpen(k); return;
+  }
   if (t.closest('#wakeTog')) { var cur = LedgerApp.wakeState(); LedgerApp.wakeSet(cur === 'off'); if (cur !== 'off') __wake('off'); return; }
   if (t.closest('#chatVoice')) { LedgerApp.voice(); return; }
   if (t.closest('#filesPermGo')) { closeSheet(); if (window.LedgerApp && LedgerApp.openFilesPerm) LedgerApp.openFilesPerm(); return; }
