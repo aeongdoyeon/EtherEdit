@@ -35,9 +35,9 @@ if (!URL_ || !TOKEN) { console.error('아직 연결 안 됨: node assistant/ledg
 // 첨부 표시: [사진 이름 (image/jpeg 320KB) → file <id>]
 const att = m => m.act && m.act.type === 'file' ? ` [첨부 ${m.act.name} (${m.act.mime}, ${Math.round((m.act.size || 0) / 1024)}KB${m.act.src ? ', ' + m.act.src : ''}) → node assistant/ledger.mjs file ${m.act.id}]` : '';
 const line = x => fmt(x.at) + ' | ' + (x.t || '') + att(x);
-// 서버가 가끔 응답 없이 멈춤 → 25초에 끊고 다시 (say는 실제로 들어갔는지 먼저 보고, 두 번 들어가지 않게)
-async function api1(cmd, args) {
-  const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: TOKEN, cmd, args }), redirect: 'follow', signal: AbortSignal.timeout(25000) });
+// 서버가 가끔 응답 없이 멈춤 → 10초에 끊고 다시 (say는 실제로 들어갔는지 먼저 보고, 두 번 들어가지 않게)
+async function api1(cmd, args, ms = 25000) {
+  const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: TOKEN, cmd, args }), redirect: 'follow', signal: AbortSignal.timeout(ms) });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
   if (!j.ok) throw Object.assign(new Error(j.error || 'failed'), { server: true });
   return j.result;
@@ -45,7 +45,7 @@ async function api1(cmd, args) {
 const RETRY = new Set(['say', 'status', 'load', 'inbox', 'msgs', 'memory', 'box', 'msgsearch', 'calendar', 'file', 'phone', 'activity', 'usage']);   // 읽기 + 중복 확인하는 say + 덮어쓰는 status
 async function api(cmd, ...args) {
   for (let i = 0; ; i++) {
-    try { return await api1(cmd, args); }
+    try { return await api1(cmd, args, cmd === 'load' ? 60000 : [10000, 15000, 25000][i]); }   // 보통 1~3초면 답함 → 10초 넘으면 멈춘 걸로 보고 바로 다시
     catch (e) {
       if (e.server || i >= 2 || !RETRY.has(cmd) || (cmd === 'say' && args[2])) throw e;   // 폰 조작·캘린더 같은 할 일이 붙은 say도 다시 안 보냄   // 쓰기 명령(add·keep·update·remember…)은 두 번 들어갈 수 있어 다시 안 보냄
       if (cmd === 'say') {   // 끊겼어도 이미 저장됐을 수 있음
