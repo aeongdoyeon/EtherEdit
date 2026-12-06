@@ -1405,7 +1405,7 @@ function assistCmd_(b) {
       case 'update': return { ok: true, result: apiUpdate(k, String(a[0]), a[1] || {}) };
       case 'add': return { ok: true, result: apiAdd(k, a[0] || {}) };
       case 'say': {
-        assistSheet_().appendRow([new Date(), String(a[0] || '').slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 2000) : '']);
+        assistSheet_().appendRow([new Date(), String(a[0] || '').slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
         var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING');
         return { ok: true };
       }

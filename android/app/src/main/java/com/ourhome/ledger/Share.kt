@@ -1,0 +1,46 @@
+package com.ourhome.ledger
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.util.Base64
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** 비서가 정리한 글·사진을 카톡 공유창으로 — 받을 사람 고르고 보내기만 누르면 됨 */
+object Share {
+    private const val KAKAO = "com.kakao.talk"
+
+    private fun kakao(a: Activity) = try { a.packageManager.getPackageInfo(KAKAO, 0); true } catch (_: Exception) { false }
+
+    private fun launch(a: Activity, i: Intent) {
+        if (kakao(a)) { i.setPackage(KAKAO); try { a.startActivity(i); return } catch (_: Exception) { i.setPackage(null) } }
+        a.startActivity(Intent.createChooser(i, "보낼 앱 고르기"))
+    }
+
+    fun text(a: Activity, t: String) =
+        a.runOnUiThread { launch(a, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t)) }
+
+    /** 서버에 있는 첨부(id들)를 받아 카톡으로. 결과: ok | err:.. */
+    fun files(a: Activity, k: String, ids: List<String>): String {
+        val p = Prefs(a)
+        val dir = File(a.cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+        val uris = ArrayList<Uri>(); val types = HashSet<String>()
+        for (id in ids) {
+            val r = Sender.post(p.url, JSONObject().put("rpc", "apiAssist").put("h", p.key).put("k", k).put("args", JSONArray().put("fileget").put(id)))
+            val f = r.optJSONObject("result") ?: continue
+            val name = f.optString("name", id).replace(Regex("[/\\\\:]"), "_")
+            val out = File(dir, name.ifBlank { id }); out.writeBytes(Base64.decode(f.optString("data"), Base64.DEFAULT))
+            uris.add(FileProvider.getUriForFile(a, "com.ourhome.ledger.share", out)); types.add(f.optString("mime", "*/*"))
+        }
+        if (uris.isEmpty()) return "err:파일을 못 받았어요"
+        val type = if (types.size == 1) types.first() else if (types.all { it.startsWith("image/") }) "image/*" else "*/*"
+        val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        i.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        a.runOnUiThread { launch(a, i) }
+        return "ok"
+    }
+}

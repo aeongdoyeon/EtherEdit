@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <queries>
+        <package android:name="com.kakao.talk" />
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
@@ -89,6 +90,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- 비서가 정리한 사진·파일을 카톡 공유창으로 넘길 때 -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="com.ourhome.ledger.share"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
 
         <service android:name=".WakeService" android:exported="false" android:foregroundServiceType="microphone" />
 

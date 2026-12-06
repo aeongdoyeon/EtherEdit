@@ -96,7 +96,12 @@ const C = {
   async msgs(a) { (await api('msgs', +(a[0] || 20))).forEach(m => console.log(fmt(m.at) + ' | ' + (m.r === 'u' ? '도연님' : '비서') + ' | ' + m.t.replace(/\n/g, ' / ') + att(m))); },
   async say(a) {       // say "메시지" [--link url] [--cal-title .. --cal-start "YYYY-MM-DD HH:mm" --cal-end .. --cal-location ..]
     const link = opt(a, 'link') || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
-    const need = opt(a, 'need'), n = +(opt(a, 'n') || 1);
+    const need = opt(a, 'need'), n = +(opt(a, 'n') || 1), st = opt(a, 'share-text'), sf = opt(a, 'share-files'), sto = opt(a, 'share-to');
+    if (st != null || sf) {   // 카톡 공유창 띄우기: 주인이 받을 사람만 고르고 보내기
+      const files = (sf || '').split(',').map(x => x.trim()).filter(Boolean);
+      await api('say', a.join(' '), link, { type: 'share_kakao', text: st || '', files, to: sto || '' });
+      return console.log(`보냈어요 (카톡 보내기 버튼: 글 ${st ? 'O' : 'X'}, 파일 ${files.length}개)`);
+    }
     const act = ct && cs ? { type: 'calendar_add', title: ct, start: cs, end: ce || '', location: cl || '' }
       : need ? { type: 'upload_recent', kind: need, n: Math.min(Math.max(n, 1), 5) } : null;
     await api('say', a.join(' '), link, act); console.log('보냈어요' + (act ? act.type === 'calendar_add' ? ' (폰이 캘린더에 넣어요)' : ' (폰이 최근 파일을 올려요 — wait로 받기)' : ''));
@@ -127,7 +132,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

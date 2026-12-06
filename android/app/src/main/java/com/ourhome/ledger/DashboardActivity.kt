@@ -270,6 +270,20 @@ class DashboardActivity : Activity() {
                 try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (_: Exception) {}
         }
 
+        /** 카톡으로 보내기: 글 */
+        @JavascriptInterface
+        fun shareText(t: String) = Share.text(this@DashboardActivity, t)
+
+        /** 카톡으로 보내기: 사진·파일 (서버에서 받아서) */
+        @JavascriptInterface
+        fun shareFiles(k: String, idsJson: String) {
+            Thread {
+                val ids = try { JSONArray(idsJson).let { a -> (0 until a.length()).map { a.getString(it) } } } catch (_: Exception) { emptyList() }
+                val r = try { Share.files(this@DashboardActivity, k, ids) } catch (e: Exception) { "err:" + e.message }
+                runOnUiThread { web.evaluateJavascript("window.__shared && __shared(" + JSONObject.quote(r) + ")", null) }
+            }.start()
+        }
+
         /** 음성 대화 열기 */
         @JavascriptInterface
         fun voice() = runOnUiThread { startActivity(Intent(this@DashboardActivity, VoiceActivity::class.java)) }

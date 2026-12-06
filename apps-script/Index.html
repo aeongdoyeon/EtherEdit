@@ -325,6 +325,12 @@ body.chatmode { background: var(--chat-bg); }
 .cbub.card .ch { display: flex; align-items: center; gap: 7px; padding: 10px 13px; font-weight: 700; background: color-mix(in srgb, var(--accent) 10%, var(--bubble-ai)); border-bottom: 1px solid var(--line); }
 .cbub.card .cbd { padding: 9px 13px 11px; }
 .cmeta { font-size: 11px; color: var(--text-3); margin: 3px 4px 0; }
+.kcard { margin-top: 10px; padding: 12px; border-radius: 14px; background: color-mix(in srgb, #fee500 22%, var(--bubble-ai)); }
+.kcard .kh { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; }
+.kcard .kprev { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--bubble-ai); font-size: 13px; color: var(--text-2); white-space: pre-wrap; max-height: 120px; overflow: hidden; }
+.kcard .kbtns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 6px; }
+.kcard .kbtn { flex: 1; min-width: 120px; padding: 10px 12px; border: 0; border-radius: 12px; background: #fee500; color: #191919; font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; }
+.kcard .kbtn.done { opacity: .55; } .kcard small { color: var(--text-2); font-size: 12px; }
 .psum { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: 14px; font-weight: 600; font-size: 14px; margin: 8px 0 4px; }
 .psum.good { background: color-mix(in srgb, var(--good) 12%, transparent); color: var(--good); }
 .psum.warn { background: color-mix(in srgb, #f59e0b 14%, transparent); color: #b45309; }
@@ -2236,6 +2242,14 @@ function bubbleHtml(m) {
       : '<div class="cfile">' + ic(/pdf|sheet|excel|word|text/.test(f.mime) ? 'file' : 'download', 20) + '<div><b>' + esc(f.name) + '</b><small>' + fsize(f.size) + (f.src ? ' · ' + esc(f.src) : '') + '</small></div></div>';
     return '<div class="cbub att' + (isImg ? ' img' : '') + '">' + att + (m.t ? '<div class="ctext">' + mdLite(m.t) + '</div>' : '') + '</div>';
   }
+  if (m.act && m.act.type === 'share_kakao') {
+    var sk = m.act, nf = (sk.files || []).length;
+    act = '<div class="kcard"><div class="kh">' + ic('send', 16) + '카톡으로 보내기' + (sk.to ? ' · ' + esc(sk.to) : '') + '</div>' +
+      (sk.text ? '<div class="kprev">' + esc(sk.text.length > 140 ? sk.text.slice(0, 140) + '…' : sk.text) + '</div>' : '') +
+      '<div class="kbtns">' + (sk.text ? '<button class="kbtn" data-kt="' + m.at + '">' + (nf ? '① ' : '') + '글 보내기</button>' : '') +
+      (nf ? '<button class="kbtn" data-kf="' + m.at + '">' + (sk.text ? '② ' : '') + '사진·파일 ' + nf + '개 보내기</button>' : '') + '</div>' +
+      '<small>누르면 카톡이 열려요. ' + esc(sk.to || '받을 사람') + '을 고르고 보내기만 누르세요.</small></div>';
+  }
   var links = m.link ? '<div class="clinks"><button class="chip" data-open="' + esc(m.link) + '">열기 ›</button></div>' : '';
   if (title && m.r !== 'u') return '<div class="cbub card"><div class="ch">' + ic(/아침|☀/.test(title[1]) ? 'clock' : /정리|🌙/.test(title[1]) ? 'check' : 'spark', 16) + esc(title[1]) + '</div><div class="cbd">' + mdLite(title[2]) + act + links + '</div></div>';
   return '<div class="cbub">' + mdLite(m.t) + act + links + '</div>';
@@ -2309,6 +2323,7 @@ function wakeHtml(st) {
     (dl ? '음성 인식 받는 중' + (pct ? ' ' + pct + '%' : '') + ' (처음 한 번, 약 87MB)' : /^err/.test(st) ? '못 받았어요: ' + esc(st.slice(4)) + ' · 다시 눌러 주세요' :
       on ? '켜짐 · 폰 안에서만 듣고 밖으로 보내지 않아요' : '앱을 안 열어도 「비서야」로 대화 시작') + '</small></div><i class="tog' + (on && !/^err/.test(st) ? ' on' : '') + '"></i></button>';
 }
+window.__shared = function (r) { if (/^err/.test(r)) toast('못 열었어요: ' + r.slice(4)); };
 window.__wake = function (st) { var b = $('wakeBox'); if (b) b.innerHTML = wakeHtml(st); if (st === 'on') toast('이제 「비서야」 하고 부르세요'); };
 function openChatPlus() {
   var Q = [['receipt', '가계부에 기록', '현금 '], ['calendar', '캘린더에 일정', '캘린더에 넣어줘: '], ['clock', '알림 예약', '내일 아침에 알려줘: '], ['wallet', '이번 달 정리', '이번 달 소비 정리해줘']];
@@ -2404,6 +2419,13 @@ document.addEventListener('click', function (e) {
   if (t.closest('#chatMenu')) { openChatMenu(); return; }
   if (t.closest('#pairOk')) { call('apiAssist', 'pair_ok').then(function () { S.data.assistPair = null; toast('비서를 연결했어요'); chatDraw(); }).catch(function (e2) { toast(e2.message); }); return; }
   if (t.closest('#chatPlus')) { openChatPlus(); return; }
+  var kt = t.closest('[data-kt]'), kf = t.closest('[data-kf]');
+  if (kt || kf) {
+    var km = (Chat.msgs || []).filter(function (x) { return String(x.at) === (kt || kf).dataset[kt ? 'kt' : 'kf']; })[0];
+    if (!km || !window.LedgerApp || !LedgerApp.shareText) { toast('폰 앱에서만 돼요'); return; }
+    if (kt) LedgerApp.shareText(km.act.text); else { toast('사진·파일 준비 중'); LedgerApp.shareFiles(VIEW_KEY, JSON.stringify(km.act.files || [])); }
+    (kt || kf).classList.add('done'); return;
+  }
   if (t.closest('#openPerms')) { closeSheet(); setTimeout(openPerms, 250); return; }
   var pm = t.closest('[data-perm]'); if (pm) {
     e.preventDefault(); var k = pm.dataset.perm;
