@@ -190,6 +190,8 @@ const C = {
     if (!a.length || !Object.keys(p).length) return console.log('sub <서비스> --status 사용중 [--amount N --next YYYY-MM-DD --end .. --note ..]');
     const r = await api('sub', a.join(' '), p);
     console.log(`고침: ${r.service} · ${r.status} · ${r.amount}${r.next ? ' · 다음 ' + fmt(r.next).slice(0, 10) : ''}${r.end ? ' · 끝 ' + fmt(r.end).slice(0, 10) : ''}${r.note ? ' · ' + r.note : ''}`);
+    if (r.next && new Date(r.next) < new Date() && r.status !== '해지됨') console.log('⚠ 다음 결제일이 지난 날짜예요 → --next 로 고쳐 주세요');
+    if (p.status && p.note == null && r.note) console.log('⚠ 예전 메모가 남아 있어요: "' + r.note + '" → 맞지 않으면 --note 로 고치거나 --note "" 로 지우세요');
   },
   async status(a) { await api('status', a.join(' ')); console.log(a.length ? '상태: ' + a.join(' ') : '상태 지움'); },   // status "카드값 찾아보는 중" — 채팅창에 모찌가 뭐 하는지 보임
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
