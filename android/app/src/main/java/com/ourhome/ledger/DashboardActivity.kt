@@ -224,6 +224,9 @@ class DashboardActivity : Activity() {
             Native.calendarAdd(this@DashboardActivity, title, start.toLong(), end.toLong(), allDay, location, note)
         /** 비서에게 말을 보낸 뒤: 앱을 나가도 답이 오면 알림 */
         @JavascriptInterface
+        fun chatRead() = ChatNotify.read(this@DashboardActivity)
+
+        @JavascriptInterface
         fun waitReply(k: String) = ReplyWorker.start(this@DashboardActivity, k)
 
         @JavascriptInterface

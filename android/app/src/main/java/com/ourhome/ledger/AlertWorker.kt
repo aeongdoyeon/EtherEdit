@@ -105,6 +105,7 @@ class AlertWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
 
     companion object {
     fun show(ctx: Context, id: String, title: String, body: String, url: String, openTab: String = "") {
+        if (openTab == "chat" && url.isEmpty()) { ChatNotify.show(ctx, id, body); return }
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureChannel(ctx)
         // url이 있으면 그 앱으로 (예: 네이버 지도 길안내), 없으면 가계부

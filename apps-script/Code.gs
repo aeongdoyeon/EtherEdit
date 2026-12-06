@@ -1098,6 +1098,7 @@ function apiLoad(key) {
     assist: viewer.role === 'me' ? JSON.parse(props_().getProperty('ASSIST') || 'null') : null,
     assistToken: viewer.role === 'me' ? assistToken_() : '',
     assistLast: viewer.role === 'me' ? Number(props_().getProperty('ASSIST_LAST') || 0) : 0,
+    assistTail: viewer.role === 'me' ? readAssistMsgs_(8).map(function (m) { return { at: m.at, r: m.r }; }) : [],
     assistPair: viewer.role === 'me' ? pairPending_() : null,
     notices: readNotices_(),
     fixedManual: c.fixedManual,

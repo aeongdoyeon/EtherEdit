@@ -268,6 +268,8 @@ header { background: var(--surface); border-bottom: 0; }
 .bnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; max-width: 760px; margin: 0 auto; display: flex; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
 .bnav button { flex: 1; border: 0; background: none; padding: 8px 0 7px; font: inherit; font-size: 11px; font-weight: 600; color: var(--text-3); display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
 .bnav button.on { color: var(--text); }
+.bnav button { position: relative; }
+.bnav .nbadge { position: absolute; top: 3px; left: 50%; margin-left: 5px; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: #ff3b30; color: #fff; font-size: 10.5px; font-weight: 700; font-style: normal; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px var(--bg, #fff); }
 main.wrap { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
 .fab { bottom: calc(76px + env(safe-area-inset-bottom)); width: 50px; height: 50px; font-size: 26px; }
 .bill-chips { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
@@ -758,7 +760,7 @@ function render() {
   $('viewer').textContent = (S.data.viewer === 'shared' ? '공용' : S.data.viewerName) + ' ▾';
   $('next').disabled = S.ym >= nextYm(curCycle());
   if (!tabList().some(function (t) { return t[0] === S.tab; })) S.tab = 'home';
-  $('bnav').innerHTML = tabList().map(function (t) { return '<button class="' + (S.tab === t[0] ? 'on' : '') + '" data-tab="' + t[0] + '">' + ic(t[2], 22) + t[1] + '</button>'; }).join('');
+  navDraw();
   $('whoChips').style.display = S.tab === 'home' || S.tab === 'list' ? '' : 'none';
   $('whoChips').innerHTML = ['전체', S.data.me, S.data.partner].map(function (w) { return '<button class="chip' + (S.who === w ? ' on' : '') + '" data-who="' + esc(w) + '">' + esc(w) + '</button>'; }).join('');
   document.body.classList.toggle('chatmode', S.tab === 'chat');
@@ -2119,6 +2121,22 @@ document.addEventListener('touchstart', function (e) {
 /* ───── 비서 = 구독 Claude. 앱에서 쓴 말 → 서버 → 대기 중인 Claude 클라우드 세션이 답함 ───── */
 var Chat = { msgs: null, loading: false, draft: '', timer: null, sentAt: 0 };
 function canChat() { return !!(S.data && S.data.viewer === 'me' && window.LedgerApp); }
+function navDraw() {
+  var u = chatUnread();
+  $('bnav').innerHTML = tabList().map(function (t) { return '<button class="' + (S.tab === t[0] ? 'on' : '') + '" data-tab="' + t[0] + '">' + ic(t[2], 22) + t[1] +
+    (t[0] === 'chat' && u && S.tab !== 'chat' ? '<i class="nbadge">' + (u > 99 ? '99+' : u) + '</i>' : '') + '</button>'; }).join('');
+}
+// 안 읽은 비서 메시지 수 (빨간 점)
+function chatUnread() {
+  if (!canChat()) return 0;
+  var r = lsGet('chat.read', 0), seen = {};
+  return (Chat.msgs || []).concat(Chat.tail || (S.data && S.data.assistTail) || []).filter(function (m) { if (m.r !== 'a' || m.at <= r || seen[m.at]) return false; seen[m.at] = 1; return true; }).length;
+}
+// 다른 탭에 있을 때도 30초마다 새 답 확인 → 탭에 빨간 점
+setInterval(function () {
+  if (!S.data || !canChat() || S.tab === 'chat' || document.hidden) return;
+  call('apiAssist', 'msgs', 8).then(function (m) { Chat.tail = (m || []).map(function (x) { return { at: x.at, r: x.r }; }); navDraw(); }).catch(function () {});
+}, 30000);
 function tabList() { return canChat() ? [TABS[0], ['chat', '비서', 'spark']].concat(TABS.slice(1)) : TABS; }
 function lsGet(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -2189,7 +2207,7 @@ function renderChat() {
 }
 function chatDraw() {
   if (S.tab !== 'chat') return;
-  if (Chat.msgs && Chat.msgs.length) lsSet('chat.read', Chat.msgs[Chat.msgs.length - 1].at);
+  if (Chat.msgs && Chat.msgs.length) { lsSet('chat.read', Chat.msgs[Chat.msgs.length - 1].at); try { window.LedgerApp && LedgerApp.chatRead && LedgerApp.chatRead(); } catch (e) {} }
   var atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80, keep = document.activeElement && document.activeElement.id === 'chatIn';
   $('view').innerHTML = renderChat();
   if (!(Chat.msgs || []).length) window.scrollTo(0, 0); else if (atBottom || !chatDraw.once) chatScroll(); else $('chatNew').style.display = 'block';
