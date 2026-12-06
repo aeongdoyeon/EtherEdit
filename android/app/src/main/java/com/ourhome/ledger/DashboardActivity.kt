@@ -363,7 +363,17 @@ class DashboardActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (::web.isInitialized && web.canGoBack()) web.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
+        // 팝업이 떠 있으면 팝업만 닫고, 다른 탭이면 홈으로. 홈에서 누르면 정말 닫을지 물어봄
+        if (!::web.isInitialized) { askExit(); return }
+        web.evaluateJavascript("window.__back ? __back() : 'exit'") { r -> if (r?.contains("ok") != true) askExit() }
+    }
+
+    private var exitDlg: android.app.AlertDialog? = null
+    private fun askExit() {
+        if (exitDlg?.isShowing == true) return
+        exitDlg = android.app.AlertDialog.Builder(this).setMessage("가계부를 닫을까요?")
+            .setPositiveButton("닫기") { _, _ -> finish() }
+            .setNegativeButton("취소", null).show()
     }
 
     companion object { const val BASE = "https://ledger.app/"; private const val REQ_FILE = 41
