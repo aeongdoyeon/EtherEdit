@@ -342,6 +342,7 @@ object PhoneAgent {
 
     // ── 화면 위 표시 「비서가 폰을 다루는 중 · 멈추기」 (접근성 표시창이라 다른 앱 조작을 안 막음) ──
     private fun showPill(s: ActivityLogService, t: String) {
+        Pet.poke("work", 8000)
         if (pill != null) { pillText?.text = t; return }
         val dp = s.resources.displayMetrics.density
         val tv = TextView(s).apply { text = t; textSize = 13f; setTextColor(0xFFFFFFFF.toInt()) }

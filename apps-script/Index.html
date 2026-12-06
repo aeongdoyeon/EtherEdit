@@ -2357,12 +2357,18 @@ function chatScroll() { setTimeout(function () { window.scrollTo(0, document.bod
 window.addEventListener('scroll', function () { var n = $('chatNew'); if (n && window.innerHeight + window.scrollY >= document.body.scrollHeight - 80) n.style.display = 'none'; }, { passive: true });
 function openChatMenu() {
   var ws = window.LedgerApp && LedgerApp.wakeState ? LedgerApp.wakeState() : null;
-  openSheet('<h3>비서</h3>' + (ws ? '<div class="wakebox" id="wakeBox">' + wakeHtml(ws) + '</div>' : '') + '<div class="qgrid">' +
+  var ps = window.LedgerApp && LedgerApp.petState ? LedgerApp.petState() : null;
+  openSheet('<h3>비서</h3>' + (ws ? '<div class="wakebox" id="wakeBox">' + wakeHtml(ws) + '</div>' : '') + (ps ? '<div class="wakebox" id="petBox">' + petHtml(ps) + '</div>' : '') + '<div class="qgrid">' +
     '<button id="copyTok">' + ic('lock', 20) + '<span>연결 토큰 복사</span></button>' +
     '<button data-ask="너 뭐 할 수 있어?">' + ic('help', 20) + '<span>할 수 있는 것</span></button>' +
     '<button data-ask="내가 알려준 것 중에 기억하고 있는 거 보여줘">' + ic('memo', 20) + '<span>기억하는 것 보기</span></button>' +
     '<button data-ask="예약된 알림이랑 다가오는 구독 결제일 알려줘">' + ic('repeat', 20) + '<span>구독·결제일</span></button></div>' +
     '<p style="color:var(--text-2);font-size:13px;line-height:1.55;margin:14px 2px 0">비서는 도연님의 Claude 구독으로 움직여요. 대화는 가계부 시트의 숨긴 「비서」 탭에 저장되고 남편 화면에는 안 보여요.</p>');
+}
+function petHtml(st) {
+  return '<button class="wakerow" id="petTog">' + ic('spark', 22) + '<div><b>화면 구석 비서 고양이</b><small>' +
+    (st === 'off' ? '꺼짐 · 켜면 비서가 일하는 모습이 화면에 보여요' : st === 'noperm' ? '켜짐 · 「화면 가져오기」나 「다른 앱 위에 표시」를 허용하면 보여요' : '켜짐 · 끌어서 옮기기, 누르면 비서 부르기, 길게 누르면 숨기기') +
+    '</small></div><i class="tog' + (st !== 'off' ? ' on' : '') + '"></i></button>';
 }
 function wakeHtml(st) {
   var on = st !== 'off', dl = /^downloading/.test(st), pct = (/:(\d+)/.exec(st) || [])[1];
@@ -2570,6 +2576,7 @@ document.addEventListener('click', function (e) {
     }
     LedgerApp.permOpen(k); return;
   }
+  if (t.closest('#petTog')) { var pc = LedgerApp.petState(); LedgerApp.petSet(pc === 'off'); setTimeout(function () { var pb = $('petBox'); if (pb) pb.innerHTML = petHtml(LedgerApp.petState()); }, 150); return; }
   if (t.closest('#wakeTog')) { var cur = LedgerApp.wakeState(); LedgerApp.wakeSet(cur === 'off'); if (cur !== 'off') __wake('off'); return; }
   if (t.closest('#chatVoice')) { LedgerApp.voice(); return; }
   if (t.closest('#filesPermGo')) { closeSheet(); if (window.LedgerApp && LedgerApp.openFilesPerm) LedgerApp.openFilesPerm(); return; }

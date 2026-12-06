@@ -102,6 +102,7 @@ object VoicePill {
 
     private fun say(t: String) {
         if (!ttsReady) return
+        Pet.poke("talk", 1500L + t.length * 110L)
         speaking = true; try { sr?.cancel() } catch (_: Exception) {}
         val clean = t.replace(Regex("\\*\\*|__|`|#+ |https?://\\S+"), "").replace(Regex("^\\s*[-·•]\\s*", RegexOption.MULTILINE), "")
         tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "p")

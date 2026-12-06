@@ -238,6 +238,7 @@ class VoiceActivity : Activity() {
         try { sr?.cancel() } catch (_: Exception) {}   // 비서 목소리를 내 말로 잘못 듣지 않게
         if (!ttsReady) { ui.postDelayed({ if (id == "bye") finish() else listen() }, 1500); return }
         state("말하는 중", false)
+        Pet.poke("talk", 1500L + t.length * 110L)
         val clean = t.replace(Regex("\\*\\*|__|`|#+ |https?://\\S+"), "").replace(Regex("^\\s*[-·•]\\s*", RegexOption.MULTILINE), "")
         tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
     }

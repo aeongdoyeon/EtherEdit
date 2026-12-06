@@ -146,6 +146,7 @@ class DashboardActivity : Activity() {
         if (::web.isInitialized) web.evaluateJavascript("window.__perms && __perms()", null)   // 설정에서 돌아오면 권한 화면 새로고침
         WakeService.send(this, "resume")   // 재부팅 뒤엔 앱을 한 번 열면 다시 듣기 시작
         visible = true
+        Pet.ensure(this)
         // 사용 정보 접근을 막 허용하고 돌아왔으면 바로 한 번 모으고 예약
         if (UsageWorker.granted(this)) {
             UsageWorker.schedule(this)
@@ -356,6 +357,13 @@ class DashboardActivity : Activity() {
 
         @JavascriptInterface
         fun permOpen(key: String) = runOnUiThread { Perms.open(this@DashboardActivity, key) }
+
+        /** 비서 고양이: on | off | noperm(접근성·다른 앱 위 표시 둘 다 없음) */
+        @JavascriptInterface
+        fun petState(): String = if (!Pet.on(this@DashboardActivity)) "off" else if (ActivityLogService.live() != null || android.provider.Settings.canDrawOverlays(this@DashboardActivity)) "on" else "noperm"
+
+        @JavascriptInterface
+        fun petSet(on: Boolean) = runOnUiThread { Pet.set(this@DashboardActivity, on) }
 
         @JavascriptInterface
         fun openSettings() = runOnUiThread { startActivity(Intent(this@DashboardActivity, MainActivity::class.java)) }

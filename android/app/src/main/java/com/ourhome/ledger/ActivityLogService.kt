@@ -35,10 +35,11 @@ class ActivityLogService : AccessibilityService() {
     private var grab: ScreenGrab? = null
     private var grabbing = false
 
-    override fun onDestroy() { if (live === this) live = null; super.onDestroy() }
+    override fun onDestroy() { if (live === this) live = null; Pet.detach(this); super.onDestroy() }
 
     override fun onServiceConnected() {
         live = this
+        Pet.ensure(this)   // 화면 구석 비서 고양이
         // 「화면 가져오기」 버튼: 누르면 지금 화면(카톡이면 대화 전체)을 비서에게
         grab = ScreenGrab(this)
         try {
