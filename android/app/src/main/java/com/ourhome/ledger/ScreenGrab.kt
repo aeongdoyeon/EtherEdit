@@ -33,6 +33,10 @@ class ScreenGrab(private val svc: AccessibilityService) {
     private lateinit var dir: File
 
     private var done: () -> Unit = {}
+    private var startedAt = 0L
+    private var saveTries = 0
+    /** 이번 페이지에서 새로 본 사진 칸 → 하나씩 눌러 카톡 「저장」으로 원본을 받아 둠 */
+    private val toSave = ArrayDeque<Rect>()
 
     fun start(onDone: () -> Unit) {
         if (busy) return
@@ -40,7 +44,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
         val root = svc.rootInActiveWindow ?: run { toast("화면을 읽을 수 없어요"); onDone(); return }
         pkg = root.packageName?.toString().orEmpty()
         if (pkg == svc.packageName) { toast("다른 앱 화면에서 눌러 주세요"); onDone(); return }
-        busy = true; pages.clear(); photos.clear(); shots.clear(); seenPhoto.clear()
+        busy = true; startedAt = System.currentTimeMillis(); saveTries = 0; toSave.clear(); pages.clear(); photos.clear(); shots.clear(); seenPhoto.clear()
         dir = File(svc.cacheDir, "grab").apply { deleteRecursively(); mkdirs() }
         title = titleOf(root)
         val chat = pkg in AppLog.MESSENGERS
@@ -55,17 +59,88 @@ class ScreenGrab(private val svc: AccessibilityService) {
         val same = pages.isNotEmpty() && pages.last() == lines
         if (!same) pages.add(lines)
         capture(root) {
-            if (same || i + 1 >= max) { finish(); return@capture }
-            val list = scrollable(root)
-            if (list == null || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) { finish(); return@capture }
-            ui.postDelayed({ step(i + 1, max) }, 750)
+            saveNext {
+                if (same || i + 1 >= max) { finish(); return@saveNext }
+                val r2 = svc.rootInActiveWindow
+                if (r2 == null || r2.packageName?.toString() != pkg) { finish(); return@saveNext }
+                val list = scrollable(r2)
+                if (list == null || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) { finish(); return@saveNext }
+                ui.postDelayed({ step(i + 1, max) }, 750)
+            }
         }
+    }
+
+    /**
+     * 원본 받기: 사진을 눌러 크게 연 뒤 카톡의 「저장」(다운로드) 버튼을 누르고 돌아옴.
+     * 카톡이 원본을 갤러리(Pictures/KakaoTalk)에 저장 → 끝날 때 그 파일들을 가져감.
+     * 사진이 안 열리면(화면 그대로) 뒤로 가기를 누르지 않아 대화방을 벗어나지 않음.
+     */
+    private fun saveNext(next: () -> Unit) {
+        val box = toSave.removeFirstOrNull()
+        if (box == null || saveTries >= MAX_ORIG || pkg != KAKAO || !Files.allowed()) { toSave.clear(); next(); return }
+        val root = svc.rootInActiveWindow ?: run { next(); return }
+        val before = sig(root)
+        saveTries++
+        if (!tap(root, box)) { saveNext(next); return }
+        ui.postDelayed({
+            val v = svc.rootInActiveWindow
+            if (v == null || v.packageName?.toString() != pkg || sig(v) == before) { saveNext(next); return@postDelayed }
+            val btn = find(v, Regex("^(전체 ?저장|모두 ?저장)$")) ?: find(v, Regex("^(저장|다운로드|사진 ?저장|이미지 ?저장|Save|Download)$", RegexOption.IGNORE_CASE))
+            if (btn != null) clickable(btn)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            ui.postDelayed({
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                ui.postDelayed({ saveNext(next) }, 700)
+            }, if (btn != null) 900 else 100)
+        }, 1300)
+    }
+
+    private fun sig(root: AccessibilityNodeInfo) = texts(root).take(40).hashCode()
+
+    /** 사진 칸 누르기: 그 자리의 눌리는 칸을 찾아 클릭 */
+    private fun tap(root: AccessibilityNodeInfo, box: Rect): Boolean {
+        var hit: AccessibilityNodeInfo? = null
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 40) return
+            val r = Rect(); n.getBoundsInScreen(r)
+            if (r.contains(box.centerX(), box.centerY()) && Rect(r).apply { intersect(box) }.let { it.width() * it.height() > box.width() * box.height() / 2 }) hit = n
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+        }
+        walk(root, 0)
+        return clickable(hit)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun clickable(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        var x = n; var d = 0
+        while (x != null && d < 6) { if (x.isClickable) return x; x = x.parent; d++ }
+        return null
+    }
+
+    private fun find(root: AccessibilityNodeInfo, re: Regex): AccessibilityNodeInfo? {
+        var hit: AccessibilityNodeInfo? = null
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 40 || hit != null) return
+            val s = (n.contentDescription ?: n.text)?.toString()?.trim().orEmpty()
+            if (s.isNotEmpty() && re.matches(s)) { hit = n; return }
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+        }
+        walk(root, 0); return hit
+    }
+
+    /** 가져오는 동안 카톡이 저장한 원본 사진 (오래된 것부터) */
+    private fun originals(): List<File> {
+        if (!Files.allowed()) return emptyList()
+        val r = android.os.Environment.getExternalStorageDirectory()
+        return listOf("Pictures/KakaoTalk", "DCIM/KakaoTalk", "Download/KakaoTalk", "Pictures", "DCIM")
+            .flatMap { File(r, it).listFiles()?.toList() ?: emptyList() }
+            .filter { it.isFile && it.lastModified() >= startedAt - 3000 && Regex("\\.(jpe?g|png|webp|heic|gif)$", RegexOption.IGNORE_CASE).containsMatchIn(it.name) }
+            .distinctBy { it.canonicalPath }.sortedBy { it.lastModified() }
     }
 
     /** 화면 캡처 → 큰 사진 칸만 잘라 냄 (없으면 화면 전체) */
     private fun capture(root: AccessibilityNodeInfo, next: () -> Unit) {
         if (Build.VERSION.SDK_INT < 30) { next(); return }
         val boxes = imageBoxes(root)
+        val videos = videoBoxes
         try {
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(r: AccessibilityService.ScreenshotResult) {
@@ -78,6 +153,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
                                 val crop = Bitmap.createBitmap(bm, c.left, c.top, c.width(), c.height())
                                 val h = hash(crop); if (!seenPhoto.add(h)) continue
                                 photos.add(save(crop, "사진_${photos.size + 1}.jpg"))
+                                if (b !in videos) toSave.addLast(Rect(b))
                             }
                             if (shots.size < 3) shots.add(save(bm, "화면_${shots.size + 1}.jpg"))
                         }
@@ -100,19 +176,22 @@ class ScreenGrab(private val svc: AccessibilityService) {
         return h
     }
 
+    private var videoBoxes = listOf<Rect>()
     private fun imageBoxes(root: AccessibilityNodeInfo): List<Rect> {
-        val dm = svc.resources.displayMetrics; val out = mutableListOf<Rect>()
+        val dm = svc.resources.displayMetrics; val out = mutableListOf<Rect>(); val vids = mutableListOf<Rect>()
         fun walk(n: AccessibilityNodeInfo?, d: Int) {
             if (n == null || d > 40) return
             val cls = n.className?.toString().orEmpty(); val cd = n.contentDescription?.toString().orEmpty()
             val r = Rect(); n.getBoundsInScreen(r)
             val big = r.width() > dm.widthPixels * 0.3 && r.height() > dm.density * 90 && r.top > dm.heightPixels * 0.08
             if (big && (cls.endsWith("ImageView") || Regex("사진|이미지|동영상|photo|image", RegexOption.IGNORE_CASE).containsMatchIn(cd)) && n.text.isNullOrEmpty()) {
-                if (out.none { Rect(it).apply { intersect(r) }.let { x -> x.width() * x.height() > r.width() * r.height() / 2 } }) out.add(r)
+                if (out.none { Rect(it).apply { intersect(r) }.let { x -> x.width() * x.height() > r.width() * r.height() / 2 } }) {
+                    out.add(r); if (Regex("동영상|video", RegexOption.IGNORE_CASE).containsMatchIn(cd)) vids.add(r)
+                }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
         }
-        walk(root, 0); return out
+        walk(root, 0); videoBoxes = vids; return out
     }
 
     private fun texts(root: AccessibilityNodeInfo): List<String> {
@@ -153,6 +232,8 @@ class ScreenGrab(private val svc: AccessibilityService) {
     }
 
     private fun finish() {
+        // 카톡이 마지막 원본을 다 쓸 때까지 잠깐 기다렸다가 마무리
+        if (saveTries > 0) { saveTries = 0; toast("원본 사진 정리 중"); ui.postDelayed({ finish() }, 1500); return }
         busy = false; done()
         // 위로 넘기며 모았으니 오래된 쪽부터, 겹친 줄은 한 번만
         val lines = mutableListOf<String>(); val tail = ArrayDeque<String>()
@@ -161,14 +242,17 @@ class ScreenGrab(private val svc: AccessibilityService) {
         val stamp = SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(Date())
         val head = "[$app${if (title.isNotEmpty()) " · $title" else ""}] $stamp 가져옴\n\n"
         val txt = File(dir, "${app}_${title.ifEmpty { "화면" }}.txt".replace(Regex("[/\\\\:*?\"<>|]"), "_")).apply { writeText(head + lines.joinToString("\n")) }
-        val files = arrayListOf(txt.path); files.addAll((if (photos.isNotEmpty()) photos else shots).map { it.path })
+        // 원본을 받았으면 원본, 못 받았으면 화면에서 잘라 낸 사진, 그것도 없으면 화면 캡처
+        val orig = originals().takeLast(MAX_ORIG)
+        val pics = if (orig.isNotEmpty()) orig else if (photos.isNotEmpty()) photos else shots
+        val files = arrayListOf(txt.path); files.addAll(pics.map { it.path })
         svc.startActivity(Intent(svc, QuickAskActivity::class.java).setAction("grab")
             .putStringArrayListExtra("files", files).putExtra("title", "$app${if (title.isNotEmpty()) " · $title" else ""}")
-            .putExtra("lines", lines.size).putExtra("photos", photos.size)
+            .putExtra("lines", lines.size).putExtra("photos", if (orig.isNotEmpty()) orig.size else photos.size).putExtra("orig", orig.isNotEmpty())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     }
 
     private fun toast(s: String) { ui.post { Toast.makeText(svc, s, Toast.LENGTH_SHORT).show() } }
 
-    companion object { const val MAX_PAGES = 15 }
+    companion object { const val MAX_PAGES = 15; const val MAX_ORIG = 40; const val KAKAO = "com.kakao.talk" }
 }

@@ -37,7 +37,9 @@ object Files {
     private fun mimeOf(name: String) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
     /** 사진은 긴 변 2400px JPEG로 줄임, 그 외는 그대로 (8MB까지) → (이름, 종류, base64) */
-    private fun encode(name: String, mime: String, bytes: ByteArray): Triple<String, String, String>? {
+    private fun encode(name: String, mime: String, bytes: ByteArray, orig: Boolean = false): Triple<String, String, String>? {
+        // 원본 그대로 (8MB까지). 넘으면 아래처럼 줄여서
+        if (orig && bytes.size <= MAX) return Triple(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
         if (mime.startsWith("image/") && mime != "image/gif") {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
             var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= 2400) s *= 2
@@ -53,8 +55,8 @@ object Files {
         return Triple(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
     }
 
-    private fun post(ctx: Context, k: String, name: String, mime: String, bytes: ByteArray, text: String, src: String, quiet: Boolean = false): JSONObject {
-        val e = encode(name, mime, bytes) ?: return JSONObject().put("ok", false).put("error", "$name: 8MB가 넘어서 못 보내요")
+    private fun post(ctx: Context, k: String, name: String, mime: String, bytes: ByteArray, text: String, src: String, quiet: Boolean = false, orig: Boolean = false): JSONObject {
+        val e = encode(name, mime, bytes, orig) ?: return JSONObject().put("ok", false).put("error", "$name: 8MB가 넘어서 못 보내요")
         val p = Prefs(ctx)
         val arg = JSONObject().put("name", e.first).put("mime", e.second).put("data", e.third).put("text", text).put("src", src).put("quiet", quiet)
         return Sender.post(p.url, JSONObject().put("rpc", "apiAssist").put("h", p.key).put("k", k).put("args", JSONArray().put("file").put(arg)))
@@ -85,7 +87,7 @@ object Files {
 
     /** 이 앱이 만든 파일(화면 가져오기) 올리기 */
     fun uploadFile(ctx: Context, k: String, f: File, text: String, src: String, quiet: Boolean = false): String {
-        val r = post(ctx, k, f.name, mimeOf(f.name), f.readBytes(), text, src, quiet)
+        val r = post(ctx, k, f.name, mimeOf(f.name), f.readBytes(), text, src, quiet, orig = true)
         return if (r.optBoolean("ok")) "ok:1" else "err:" + r.optString("error")
     }
 
@@ -98,7 +100,7 @@ object Files {
         val mime = ctx.contentResolver.getType(uri) ?: mimeOf(name)
         if (size > 40L * 1024 * 1024) return "err:$name 너무 커요"
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return "err:못 읽었어요"
-        val r = post(ctx, k, name, mime, bytes, text, "공유")
+        val r = post(ctx, k, name, mime, bytes, text, "공유", orig = true)
         return if (r.optBoolean("ok")) "ok:1" else "err:" + r.optString("error")
     }
 }
