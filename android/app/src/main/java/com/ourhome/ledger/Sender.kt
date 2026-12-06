@@ -39,7 +39,7 @@ object Sender {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 15_000
-            readTimeout = 30_000
+            readTimeout = 90_000
             instanceFollowRedirects = false
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }

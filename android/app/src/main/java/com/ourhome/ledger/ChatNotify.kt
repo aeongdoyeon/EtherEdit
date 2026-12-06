@@ -71,6 +71,7 @@ object ChatNotify {
         for (i in 0 until list.length()) if (list.getJSONObject(i).optString("id") == id) return
         list.put(JSONObject().put("id", id).put("t", text).put("at", id.substringAfter(':').toLongOrNull() ?: System.currentTimeMillis()))
         while (list.length() > 8) list.remove(0)
+        AssistWidget.refresh(ctx, text)
         sp.edit().putString("unread", list.toString()).apply()
 
         val icon = Icon.createWithBitmap(avatar())

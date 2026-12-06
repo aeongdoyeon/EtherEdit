@@ -32,6 +32,9 @@ if (cmd0 === 'pair') {   // pair <가계부 /exec 주소> : 도연님이 앱 비
 }
 if (!URL_ || !TOKEN) { console.error('아직 연결 안 됨: node assistant/ledger.mjs pair <가계부 /exec 주소> 를 실행하고 도연님께 앱에서 「연결 허용」을 눌러 달라고 하세요.'); process.exit(2); }
 
+// 첨부 표시: [사진 이름 (image/jpeg 320KB) → file <id>]
+const att = m => m.act && m.act.type === 'file' ? ` [첨부 ${m.act.name} (${m.act.mime}, ${Math.round((m.act.size || 0) / 1024)}KB${m.act.src ? ', ' + m.act.src : ''}) → node assistant/ledger.mjs file ${m.act.id}]` : '';
+const line = x => fmt(x.at) + ' | ' + (x.t || '') + att(x);
 async function api(cmd, ...args) {
   const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: TOKEN, cmd, args }), redirect: 'follow' });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
@@ -90,17 +93,25 @@ const C = {
   async memory() { (await api('memory')).forEach((m, i) => console.log(i + '. ' + m.x + ' (' + m.t + ')')); },
   async remember(a) { console.log('저장, 총 ' + await api('remember', a.join(' '))); },
   async forget(a) { console.log(await api('forget', a.join(' ')) + '개 지움'); },
-  async msgs(a) { (await api('msgs', +(a[0] || 20))).forEach(m => console.log(fmt(m.at) + ' | ' + (m.r === 'u' ? '도연님' : '비서') + ' | ' + m.t.replace(/\n/g, ' / '))); },
+  async msgs(a) { (await api('msgs', +(a[0] || 20))).forEach(m => console.log(fmt(m.at) + ' | ' + (m.r === 'u' ? '도연님' : '비서') + ' | ' + m.t.replace(/\n/g, ' / ') + att(m))); },
   async say(a) {       // say "메시지" [--link url] [--cal-title .. --cal-start "YYYY-MM-DD HH:mm" --cal-end .. --cal-location ..]
     const link = opt(a, 'link') || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
-    const act = ct && cs ? { type: 'calendar_add', title: ct, start: cs, end: ce || '', location: cl || '' } : null;
-    await api('say', a.join(' '), link, act); console.log('보냈어요' + (act ? ' (폰이 캘린더에 넣어요)' : ''));
+    const need = opt(a, 'need'), n = +(opt(a, 'n') || 1);
+    const act = ct && cs ? { type: 'calendar_add', title: ct, start: cs, end: ce || '', location: cl || '' }
+      : need ? { type: 'upload_recent', kind: need, n: Math.min(Math.max(n, 1), 5) } : null;
+    await api('say', a.join(' '), link, act); console.log('보냈어요' + (act ? act.type === 'calendar_add' ? ' (폰이 캘린더에 넣어요)' : ' (폰이 최근 파일을 올려요 — wait로 받기)' : ''));
   },
-  async inbox() { const m = await api('inbox'); console.log(m.map(x => fmt(x.at) + ' | ' + x.t).join('\n') || '없음'); },
+  async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
+  async file(a) {      // file <id> : 도연님이 보낸 사진·파일을 받아 저장하고 경로 출력 (사진·PDF는 Read로 보면 됨)
+    const f = await api('file', a[0]); if (!f) return console.log('없는 파일');
+    const dir = path.join(os.tmpdir(), 'ledger-files'); fs.mkdirSync(dir, { recursive: true });
+    const out = path.join(dir, a[0] + '-' + f.name.replace(/[\/\\:]/g, '_')); fs.writeFileSync(out, Buffer.from(f.data, 'base64'));
+    console.log(out + '  (' + f.mime + ', ' + Math.round(fs.statSync(out).size / 1024) + 'KB)');
+  },
   async wait(a) {      // wait [분=110] : 도연님이 앱 비서 탭에 말을 쓰면 출력하고 끝남 (10초마다 확인)
     const until = Date.now() + (+(a[0] || 110)) * 60000;
     while (Date.now() < until) {
-      try { const m = await api('inbox'); if (m.length) { console.log('새 말:\n' + m.map(x => fmt(x.at) + ' | ' + x.t).join('\n')); return; } } catch (e) { console.error('확인 실패: ' + e.message); }
+      try { const m = await api('inbox'); if (m.length) { console.log('새 말:\n' + m.map(line).join('\n')); return; } } catch (e) { console.error('확인 실패: ' + e.message); }
       await new Promise(r => setTimeout(r, 10000));
     }
     console.log('시간 끝 (새 말 없음) — 다시 wait 하세요');
@@ -115,7 +126,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | inbox | wait [분] | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | phone [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

@@ -32,6 +32,12 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                     val m = arr.getJSONObject(i)
                     if (m.optString("r") == "a" && m.optLong("at") > since) {
                         got = true
+                        // 비서가 최근 스크린샷·다운로드를 달라고 하면 (앱이 닫혀 있어도) 올리고 계속 기다림
+                        val act = m.optJSONObject("act")
+                        if (act != null && act.optString("type") == "upload_recent" && !DashboardActivity.visible) {
+                            val r = Files.uploadRecent(applicationContext, k, act.optString("kind"), act.optInt("n", 1), m.optLong("at").toString())
+                            if (r.startsWith("ok")) return Result.success()   // uploadRecent가 새 ReplyWorker를 시작함
+                        }
                         if (!DashboardActivity.visible) {
                             val id = "chat:" + m.optLong("at")
                             prefs.seenAlerts = (prefs.seenAlerts + id).takeLast(300)

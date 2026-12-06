@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- 비서: 「방금 다운받은 것·스크린샷 보고 정리해 줘」 (본인이 설정에서 직접 허용) -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- 폰 사용 패턴 (본인이 설정에서 직접 허용해야 동작) -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -38,6 +41,30 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 비서에게 바로 보내기: 홈 위젯 · 다른 앱에서 「공유 → 비서에게」 -->
+        <activity
+            android:name=".QuickAskActivity"
+            android:exported="true"
+            android:label="비서에게"
+            android:theme="@style/SheetTheme"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".quickask"
+            android:windowSoftInputMode="adjustResize|stateVisible">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <receiver android:name=".AssistWidget" android:exported="true" android:label="비서">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_assist" />
+        </receiver>
 
         <!-- 문자·알림 수집 설정 (가계부 ⚙ 설정 → 「폰 문자·알림 수집 설정」) -->
         <activity

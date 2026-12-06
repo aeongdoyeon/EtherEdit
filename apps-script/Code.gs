@@ -1295,9 +1295,18 @@ function apiAssist(key, kind, arg) {
     case 'msgs': return readAssistMsgs_(Math.min(Number(arg) || 60, 200));
     case 'pair_ok': {
       var pr = null; try { pr = JSON.parse(pp.getProperty('ASSIST_PAIR') || 'null'); } catch (e) {}
-      if (!pr || pr.ok || Date.now() - pr.at > 30 * 60000) throw new Error('연결 요청이 만료됐어요');
+      if (!pr || pr.ok || Date.now() - pr.at > 7 * 864e5) throw new Error('연결 요청이 만료됐어요');
       pr.ok = true; pp.setProperty('ASSIST_PAIR', JSON.stringify(pr)); return true;
     }
+    case 'file': {   // 비서에게 사진·파일 보내기: { name, mime, data(base64), text }
+      var f = arg || {}, data = String(f.data || '');
+      if (!data || data.length > 11500000) throw new Error('파일이 너무 커요 (8MB까지)');
+      var id = saveAssistFile_(String(f.name || 'file').slice(0, 120), String(f.mime || 'application/octet-stream'), data);
+      var meta = { type: 'file', id: id, name: String(f.name || 'file').slice(0, 120), mime: String(f.mime || ''), size: Math.round(data.length * 3 / 4), src: String(f.src || '') };
+      assistSheet_().appendRow([new Date(), String(f.text || '').slice(0, 2000), '', 'u', JSON.stringify(meta)]);
+      pp.setProperty('ASSIST_PENDING', String(Date.now())); return meta;
+    }
+    case 'fileget': return readAssistFile_(String(arg || ''));
     case 'ask': {
       var text = String(arg || '').trim().slice(0, 2000); if (!text) return false;
       assistSheet_().appendRow([new Date(), text, '', 'u', '']);
@@ -1343,6 +1352,26 @@ function readAssistMsgs_(n) {
     return { at: new Date(r[0]).getTime(), t: String(r[1]), link: String(r[2] || ''), r: r[3] === 'u' ? 'u' : 'a', act: act };
   });
 }
+/* 비서에게 보낸 사진·파일: 숨긴 시트 「비서파일」 (id, 일시, 이름, 종류, base64 조각...) — 드라이브 권한 없이 */
+var SHEET_AFILE = '비서파일', AFILE_CHUNK = 45000;
+function saveAssistFile_(name, mime, data) {
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_AFILE);
+  if (!sh) { sh = ss.insertSheet(SHEET_AFILE); sh.hideSheet(); }
+  var id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), parts = [];
+  for (var i = 0; i < data.length; i += AFILE_CHUNK) parts.push(data.slice(i, i + AFILE_CHUNK));
+  if (sh.getMaxColumns() < 4 + parts.length) sh.insertColumnsAfter(sh.getMaxColumns(), 4 + parts.length - sh.getMaxColumns());
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { sh.getRange(sh.getLastRow() + 1, 1, 1, 4 + parts.length).setValues([[id, new Date(), name, mime].concat(parts)]); } finally { lock.releaseLock(); }
+  // 오래된 것 정리: 60개 넘으면 앞에서부터 지움 (시트가 무거워지지 않게)
+  if (sh.getLastRow() > 60) sh.deleteRows(1, sh.getLastRow() - 60);
+  return id;
+}
+function readAssistFile_(id) {
+  var sh = ss_().getSheetByName(SHEET_AFILE); if (!sh || !id || sh.getLastRow() < 1) return null;
+  var f = sh.getRange(1, 1, sh.getLastRow(), 1).createTextFinder(id).matchEntireCell(true).findNext(); if (!f) return null;
+  var r = f.getRow(), row = sh.getRange(r, 1, 1, sh.getLastColumn()).getValues()[0];
+  return { id: id, name: String(row[2]), mime: String(row[3]), data: row.slice(4).join('') };
+}
 /* 딸깍 연결: 비서 세션이 요청 → 도연님이 앱에서 「연결 허용」 → 세션이 토큰을 한 번 받아 감 */
 function pairPending_() {
   try { var p = JSON.parse(props_().getProperty('ASSIST_PAIR') || 'null'); } catch (e) { return null; }
@@ -1371,6 +1400,7 @@ function assistCmd_(b) {
       case 'phone': case 'activity': case 'usage': case 'memory': case 'remember': case 'forget': case 'msgs':
         return { ok: true, result: apiAssist(k, b.cmd, a[0]) };
       case 'calendar': return { ok: true, result: JSON.parse(props_().getProperty('ASSIST_CAL') || 'null') };
+      case 'file': return { ok: true, result: readAssistFile_(String(a[0] || '')) };
       case 'update': return { ok: true, result: apiUpdate(k, String(a[0]), a[1] || {}) };
       case 'add': return { ok: true, result: apiAdd(k, a[0] || {}) };
       case 'say': {

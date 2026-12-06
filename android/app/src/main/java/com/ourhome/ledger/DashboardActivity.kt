@@ -78,8 +78,12 @@ class DashboardActivity : Activity() {
                 fileCb?.onReceiveValue(null)
                 fileCb = cb
                 return try {
-                    val pick = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
-                    startActivityForResult(Intent.createChooser(pick, "사진 고르기"), REQ_FILE); true
+                    val types = params.acceptTypes.filter { it.isNotBlank() }
+                    val pick = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(if (types.size == 1) types[0] else "*/*")
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                    if (types.size > 1) pick.putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+                    startActivityForResult(Intent.createChooser(pick, if (types.all { it.startsWith("image/") } && types.isNotEmpty()) "사진 고르기" else "파일 고르기"), REQ_FILE); true
                 } catch (_: Exception) { fileCb = null; false }
             }
         }
@@ -111,8 +115,9 @@ class DashboardActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQ_FILE) {
-            val uri = if (resultCode == RESULT_OK) data?.data else null
-            fileCb?.onReceiveValue(if (uri != null) arrayOf(uri) else null); fileCb = null
+            val uris = mutableListOf<Uri>()
+            if (resultCode == RESULT_OK) { data?.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) }; if (uris.isEmpty()) data?.data?.let { uris.add(it) } }
+            fileCb?.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null); fileCb = null
             return
         }
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
@@ -227,7 +232,28 @@ class DashboardActivity : Activity() {
         fun chatRead() = ChatNotify.read(this@DashboardActivity)
 
         @JavascriptInterface
-        fun waitReply(k: String) = ReplyWorker.start(this@DashboardActivity, k)
+        fun waitReply(k: String) { prefs.viewKey = k; ReplyWorker.start(this@DashboardActivity, k) }
+
+        @JavascriptInterface
+        fun setViewKey(k: String) { prefs.viewKey = k; AssistWidget.refresh(this@DashboardActivity) }
+
+        /** 비서가 「최근 스크린샷/다운로드 보여 주세요」 하면 → 올리고 결과를 화면에 알림 */
+        @JavascriptInterface
+        fun uploadRecent(k: String, kind: String, n: Int, actId: String) {
+            Thread {
+                val r = try { Files.uploadRecent(this@DashboardActivity, k, kind, n, actId) } catch (e: Exception) { "err:" + e.message }
+                runOnUiThread { web.evaluateJavascript("window.__uploaded && __uploaded(" + JSONObject.quote(r) + "," + JSONObject.quote(kind) + ")", null) }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun filesAllowed(): Boolean = Files.allowed()
+
+        @JavascriptInterface
+        fun openFilesPerm() = runOnUiThread {
+            try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) }
+            catch (_: Exception) { try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (_: Exception) {} }
+        }
 
         @JavascriptInterface
         fun openUrl(url: String) = runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {} }

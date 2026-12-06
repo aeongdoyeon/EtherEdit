@@ -17,6 +17,10 @@ class Prefs(context: Context) {
     var key: String
         get() = sp.getString("key", "") ?: ""
         set(v) = sp.edit().putString("key", v.trim()).apply()
+    /** 「나」 보기 키 (위젯·공유하기로 비서에게 보낼 때) */
+    var viewKey: String
+        get() = sp.getString("viewKey", "") ?: ""
+        set(v) = sp.edit().putString("viewKey", v).apply()
     var who: String
         get() = sp.getString("who", "나") ?: "나"
         set(v) = sp.edit().putString("who", v).apply()
