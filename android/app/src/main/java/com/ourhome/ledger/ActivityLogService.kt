@@ -183,14 +183,18 @@ class ActivityLogService : AccessibilityService() {
             return "ok"
         }
         fun norm(s: String) = s.replace(Regex("[\\s\\d()\\[\\]·,.]"), "").lowercase()
-        /** 이름 비슷한 정도 (0~1): 같은 글자가 순서대로 얼마나 겹치나 */
+        /**
+         * 방 이름이 찾는 이름과 얼마나 맞나 (0~1). a = 화면의 방 이름, b = 찾는 이름.
+         * 「스튜디오 잘앤제니뜨 관리팀(월화휴무)」처럼 앞뒤에 다른 말이 붙어도 찾는 이름이 들어 있으면 맞음.
+         */
         fun sim(a: String, b: String): Double {
             if (a.isEmpty() || b.isEmpty()) return 0.0
             if (a == b) return 1.0
-            if (a.startsWith(b) && b.length >= 2) return 0.95
+            if (b.length >= 2 && a.contains(b)) return 0.9 + 0.1 * b.length / a.length
             val dp = Array(a.length + 1) { IntArray(b.length + 1) }
             for (i in 1..a.length) for (j in 1..b.length) dp[i][j] = if (a[i - 1] == b[j - 1]) dp[i - 1][j - 1] + 1 else maxOf(dp[i - 1][j], dp[i][j - 1])
-            return dp[a.length][b.length].toDouble() / maxOf(a.length, b.length)
+            // 찾는 이름의 글자가 순서대로 얼마나 들어 있나 (오타 한두 글자는 봐줌)
+            return dp[a.length][b.length].toDouble() / b.length * 0.85
         }
         /** 접근성 서비스가 켜져 있으면 그 이름으로 화면을 띄움 (다른 앱을 쓰는 중에도 뜸) */
         fun show(i: Intent): Boolean = live?.let { s -> try { s.startActivity(i); true } catch (_: Exception) { false } } ?: false
