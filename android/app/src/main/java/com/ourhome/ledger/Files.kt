@@ -91,6 +91,10 @@ object Files {
         return if (r.optBoolean("ok")) "ok:1" else "err:" + r.optString("error")
     }
 
+    /** 올리고 파일 id 돌려받기 (폰 화면 사진용). 실패하면 "" */
+    fun uploadFileId(ctx: Context, k: String, f: File, src: String): String =
+        try { post(ctx, k, f.name, mimeOf(f.name), f.readBytes(), "", src, true, orig = true).optJSONObject("result")?.optString("id").orEmpty() } catch (_: Exception) { "" }
+
     /** 고른 파일(content://) 올리기 — 공유하기·위젯·파일 고르기 */
     fun uploadUri(ctx: Context, k: String, uri: Uri, text: String): String {
         var name = "file"; var size = -1L

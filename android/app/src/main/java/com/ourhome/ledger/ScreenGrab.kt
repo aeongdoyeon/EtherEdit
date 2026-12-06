@@ -74,7 +74,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
                 if (r2 == null || r2.packageName?.toString() != pkg) { finish(); return@saveNext }
                 val list = scrollable(r2)
                 if (list == null || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) { finish(); return@saveNext }
-                ui.postDelayed({ step(i + 1, max) }, 750)
+                ui.postDelayed({ step(i + 1, max) }, 550)
             }
         }
     }
@@ -98,9 +98,9 @@ class ScreenGrab(private val svc: AccessibilityService) {
             if (btn != null) clickable(btn)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             ui.postDelayed({
                 svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                ui.postDelayed({ saveNext(next) }, 700)
-            }, if (btn != null) 900 else 100)
-        }, 1300)
+                ui.postDelayed({ saveNext(next) }, 500)
+            }, if (btn != null) 700 else 100)
+        }, 1000)
     }
 
     private fun sig(root: AccessibilityNodeInfo) = texts(root).take(40).hashCode()

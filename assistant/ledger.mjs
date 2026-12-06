@@ -98,7 +98,8 @@ const C = {
     const link = opt(a, 'link') || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
     const gr = opt(a, 'grab-room');
     if (gr) {   // 폰이 카톡을 열어 그 방 대화·사진을 가져와 보내 줌 → wait로 받기
-      await api('say', a.join(' '), link, { type: 'grab_room', room: gr, then: opt(a, 'then') || '정리해 주세요' });
+      const then = opt(a, 'then') || '정리해 주세요';
+      await api('say', a.join(' '), link, { type: 'grab_room', room: gr, then });
       return console.log(`보냈어요 (폰이 카톡 「${gr}」 방을 가져와요 — wait로 받기)`);
     }
     const need = opt(a, 'need'), n = +(opt(a, 'n') || 1), st = opt(a, 'share-text'), sf = opt(a, 'share-files'), sto = opt(a, 'share-to');
@@ -116,8 +117,24 @@ const C = {
   async phone(a) {
     if (!a.length || /^\d+$/.test(a[0])) return C.apps(a);   // phone 7 = 예전 사용 시간 명령
     const op = a.shift(); const act = { type: 'phone', op };
+    if (op === 'run') {   // phone run "open com.kakao.talk; tap 채팅; find 잘앤제니뜨; grab 령기오빠한테 보내 줘" — 폰이 혼자 쭉 진행
+      const shot = a.includes('--shot'); const plan = a.filter(x => x !== '--shot').join(' ');
+      act.steps = plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
+        const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
+        if (v === 'open') return { op: 'open', app: rest };
+        if (v === 'tap') { const m = rest.match(/^(\d+)\s*,\s*(\d+)$/); if (m) return { op: 'tap', x: +m[1], y: +m[2] }; const k = rest.match(/^#(\d+)$/); return k ? { op: 'tap', n: +k[1] } : { op: 'tap', text: rest }; }
+        if (v === 'find' || v === 'type') return { op: v, text: rest };
+        if (v === 'scroll') return { op: 'scroll', dir: rest || 'down' };
+        if (v === 'grab') return { op: 'grab', then: rest || '정리해 주세요' };
+        if (v === 'wait') return { op: 'wait', ms: +rest || 1000 };
+        return { op: v };
+      });
+      if (shot) act.shot = true;
+      await api('say', '', '', act); return console.log(`폰에 ${act.steps.length}단계를 시켰어요 — 끝나거나 막히면 「[폰 화면]」이 와요 (wait)`);
+    }
     for (const k of ['app', 'text', 'dir', 'then', 'note']) { const v = opt(a, k); if (v != null) act[k] = v; }
-    const n = opt(a, 'n'); if (n != null) act.n = +n;
+    for (const k of ['n', 'x', 'y']) { const v = opt(a, k); if (v != null) act[k] = +v; }
+    if (a.includes('--shot')) act.shot = true;
     await api('say', '', '', act); console.log(`폰에 시켰어요 (${op}) — wait로 바뀐 화면 받기`);
   },
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
@@ -159,7 +176,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

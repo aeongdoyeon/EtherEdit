@@ -137,7 +137,9 @@ class DashboardActivity : Activity() {
         if (code == 8 && res.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) Bridge().wakeSet(true)
     }
 
-    override fun onPause() { super.onPause(); visible = false }
+    private var pausedAt = 0L
+    @Volatile private var fresh = false
+    override fun onPause() { super.onPause(); visible = false; pausedAt = System.currentTimeMillis() }
 
     override fun onResume() {
         super.onResume()
@@ -152,7 +154,12 @@ class DashboardActivity : Activity() {
             if (::web.isInitialized) web.evaluateJavascript("window.__usageGranted && window.__usageGranted()", null)
         }
         // 다른 앱 갔다 돌아오면 새 화면이 있는지 다시 확인
-        if (::web.isInitialized && shownUi != null) io.execute { refreshUi() }
+        if (::web.isInitialized && shownUi != null) {
+            val away = pausedAt > 0 && System.currentTimeMillis() - pausedAt > 30 * 60_000
+            // 오래 쉬었다 왔으면, 저장해 둔 새 화면이 있을 때 그걸로 (한 번만 로딩)
+            if (away && uiFile.exists()) { val h = uiFile.readText(); if (h != shownUi) show(h) }
+            fresh = false; io.execute { refreshUi() }
+        }
     }
 
     private fun show(html: String) {
@@ -176,7 +183,8 @@ class DashboardActivity : Activity() {
             val html = o.getString("html")
             if (html == shownUi) return
             uiFile.writeText(html)
-            runOnUiThread { show(html) }
+            // 쓰는 중에 새 화면으로 갈아끼우면 로딩이 자꾸 떠서: 저장만 해 두고, 처음 열 때나 오래(30분+) 쉬었다 올 때 바꿈
+            if (shownUi == null || fresh) runOnUiThread { show(html) }
         } catch (_: Exception) { /* 인터넷이 없으면 저장된 화면 그대로 */ }
     }
 

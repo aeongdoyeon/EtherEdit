@@ -98,8 +98,9 @@ class ActivityLogService : AccessibilityService() {
     override fun onInterrupt() {}
 
     /** 누른 동안만 모든 앱 화면을 읽을 수 있게 잠깐 풀었다가, 끝나면 원래대로 */
-    private fun unlock() { grabbing = true; serviceInfo = serviceInfo.apply { packageNames = null } }
-    private fun relock() { grabbing = false; val apps = AppLog.apps(this); serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray() } }
+    // 다루는 동안만: 모든 앱 + 화면의 모든 칸(접근성에 '중요하지 않다'고 표시된 칸까지) 읽기
+    private fun unlock() { grabbing = true; serviceInfo = serviceInfo.apply { packageNames = null; flags = flags or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS } }
+    private fun relock() { grabbing = false; val apps = AppLog.apps(this); serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray(); flags = flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv() } }
     private fun runGrab(auto: String?) { unlock(); grab?.start({ relock() }, auto) }
 
     // 비서가 폰을 다룰 때 (PhoneAgent)

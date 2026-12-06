@@ -73,8 +73,11 @@ class VoiceActivity : Activity() {
         }
         WakeService.send(this, "pause")
 
-        // 지금 쓰던 앱 위에 아래쪽 패널로 뜸 (뒤 화면이 그대로 보임)
-        val root = FrameLayout(this).apply { setBackgroundColor(0x40000000); setOnClickListener { } }
+        // 지금 쓰던 앱 위에 아래쪽 패널로만 뜸. 패널 밖은 뒤의 앱을 그대로 만지고 쓸 수 있음 (대화는 계속)
+        window.setLayout(MATCH_PARENT, WRAP_CONTENT); window.setGravity(Gravity.BOTTOM)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+        val root = FrameLayout(this).apply { setBackgroundColor(0) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(22), dp(24), dp(20))
             background = GradientDrawable().apply { setColor(0xF2151519.toInt()); cornerRadii = floatArrayOf(dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), 0f, 0f, 0f, 0f) } }
         root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
@@ -147,10 +150,13 @@ class VoiceActivity : Activity() {
             override fun onPartialResults(r: Bundle?) { r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard.text = it } }
             override fun onEvent(t: Int, p: Bundle?) {}
             override fun onResults(r: Bundle?) {
-                val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                val all = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
+                val t = all.firstOrNull().orEmpty()
                 if (t.isEmpty()) { listen(); return }
                 silent = 0; heard.text = t; lastMove = System.currentTimeMillis()
-                if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t)
+                // 잘못 알아들었을 수 있으니 다른 후보도 같이 보냄 → 비서가 뜻으로 판단
+                val alt = all.drop(1).distinct().take(2)
+                if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t + if (alt.isNotEmpty()) " (다른 후보: ${alt.joinToString(" / ")})" else "")
             }
         })
         // 호출어 듣던 마이크가 풀릴 때까지 잠깐 기다렸다가 시작
@@ -184,6 +190,9 @@ class VoiceActivity : Activity() {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        // 자주 나오는 이름(카톡 방·사람)을 잘 알아듣게 (안드로이드 13+)
+        if (android.os.Build.VERSION.SDK_INT >= 33) i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(PhoneAgent.words(this)))
         try { sr?.cancel(); sr?.startListening(i) } catch (_: Exception) {}
     }
 

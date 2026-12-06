@@ -307,6 +307,7 @@ body.chatmode { background: var(--chat-bg); }
 .av.sm { width: 32px; height: 32px; border-radius: 12px; }
 .chat { display: flex; flex-direction: column; padding: 8px 12px 168px; }
 .cday { align-self: center; margin: 14px 0 6px; padding: 4px 12px; border-radius: 999px; font-size: 12px; color: var(--text-2); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.cvoice { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-2); margin: 0 4px 3px 0; align-self: flex-end; }
 .csys { display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 12px; color: var(--text-2); margin: 6px 0; }
 .crow { display: flex; gap: 8px; align-items: flex-end; margin-top: 2px; }
 .crow.first { margin-top: 10px; }
@@ -2279,16 +2280,33 @@ function chatListHtml(msgs) {
     var me = m.r === 'u';
     // 비서가 폰을 다룬 기록은 한 줄로 작게
     if (isPhoneMsg(m)) { out += '<div class="csys">' + ic('spark', 13) + esc(phoneLine(m)) + '</div>'; return; }
+    // 음성으로 한 말: 「[음성]」 글자 대신 마이크 표시, 인식 후보는 숨김
+    var voice = me && /^\[음성\]\s*/.test(m.t || '');
+    if (voice) m = Object.assign({}, m, { t: m.t.replace(/^\[음성\]\s*/, '').replace(/\s*\(다른 후보: [^)]*\)\s*$/, '') });
     out += '<div class="crow ' + (me ? 'me' : 'ai') + (first ? ' first' : '') + (last ? ' last' : '') + '">' +
       (me ? '' : '<div class="cavs">' + (first ? AV(true) : '') + '</div>') +
-      '<div class="ccol">' + (!me && first ? '<div class="cwho">비서</div>' : '') + bubbleHtml(m) + (last ? '<div class="cmeta">' + hhmm(d) + '</div>' : '') + '</div></div>';
+      '<div class="ccol">' + (!me && first ? '<div class="cwho">비서</div>' : '') + (voice ? '<div class="cvoice">' + ic('mic', 12) + '음성</div>' : '') + bubbleHtml(m) + (last ? '<div class="cmeta">' + hhmm(d) + '</div>' : '') + '</div></div>';
   });
   return out;
 }
-function isPhoneMsg(m) { return (m.r === 'u' && /^\[폰 화면\]/.test(m.t || '')) || (m.r === 'a' && m.act && m.act.type === 'phone'); }
+// 비서·폰이 주고받은 기계 메시지(폰 화면 보고, 폰 조작 지시, 화면 사진)는 말풍선 대신 가운데 회색 한 줄
+function isPhoneMsg(m) {
+  return (m.r === 'u' && /^\[폰 화면\]/.test(m.t || '')) || (m.r === 'a' && m.act && m.act.type === 'phone' && !String(m.t || '').trim()) ||
+    (m.r === 'u' && m.act && m.act.type === 'file' && m.act.src === '폰 화면') || (m.r === 'a' && !String(m.t || '').trim() && !m.act);
+}
 function phoneLine(m) {
-  if (m.r === 'u') { var l = (m.t || '').replace(/^\[폰 화면\]\s*/, '').split('\n'); return '폰 화면 확인 · ' + l[0].slice(0, 60); }
-  var a = m.act, op = { open: '앱 열기', tap: '누르기', scroll: '넘기기', back: '뒤로', home: '홈', type: '입력', grab: '대화 가져오기', screen: '화면 보기' }[a.op] || a.op;
+  if (m.r === 'a' && !m.act) return '비서';
+  if (m.act && m.act.type === 'file') return '폰 화면 사진을 비서에게 보여 줌';
+  if (m.r === 'u') {
+    var t = (m.t || '').replace(/^\[폰 화면\]\s*/, '');
+    if (/멈추기/.test(t)) return '폰 조작을 멈췄어요';
+    if (/접근성이 꺼져/.test(t)) return '폰 조작 못 함 · 「화면 가져오기 버튼」 권한이 꺼져 있어요';
+    var stop = /^\((\d+)단계 「([^」]*)」에서 멈춤/.exec(t);
+    return stop ? '폰 조작 중 막힘 · ' + stop[2] + ' · 비서가 화면을 보고 다시 정하는 중' : '폰 화면을 비서에게 보여 줌 · ' + t.split('\n')[0].replace(/\s*\([a-z0-9_.]+\)$/, '').slice(0, 40);
+  }
+  var a = m.act;
+  if (a && a.op === 'run') return '비서가 폰 조작 · ' + (m.act.steps || []).map(function (s) { return s.op === 'find' || s.op === 'tap' ? (s.text || '') : ''; }).filter(Boolean).join(' → ').slice(0, 60);
+  var op = { open: '앱 열기', tap: '누르기', scroll: '넘기기', back: '뒤로', home: '홈', type: '입력', grab: '대화 가져오기', screen: '화면 보기' }[a.op] || a.op;
   return '비서가 폰 조작 · ' + op + (a.note ? ' · ' + a.note : a.text ? ' · ' + a.text : '');
 }
 function waiting() { var m = Chat.msgs || []; return m.length && m[m.length - 1].r === 'u'; }
@@ -2414,7 +2432,9 @@ function openChatPlus() {
 }
 async function chatFetch() {
   Chat.loading = true;
-  try { var m = await call('apiAssist', 'msgs', 80); var changed = JSON.stringify(m) !== JSON.stringify(Chat.msgs); Chat.msgs = m || []; runActs(Chat.msgs); if (changed) chatDraw(); } catch (e) { if (Chat.msgs == null) { Chat.msgs = []; chatDraw(); } }
+  // 지난 대화를 먼저 바로 보여 주고(이 폰에만 저장), 새 대화는 뒤에서 받아 바꿈 → 「불러오는 중」 안 보이게
+  if (Chat.msgs == null) { var cm = lsGet('chat.cache', null); if (cm && cm.length) { Chat.msgs = cm; chatDraw(); } }
+  try { var m = await call('apiAssist', 'msgs', 80); var changed = JSON.stringify(m) !== JSON.stringify(Chat.msgs); Chat.msgs = m || []; runActs(Chat.msgs); if (changed) { chatDraw(); lsSet('chat.cache', Chat.msgs.slice(-80)); } } catch (e) { if (Chat.msgs == null) { Chat.msgs = []; chatDraw(); } }
   Chat.loading = false;
   clearTimeout(Chat.timer);
   if (S.tab === 'chat' && !document.hidden) Chat.timer = setTimeout(chatFetch, waiting() ? 4000 : 30000);

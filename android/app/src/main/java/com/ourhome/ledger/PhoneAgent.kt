@@ -51,45 +51,92 @@ object PhoneAgent {
         return "ok"
     }
 
+    /**
+     * 빠르게: 비서가 여러 단계를 한 번에 보내면(op=run, steps=[...]) 폰이 혼자 쭉 진행하고,
+     * 끝나거나 막혔을 때만 화면을 보고함 → 비서와 주고받는 횟수가 1~2번으로 줄어듦.
+     */
     private fun run(s: ActivityLogService, a: JSONObject) {
-        val op = a.optString("op")
-        val say = a.optString("note").ifEmpty { when (op) { "open" -> "앱 여는 중"; "tap" -> "누르는 중"; "scroll" -> "넘기는 중"; "back" -> "뒤로"; "type" -> "입력하는 중"; "grab" -> "대화 가져오는 중"; else -> "화면 보는 중" } }
-        showPill(s, "비서가 폰을 다루는 중 · $say")
+        val steps = if (a.optString("op") == "run") a.optJSONArray("steps") ?: JSONArray() else JSONArray().put(a)
         s.unlockAll()
-        var result = ""
+        exec(s, steps, 0, a.optBoolean("shot"), 0)
+    }
+
+    private fun label(st: JSONObject): String = st.optString("note").ifEmpty {
+        when (st.optString("op")) { "open" -> "앱 여는 중"; "tap" -> "「${st.optString("text")}」 누르는 중".replace("「」 ", ""); "find" -> "「${st.optString("text")}」 찾는 중"
+            "scroll" -> "넘기는 중"; "back" -> "뒤로"; "type" -> "입력하는 중"; "grab" -> "대화 가져오는 중"; else -> "화면 보는 중" } }
+
+    private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int) {
+        if (stopped()) return
+        if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, "", shotFlag) }, 500); return }
+        val st = steps.getJSONObject(i); val op = st.optString("op")
+        showPill(s, "비서가 폰을 다루는 중 · " + (if (steps.length() > 1) "${i + 1}/${steps.length()} · " else "") + label(st))
+        val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0) }, d) }
+        val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", true) }, 300) }
         try {
             when (op) {
+                "grab" -> { hidePill(); val v = voice || st.optBoolean("voice"); voice = false; s.grabFor(st.optString("then", "정리해 주세요"), v); return }
+                "wait" -> { next(st.optLong("ms", 1000)); return }
+                "find" -> { find(s, st.optString("text"), 0) { err -> if (err.isEmpty()) next(900) else fail(err) }; return }
                 "open" -> {
-                    val pkg = a.optString("app")
-                    val li = s.packageManager.getLaunchIntentForPackage(pkg)
-                    if (li == null) result = "앱을 못 찾았어요: $pkg" else s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    val li = s.packageManager.getLaunchIntentForPackage(st.optString("app"))
+                    if (li == null) { fail("앱을 못 찾았어요: ${st.optString("app")}"); return }
+                    s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); next(1500); return
                 }
-                "tap" -> result = tap(s, a)
+                "tap" -> {
+                    val r = tap(s, st)
+                    // 화면이 아직 안 떴을 수 있으니 잠깐씩 세 번 더 찾아봄
+                    if (r == NOT_FOUND && retry < 3) { ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1) }, 600); return }
+                    if (r.isNotEmpty()) { fail(r); return }
+                    next(900); return
+                }
                 "scroll" -> {
                     val list = biggestScrollable(s.rootInActiveWindow)
-                    val act = if (a.optString("dir", "down") == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                    if (list == null || !list.performAction(act)) result = "더 넘길 수 없어요"
+                    val act = if (st.optString("dir", "down") == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                    if (list == null || !list.performAction(act)) { fail("더 넘길 수 없어요"); return }
+                    next(600); return
                 }
-                "back" -> s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                "home" -> s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                "back" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); next(700); return }
+                "home" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); next(700); return }
                 "type" -> {
                     val f = s.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findEditable(s.rootInActiveWindow)
-                    if (f == null) result = "글 넣을 칸이 없어요"
-                    else f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, a.optString("text")) })
+                    if (f == null) { fail("글 넣을 칸이 없어요"); return }
+                    f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, st.optString("text")) })
+                    next(700); return
                 }
-                "grab" -> { hidePill(); val v = voice || a.optBoolean("voice"); voice = false; s.grabFor(a.optString("then", "정리해 주세요"), v); return }
-                "screen" -> {}
-                else -> result = "모르는 동작: $op"
+                "screen" -> { next(0); return }
+                else -> { fail("모르는 동작: $op"); return }
             }
-        } catch (e: Exception) { result = "실패: ${e.message}" }
-        // 화면이 바뀔 시간을 주고 새 화면을 보고
-        ui.postDelayed({
-            if (System.currentTimeMillis() - stoppedAt < 120_000) return@postDelayed
-            val txt = screen(s)
-            Thread { report(s, "[폰 화면] " + (if (result.isNotEmpty()) "($result) " else "") + txt) }.start()
-            showPill(s, "비서가 화면을 보고 다음을 정하는 중")
-            ui.removeCallbacks(autoHide); ui.postDelayed(autoHide, 45_000)
-        }, if (op == "open") 2200 else 1300)
+        } catch (e: Exception) { fail("실패: ${e.message}") }
+    }
+
+    /** 글자가 보일 때까지 목록을 넘기며 찾아서 누름 (최대 12번 넘김) */
+    private fun find(s: ActivityLogService, text: String, n: Int, done: (String) -> Unit) {
+        if (stopped()) return
+        val root = s.rootInActiveWindow ?: run { ui.postDelayed({ find(s, text, n + 1, done) }, 500); return }
+        if (pick(root, text) != null) { val r = tap(s, JSONObject().put("text", text)); done(r); return }
+        if (n >= 12) { done("「$text」이(가) 화면에 안 보여요"); return }
+        val list = biggestScrollable(root)
+        if (n > 0 && (list == null || !list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))) { done("「$text」을(를) 끝까지 넘겨도 못 찾았어요"); return }
+        ui.postDelayed({ find(s, text, n + 1, done) }, if (n == 0) 400 else 550)
+    }
+
+    /** 화면을 글(+필요하면 사진)로 비서에게 보고 */
+    private fun sendScreen(s: ActivityLogService, head0: String, shotFlag: Boolean) {
+        if (stopped()) return
+        val txt = screen(s)
+        val head = "[폰 화면] $head0"
+        // 글로 잡히는 게 적으면(카톡 목록처럼) 화면 사진도 같이 보냄 → 비서가 사진을 보고 좌표로 누름
+        if (android.os.Build.VERSION.SDK_INT >= 30 && (shotFlag || last.size < 15)) {
+            hidePill()
+            ui.postDelayed({ shot(s) { f ->
+                showPill(s, "비서가 화면을 보고 다음을 정하는 중")
+                Thread {
+                    val id = if (f != null) Files.uploadFileId(s, Prefs(s).viewKey, f, "폰 화면") else ""
+                    report(s, head + txt + if (id.isNotEmpty()) "\n[화면 사진: file $id — 글 목록에 없는 건 사진을 보고 tap --x --y (0~1000 비율)로]" else "")
+                }.start()
+            } }, 250)
+        } else { showPill(s, "비서가 화면을 보고 다음을 정하는 중"); Thread { report(s, head + txt) }.start() }
+        ui.removeCallbacks(autoHide); ui.postDelayed(autoHide, 45_000)
     }
 
     private val autoHide = Runnable { ActivityLogService.live()?.let { hidePill(); it.relockAll() } }
@@ -97,11 +144,18 @@ object PhoneAgent {
     /** 번호(지난 화면의 n번) 또는 글자로 누르기 */
     private fun tap(s: ActivityLogService, a: JSONObject): String {
         val root = s.rootInActiveWindow ?: return "화면을 못 읽었어요"
+        // 화면 사진을 보고 좌표로 누르기 (0~1000 비율)
+        if (a.has("x") && a.has("y")) {
+            val dm = s.resources.displayMetrics
+            val px = a.optDouble("x") / 1000 * dm.widthPixels; val py = a.optDouble("y") / 1000 * dm.heightPixels
+            val p = Path().apply { moveTo(px.toFloat(), py.toFloat()) }
+            return if (s.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)) "" else "못 눌렀어요"
+        }
         val n = a.optInt("n", 0); val want = a.optString("text")
         var target: AccessibilityNodeInfo? = null; var box: Rect? = null
         if (n in 1..last.size) { box = last[n - 1]; target = at(root, box) }
-        else if (want.isNotEmpty()) target = findText(root, want)?.also { box = Rect().apply { it.getBoundsInScreen(this) } }
-        if (target == null && box == null) return "누를 곳을 못 찾았어요"
+        else if (want.isNotEmpty()) target = pick(root, want)?.also { box = Rect().apply { it.getBoundsInScreen(this) } }
+        if (target == null && box == null) return NOT_FOUND
         // 보내기·결제 같은 버튼은 절대 안 누름
         var x = target; var d = 0
         while (x != null && d < 4) { val t = (x.text ?: x.contentDescription)?.toString()?.trim().orEmpty(); if (BLOCK.matches(t)) return "「$t」은 주인이 직접 눌러야 해서 안 눌렀어요"; x = x.parent; d++ }
@@ -113,6 +167,27 @@ object PhoneAgent {
         return if (s.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)) "" else "못 눌렀어요"
     }
 
+    /** 화면 사진 (가로 1080 이하 JPEG) */
+    private fun shot(s: ActivityLogService, done: (java.io.File?) -> Unit) {
+        try {
+            s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, s.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(r: AccessibilityService.ScreenshotResult) {
+                    val f = try {
+                        val hw = android.graphics.Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)
+                        val bm = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false); r.hardwareBuffer.close()
+                        if (bm == null) null else {
+                            val k = minOf(1f, 1080f / bm.width)
+                            val sc = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bm, (bm.width * k).toInt(), (bm.height * k).toInt(), true) else bm
+                            java.io.File(s.cacheDir, "phone_screen.jpg").also { o -> o.outputStream().use { sc.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, it) } }
+                        }
+                    } catch (_: Exception) { null }
+                    done(f)
+                }
+                override fun onFailure(code: Int) { done(null) }
+            })
+        } catch (_: Exception) { done(null) }
+    }
+
     private fun at(root: AccessibilityNodeInfo, box: Rect): AccessibilityNodeInfo? {
         var hit: AccessibilityNodeInfo? = null
         fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40) return
@@ -120,6 +195,22 @@ object PhoneAgent {
             for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
         walk(root, 0); return hit
     }
+    private const val NOT_FOUND = "누를 곳을 못 찾았어요"
+
+    /** 글자로 칸 고르기: 똑같은 것 > 그 글자로 시작 > 그 글자를 품은 것 중 가장 짧은 것 (띄어쓰기 무시) */
+    private fun pick(root: AccessibilityNodeInfo, t: String): AccessibilityNodeInfo? {
+        val want = t.replace(" ", ""); if (want.isEmpty()) return null
+        var best: AccessibilityNodeInfo? = null; var score = 0; var len = Int.MAX_VALUE
+        fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40) return
+            if (n.isVisibleToUser) {
+                val v = (n.text ?: n.contentDescription)?.toString()?.replace(Regex("\\s+"), "").orEmpty()
+                val sc = when { v == want -> 3; v.startsWith(want) -> 2; v.contains(want) -> 1; else -> 0 }
+                if (sc > score || (sc == score && sc > 0 && v.length < len)) { best = n; score = sc; len = v.length }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
+        walk(root, 0); return best
+    }
+
     private fun findText(root: AccessibilityNodeInfo, t: String): AccessibilityNodeInfo? {
         var hit: AccessibilityNodeInfo? = null
         fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40 || hit != null) return
@@ -142,6 +233,17 @@ object PhoneAgent {
         walk(root, 0); return best
     }
 
+    /** 음성 인식이 잘 알아듣게 넣어 줄 이름들: 메신저 화면에서 본 짧은 이름(방·사람) */
+    fun words(ctx: Context): List<String> =
+        (listOf("령기오빠", "령기 오빠", "도연", "비서", "카톡", "보관함") + (ctx.getSharedPreferences("acts", Context.MODE_PRIVATE).getString("words", "") ?: "").split('\n')).filter { it.isNotBlank() }.distinct().take(100)
+
+    private fun learn(ctx: Context, names: List<String>) {
+        val sp = ctx.getSharedPreferences("acts", Context.MODE_PRIVATE)
+        val cur = (sp.getString("words", "") ?: "").split('\n').filter { it.isNotBlank() }
+        val add = names.map { it.replace(Regex("\\(.*?\\)"), "").trim() }.filter { it.length in 2..20 && !it.any { c -> c.isDigit() } }
+        sp.edit().putString("words", (add + cur).distinct().take(94).joinToString("\n")).apply()
+    }
+
     /** 지금 화면을 번호 붙은 글 목록으로 (비밀번호 칸 제외, 긴 숫자는 가림). ▸ = 누를 수 있음 */
     private fun screen(s: ActivityLogService): String {
         val root = s.rootInActiveWindow ?: return "화면을 못 읽었어요"
@@ -151,8 +253,7 @@ object PhoneAgent {
         fun clickable(n: AccessibilityNodeInfo): Boolean { var x: AccessibilityNodeInfo? = n; var d = 0; while (x != null && d < 4) { if (x.isClickable) return true; x = x.parent; d++ }; return false }
         fun walk(n: AccessibilityNodeInfo?, d: Int) {
             if (n == null || d > 40 || items.size >= 90) return
-            if (!n.isVisibleToUser) return
-            if (!n.isPassword) {
+            if (n.isVisibleToUser && !n.isPassword) {
                 val t = (n.text ?: n.contentDescription)?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
                 if (t.isNotEmpty() && t.length <= 200) { val r = Rect(); n.getBoundsInScreen(r)
                     items.add(r to ((if (n.isEditable) "[입력칸] " else "") + AppLog.mask(t) + if (clickable(n)) " ▸" else "")) }
@@ -162,6 +263,7 @@ object PhoneAgent {
         walk(root, 0)
         items.sortWith(compareBy({ it.first.top / 20 }, { it.first.left }))
         last = items.map { it.first }
+        if (pkg in AppLog.MESSENGERS) learn(s, items.map { it.second.removeSuffix(" ▸") })
         return "$app ($pkg)\n" + items.mapIndexed { i, p -> "${i + 1}. ${p.second}" }.joinToString("\n")
     }
 
