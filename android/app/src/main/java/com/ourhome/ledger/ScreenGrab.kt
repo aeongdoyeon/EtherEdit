@@ -35,6 +35,8 @@ class ScreenGrab(private val svc: AccessibilityService) {
     private var done: () -> Unit = {}
     private var startedAt = 0L
     private var saveTries = 0
+    // 원본 받기가 왜 안 됐는지 비서가 알 수 있게 기록
+    private var triedOrig = 0; private var opened = 0; private var btnFound = 0; private var viewerLabels = ""; private var origWhy = ""
     /** 이번 페이지에서 새로 본 사진 칸 → 하나씩 눌러 카톡 「저장」으로 원본을 받아 둠 */
     private val toSave = ArrayDeque<Rect>()
 
@@ -51,7 +53,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
         val root = svc.rootInActiveWindow ?: run { toast("화면을 읽을 수 없어요"); onDone(); return }
         pkg = root.packageName?.toString().orEmpty()
         if (pkg == svc.packageName) { toast("다른 앱 화면에서 눌러 주세요"); onDone(); return }
-        busy = true; startedAt = System.currentTimeMillis(); saveTries = 0; toSave.clear(); pages.clear(); photos.clear(); shots.clear(); seenPhoto.clear()
+        busy = true; startedAt = System.currentTimeMillis(); saveTries = 0; triedOrig = 0; opened = 0; btnFound = 0; viewerLabels = ""; origWhy = ""; toSave.clear(); pages.clear(); photos.clear(); shots.clear(); seenPhoto.clear()
         dir = File(svc.cacheDir, "grab").apply { deleteRecursively(); mkdirs() }
         title = titleOf(root)
         val chat = pkg in AppLog.MESSENGERS
@@ -86,21 +88,34 @@ class ScreenGrab(private val svc: AccessibilityService) {
      */
     private fun saveNext(next: () -> Unit) {
         val box = toSave.removeFirstOrNull()
+        if (box != null && pkg == KAKAO && !Files.allowed()) origWhy = "「모든 파일 접근」이 꺼져 있어 원본을 못 읽음"
         if (box == null || cancelled || saveTries >= MAX_ORIG || pkg != KAKAO || !Files.allowed()) { toSave.clear(); next(); return }
         val root = svc.rootInActiveWindow ?: run { next(); return }
         val before = sig(root)
-        saveTries++
+        saveTries++; triedOrig++
         if (!tap(root, box)) { saveNext(next); return }
         ui.postDelayed({
             val v = svc.rootInActiveWindow
             if (v == null || v.packageName?.toString() != pkg || sig(v) == before) { saveNext(next); return@postDelayed }
+            opened++
             val btn = find(v, Regex("^(전체 ?저장|모두 ?저장)$")) ?: find(v, Regex("^(저장|다운로드|사진 ?저장|이미지 ?저장|Save|Download)$", RegexOption.IGNORE_CASE))
-            if (btn != null) clickable(btn)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (btn != null) { btnFound++; clickable(btn)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            else if (viewerLabels.isEmpty()) viewerLabels = labels(v)
             ui.postDelayed({
                 svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                 ui.postDelayed({ saveNext(next) }, 500)
             }, if (btn != null) 700 else 100)
         }, 1000)
+    }
+
+    /** 사진 화면의 버튼 이름들 (저장 버튼 이름을 맞추려고) */
+    private fun labels(root: AccessibilityNodeInfo): String {
+        val out = LinkedHashSet<String>()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 30 || out.size > 20) return
+            val s = (n.contentDescription ?: n.text)?.toString()?.trim().orEmpty()
+            if (s.length in 1..20 && (n.isClickable || n.parent?.isClickable == true)) out.add(s)
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
+        walk(root, 0); return out.joinToString(", ")
     }
 
     private fun sig(root: AccessibilityNodeInfo) = texts(root).take(40).hashCode()
@@ -193,7 +208,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
             val cls = n.className?.toString().orEmpty(); val cd = n.contentDescription?.toString().orEmpty()
             val r = Rect(); n.getBoundsInScreen(r)
             val big = r.width() > dm.widthPixels * 0.3 && r.height() > dm.density * 90 && r.top > dm.heightPixels * 0.08
-            if (big && (cls.endsWith("ImageView") || Regex("사진|이미지|동영상|photo|image", RegexOption.IGNORE_CASE).containsMatchIn(cd)) && n.text.isNullOrEmpty()) {
+            if (big && (cls.endsWith("ImageView") || Regex("사진|이미지|동영상|photo|image", RegexOption.IGNORE_CASE).containsMatchIn(cd)) && n.text.isNullOrEmpty() && !nearLink(n)) {
                 if (out.none { Rect(it).apply { intersect(r) }.let { x -> x.width() * x.height() > r.width() * r.height() / 2 } }) {
                     out.add(r); if (Regex("동영상|video", RegexOption.IGNORE_CASE).containsMatchIn(cd)) vids.add(r)
                 }
@@ -203,14 +218,44 @@ class ScreenGrab(private val svc: AccessibilityService) {
         walk(root, 0); videoBoxes = vids; return out
     }
 
+    /** 링크 미리보기 카드 안의 그림인가 (주소·도메인 글이 같은 카드 안에 있음) → 사진으로 안 셈 */
+    private fun nearLink(n: AccessibilityNodeInfo): Boolean {
+        var p = n.parent; var d = 0
+        while (p != null && d < 3) {
+            var hit = false
+            fun walk(x: AccessibilityNodeInfo?, k: Int) { if (x == null || k > 4 || hit) return
+                val t = (x.text ?: x.contentDescription)?.toString().orEmpty()
+                if (LINKY.containsMatchIn(t)) hit = true
+                for (i in 0 until x.childCount) walk(x.getChild(i), k + 1) }
+            walk(p, 0); if (hit) return true
+            p = p.parent; d++
+        }
+        return false
+    }
+
+    /** 글 속 링크의 실제 주소 (화면엔 「naver.me」처럼 줄여 보여도 안에 든 주소) */
+    private fun urls(cs: CharSequence?): List<String> {
+        val sp = cs as? android.text.Spanned ?: return emptyList()
+        return sp.getSpans(0, sp.length, android.text.style.URLSpan::class.java).mapNotNull { it.url }.distinct()
+    }
+
+    /** 긴 숫자 가리기 — 단 링크 주소는 그대로 (가리면 링크가 깨짐) */
+    private fun maskKeepUrl(t: String): String {
+        val re = Regex("https?://\\S+"); val out = StringBuilder(); var i = 0
+        for (m in re.findAll(t)) { out.append(AppLog.mask(t.substring(i, m.range.first))).append(m.value); i = m.range.last + 1 }
+        return out.append(AppLog.mask(t.substring(i))).toString()
+    }
+
     private fun texts(root: AccessibilityNodeInfo): List<String> {
         val out = mutableListOf<String>()
         fun walk(n: AccessibilityNodeInfo?, d: Int) {
             if (n == null || d > 40) return
             if (!n.isPassword && !n.isEditable) {
                 val t = n.text?.toString()?.trim().orEmpty()
-                if (t.isNotEmpty() && t.length < 2000) out.add(AppLog.mask(t))
-                else { val cd = n.contentDescription?.toString()?.trim().orEmpty(); if (cd.length in 2..300 && n.childCount == 0) out.add("[$cd]") }
+                val links = urls(n.text) + urls(n.contentDescription)
+                val extra = links.filter { u -> !t.contains(u) }.let { if (it.isEmpty()) "" else " (링크: " + it.joinToString(" ") + ")" }
+                if (t.isNotEmpty() && t.length < 2000) out.add(maskKeepUrl(t) + extra)
+                else { val cd = n.contentDescription?.toString()?.trim().orEmpty(); if (cd.length in 2..300 && n.childCount == 0) out.add("[" + maskKeepUrl(cd) + "]" + extra) else if (extra.isNotEmpty()) out.add(extra.trim()) }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
         }
@@ -249,7 +294,9 @@ class ScreenGrab(private val svc: AccessibilityService) {
         for (p in pages.reversed()) for (l in p) { if (l in tail) continue; lines.add(l); tail.addLast(l); if (tail.size > 60) tail.removeFirst() }
         val app = try { svc.packageManager.getApplicationLabel(svc.packageManager.getApplicationInfo(pkg, 0)).toString() } catch (_: Exception) { pkg }
         val stamp = SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(Date())
-        val head = "[$app${if (title.isNotEmpty()) " · $title" else ""}] $stamp 가져옴\n\n"
+        val origNote = if (pkg != KAKAO) "" else "\n[원본 사진: 시도 $triedOrig · 사진 열림 $opened · 저장 버튼 찾음 $btnFound · 받은 원본 ${originals().size}" +
+            (if (origWhy.isNotEmpty()) " · $origWhy" else "") + (if (viewerLabels.isNotEmpty()) " · 사진 화면 버튼: $viewerLabels" else "") + "]"
+        val head = "[$app${if (title.isNotEmpty()) " · $title" else ""}] $stamp 가져옴$origNote\n\n"
         val txt = File(dir, "${app}_${title.ifEmpty { "화면" }}.txt".replace(Regex("[/\\\\:*?\"<>|]"), "_")).apply { writeText(head + lines.joinToString("\n")) }
         // 원본을 받았으면 원본, 못 받았으면 화면에서 잘라 낸 사진, 그것도 없으면 화면 캡처
         val orig = originals().takeLast(MAX_ORIG)
@@ -263,5 +310,5 @@ class ScreenGrab(private val svc: AccessibilityService) {
 
     private fun toast(s: String) { ui.post { Toast.makeText(svc, s, Toast.LENGTH_SHORT).show() } }
 
-    companion object { const val MAX_PAGES = 15; const val MAX_ORIG = 40; const val KAKAO = "com.kakao.talk" }
+    companion object { private val LINKY = Regex("https?://|\\b[a-z0-9-]+\\.(com|net|me|kr|co|io|ly|link|page|app|org)\\b", RegexOption.IGNORE_CASE); const val MAX_PAGES = 15; const val MAX_ORIG = 40; const val KAKAO = "com.kakao.talk" }
 }
