@@ -567,6 +567,27 @@ function upsertSub_(sub, eventDate) {
   else sh.appendRow(cur);
 }
 
+/** 비서가 구독을 직접 고침: 서비스 이름(일부)이나 키로 찾아 상태·금액·날짜·메모 바꾸기. 이벤트일을 지금으로 → 옛 메일이 덮어쓰지 않음 */
+function editSub_(q, p) {
+  var sh = ss_().getSheetByName(SHEET_SUBS), n = sh.getLastRow();
+  var rows = n > 1 ? sh.getRange(2, 1, n - 1, SUB_HEADERS.length).getValues() : [];
+  q = String(q || '').toLowerCase().replace(/\s/g, '');
+  var hit = rows.map(function (r, i) { return i; }).filter(function (i) { return rows[i][0] && (String(rows[i][0]).toLowerCase() === q || String(rows[i][1]).toLowerCase().replace(/\s/g, '').indexOf(q) >= 0); });
+  if (!hit.length) throw new Error('그런 구독이 없어요: ' + q);
+  if (hit.length > 1) throw new Error('여러 개예요: ' + hit.map(function (i) { return rows[i][1] + '(' + rows[i][0] + ')'; }).join(', ') + ' — 키로 다시');
+  var cur = rows[hit[0]], st = { '사용중': '활성', '사용 중': '활성', '활성': '활성', 'active': '활성', '해지예정': '해지예정', 'canceling': '해지예정', '해지': '해지됨', '해지됨': '해지됨', 'canceled': '해지됨' };
+  if (p.status != null) { if (!st[p.status]) throw new Error('상태는 사용중·해지예정·해지됨'); cur[2] = st[p.status]; if (cur[2] === '활성' && p.endDate == null) cur[7] = ''; }
+  if (p.amount != null && !isNaN(+p.amount)) cur[3] = +p.amount;
+  if (p.period) cur[5] = String(p.period);
+  var dt = function (v) { return v ? new Date(String(v).length <= 10 ? v + 'T00:00:00+09:00' : v) : ''; };
+  if (p.nextDate != null) cur[6] = dt(p.nextDate);
+  if (p.endDate != null) cur[7] = dt(p.endDate);
+  if (p.note != null) cur[8] = String(p.note).slice(0, 300);
+  cur[9] = new Date(); cur[10] = '';
+  sh.getRange(hit[0] + 2, 1, 1, SUB_HEADERS.length).setValues([cur]); bump_();
+  return { key: cur[0], service: cur[1], status: cur[2], amount: cur[3], next: cur[6], end: cur[7], note: cur[8] };
+}
+
 function readSubs_() {
   var sh = ss_().getSheetByName(SHEET_SUBS);
   if (!sh || sh.getLastRow() < 2) return [];
@@ -1477,6 +1498,7 @@ function assistCmd_(b) {
       case 'file': return { ok: true, result: readAssistFile_(String(a[0] || '')) };
       case 'update': return { ok: true, result: apiUpdate(k, String(a[0]), a[1] || {}) };
       case 'add': return { ok: true, result: apiAdd(k, a[0] || {}) };
+      case 'sub': return { ok: true, result: editSub_(a[0], a[1] || {}) };
       case 'say': {
         assistSheet_().appendRow([new Date(), String(a[0] || '').slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
         var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING'); pp.deleteProperty('ASSIST_STATUS');

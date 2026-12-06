@@ -183,6 +183,14 @@ const C = {
       }
     }
   },
+  // sub <서비스(일부)|키> [--status 사용중|해지예정|해지됨] [--amount 5940] [--period 월|년] [--next 2027-01-03] [--end 2027-01-03] [--note ..] : 구독 목록 고치기
+  async sub(a) {
+    const p = {}, m = { status: 'status', amount: 'amount', period: 'period', next: 'nextDate', end: 'endDate', note: 'note' };
+    for (const [k, f] of Object.entries(m)) { const v = opt(a, k); if (v != null) p[f] = k === 'amount' ? +v : v; }
+    if (!a.length || !Object.keys(p).length) return console.log('sub <서비스> --status 사용중 [--amount N --next YYYY-MM-DD --end .. --note ..]');
+    const r = await api('sub', a.join(' '), p);
+    console.log(`고침: ${r.service} · ${r.status} · ${r.amount}${r.next ? ' · 다음 ' + fmt(r.next).slice(0, 10) : ''}${r.end ? ' · 끝 ' + fmt(r.end).slice(0, 10) : ''}${r.note ? ' · ' + r.note : ''}`);
+  },
   async status(a) { await api('status', a.join(' ')); console.log(a.length ? '상태: ' + a.join(' ') : '상태 지움'); },   // status "카드값 찾아보는 중" — 채팅창에 모찌가 뭐 하는지 보임
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
   async box(a) {       // box [검색어] : 보관함 (도연님·비서가 함께 쓰는 파일·링크·메모)
@@ -223,7 +231,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';
