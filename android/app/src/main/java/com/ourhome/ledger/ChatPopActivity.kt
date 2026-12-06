@@ -208,6 +208,34 @@ class ChatPopActivity : Activity() {
     }
 
     // ── 그리기 ──
+    /** 모찌 글 꾸미기: **굵게**, "- 목록" → 「•」 들여쓰기, "# 제목" → 굵게, 빈 줄은 살짝 띄움 */
+    private fun rich(src: String, me: Boolean): CharSequence {
+        val out = android.text.SpannableStringBuilder()
+        val lines = src.replace("\r", "").trim().split("\n")
+        for ((i, raw) in lines.withIndex()) {
+            var l = raw.trimEnd()
+            val start = out.length
+            val bullet = !me && Regex("^\\s*[-•·*] ").containsMatchIn(l)
+            val head = !me && Regex("^#{1,4}\\s").containsMatchIn(l)
+            if (bullet) l = l.replace(Regex("^\\s*[-•·*] "), "")
+            if (head) l = l.replace(Regex("^#{1,4}\\s*"), "")
+            if (bullet) out.append("•  ")
+            // **굵게**
+            var k = 0
+            while (true) {
+                val a = l.indexOf("**", k); if (a < 0) break
+                val b = l.indexOf("**", a + 2); if (b < 0) break
+                out.append(l, k, a); val bs = out.length; out.append(l, a + 2, b)
+                out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), bs, out.length, 0); k = b + 2
+            }
+            out.append(l.substring(k))
+            if (head) out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, out.length, 0)
+            if (i < lines.size - 1) { out.append("\n"); if (l.isEmpty()) out.setSpan(android.text.style.RelativeSizeSpan(0.5f), out.length - 1, out.length, 0) }   // 빈 줄은 반 줄만
+            if (bullet) out.setSpan(android.text.style.LeadingMarginSpan.Standard(0, dp(14)), start, out.length, android.text.Spanned.SPAN_INCLUSIVE_EXCLUSIVE)   // 줄바꿈까지 (문단 경계)
+        }
+        return out
+    }
+
     private fun isSys(m: JSONObject): Boolean {
         val t = m.optString("t").trim(); val a = m.optJSONObject("act"); val u = m.optString("r") == "u"
         return (u && t.startsWith("[폰 화면]")) || (!u && a?.optString("type") == "phone" && t.isEmpty()) ||
@@ -242,12 +270,12 @@ class ChatPopActivity : Activity() {
                 continue
             }
             val me = m.optString("r") == "u"
-            var t = m.optString("t").replace("**", "")
+            var t = m.optString("t")
             val voice = t.startsWith("[음성]")
             if (voice) t = t.removePrefix("[음성]").replace(Regex("\\s*\\(다른 후보:[^)]*\\)"), "").replace(Regex("\\s*\\(폰 조작 중에 한 말\\)"), "").trim()
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = if (me) Gravity.END else Gravity.START; setPadding(0, dp(3), 0, dp(3)) }
             val bub = TextView(this).apply {
-                text = (if (voice) "🎤 " else "") + t; textSize = 15f; setLineSpacing(0f, 1.3f); setTextIsSelectable(true)
+                text = rich((if (voice) "🎤 " else "") + t, me); textSize = 15f; setLineSpacing(0f, 1.3f); setTextIsSelectable(true)
                 setTextColor(if (me) Color.WHITE else 0xFF191919.toInt()); setLinkTextColor(if (me) Color.WHITE else accent)
                 Linkify.addLinks(this, Linkify.WEB_URLS)
                 maxWidth = (resources.displayMetrics.widthPixels * 0.78).toInt()

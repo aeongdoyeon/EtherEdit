@@ -154,6 +154,35 @@ const C = {
     if (a.includes('--shot')) act.shot = true;
     await api('say', '', '', act); console.log(`폰에 시켰어요 (${op}) — wait로 바뀐 화면 받기`);
   },
+  // weather [set <이름> <위도> <경도>] : 집·회사 오늘·내일 날씨 (met.no, 키 없음). 좌표는 이 컴퓨터에만 저장, 약 1km 단위로 뭉갬 (주소는 밖으로 안 보냄)
+  async weather(a) {
+    const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.places ||= [];
+    if (a[0] === 'set') {
+      const [, name, lat, lon] = a; if (!name || isNaN(+lat) || isNaN(+lon)) return console.log('weather set 집 37.5 127.0');
+      cfg.places = cfg.places.filter(p => p.name !== name).concat({ name, lat: Math.round(+lat * 100) / 100, lon: Math.round(+lon * 100) / 100 });
+      fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2)); return console.log('저장: ' + name);
+    }
+    if (!cfg.places.length) return console.log('장소가 없어요. overview의 집·회사 주소(동네)로 대략 좌표를 정해서 weather set 집 <위도> <경도> / weather set 회사 <위도> <경도>');
+    const kst = t => new Date(new Date(t).getTime() + 9 * 3600e3).toISOString();
+    const today = kst(Date.now()).slice(0, 10), tmr = kst(Date.now() + 86400e3).slice(0, 10);
+    const KO = { clearsky: '맑음', fair: '대체로 맑음', partlycloudy: '구름 조금', cloudy: '흐림', fog: '안개', rain: '비', lightrain: '약한 비', heavyrain: '강한 비', rainshowers: '소나기', lightrainshowers: '약한 소나기', heavyrainshowers: '강한 소나기', sleet: '진눈깨비', lightsleet: '약한 진눈깨비', snow: '눈', lightsnow: '약한 눈', heavysnow: '많은 눈', snowshowers: '눈 소나기', rainandthunder: '뇌우' };
+    const ko = c => { c = String(c || '').replace(/_(day|night|polartwilight)$/, ''); return KO[c] || KO[c.replace(/andthunder$/, '')] || c; };
+    for (const p of cfg.places) {
+      const r = await fetch(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${p.lat}&lon=${p.lon}`, { headers: { 'User-Agent': 'ourhome-ledger/1.0 github.com/aeongdoyeon/EtherEdit' }, signal: AbortSignal.timeout(20000) });
+      if (!r.ok) { console.log(`${p.name}: 날씨를 못 받았어요 (HTTP ${r.status})`); continue; }
+      const ts = (await r.json()).properties.timeseries;
+      for (const day of [today, tmr]) {
+        const hs = ts.filter(x => kst(x.time).startsWith(day) && x.data.next_1_hours);
+        if (!hs.length) continue;
+        const temps = hs.map(x => x.data.instant.details.air_temperature);
+        const wet = hs.filter(x => /rain|sleet|snow|shower/.test(x.data.next_1_hours.summary.symbol_code) || x.data.next_1_hours.details.precipitation_amount > 0);
+        const mm = wet.reduce((s, x) => s + x.data.next_1_hours.details.precipitation_amount, 0);
+        const span = wet.length ? `${+kst(wet[0].time).slice(11, 13)}시~${+kst(wet.at(-1).time).slice(11, 13) + 1}시 ${ko(wet[0].data.next_1_hours.summary.symbol_code)} (합 ${mm.toFixed(1)}mm) → 우산 필요` : '비·눈 없음';
+        console.log(`${p.name} ${day === today ? '오늘' : '내일'}(${day}): ${Math.round(Math.min(...temps))}~${Math.round(Math.max(...temps))}°C · ${span}`);
+        console.log('  ' + hs.filter(x => +kst(x.time).slice(11, 13) % 3 === 0).map(x => `${+kst(x.time).slice(11, 13)}시 ${Math.round(x.data.instant.details.air_temperature)}° ${ko(x.data.next_1_hours.summary.symbol_code)}${x.data.next_1_hours.details.precipitation_amount ? ' ' + x.data.next_1_hours.details.precipitation_amount + 'mm' : ''}`).join(' | '));
+      }
+    }
+  },
   async status(a) { await api('status', a.join(' ')); console.log(a.length ? '상태: ' + a.join(' ') : '상태 지움'); },   // status "카드값 찾아보는 중" — 채팅창에 모찌가 뭐 하는지 보임
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
   async box(a) {       // box [검색어] : 보관함 (도연님·비서가 함께 쓰는 파일·링크·메모)
@@ -194,7 +223,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';
