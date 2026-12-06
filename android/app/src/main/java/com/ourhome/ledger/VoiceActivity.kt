@@ -53,7 +53,20 @@ class VoiceActivity : Activity() {
         super.onCreate(b)
         prefs = Prefs(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (android.os.Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(false); setTurnScreenOn(true) }
+        // 「비서야」로 불렸을 때: 화면을 켜고, 잠겨 있으면 지문·얼굴로 잠금을 풀어야 대화 시작 (개인 내역 보호)
+        if (intent.getBooleanExtra("wake", false) && android.os.Build.VERSION.SDK_INT >= 27) {
+            setTurnScreenOn(true); setShowWhenLocked(true)
+            val km = getSystemService(android.app.KeyguardManager::class.java)
+            if (km.isKeyguardLocked) {
+                locked = true
+                km.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+                    override fun onDismissSucceeded() { locked = false; if (deferred) { deferred = false; begin() } }
+                    override fun onDismissCancelled() { finish() }
+                    override fun onDismissError() { finish() }
+                })
+            }
+        }
+        WakeService.send(this, "pause")
 
         val root = FrameLayout(this).apply { setBackgroundColor(0xE6101014.toInt()); setOnClickListener { } }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(28), dp(60), dp(28), dp(40)) }
@@ -83,6 +96,11 @@ class VoiceActivity : Activity() {
             override fun onDone(id: String?) { ui.post { if (id == "bye") finish() else if (!closed) listen() } }
             @Deprecated("") override fun onError(id: String?) { ui.post { if (!closed) listen() } }
         })
+        if (locked) { deferred = true; status.text = "잠금을 풀면 바로 들을게요" } else begin()
+    }
+    private var locked = false
+    private var deferred = false
+    private fun begin() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
         else start()
@@ -116,7 +134,7 @@ class VoiceActivity : Activity() {
                 if (isBye(t)) end("네, 필요하시면 다시 불러 주세요.") else ask(t)
             }
         })
-        listen()
+        if (intent.getBooleanExtra("wake", false)) speak("네, 말씀하세요.", "hi") else listen()
     }
 
     private fun isBye(t: String): Boolean {
@@ -211,6 +229,6 @@ class VoiceActivity : Activity() {
     override fun onDestroy() {
         closed = true; ui.removeCallbacksAndMessages(null)
         try { sr?.destroy() } catch (_: Exception) {}
-        tts?.shutdown(); super.onDestroy()
+        tts?.shutdown(); WakeService.send(this, "resume"); super.onDestroy()
     }
 }

@@ -130,10 +130,16 @@ class DashboardActivity : Activity() {
         if (open != null && ::web.isInitialized) web.evaluateJavascript("window.go && go(" + JSONObject.quote(open) + ")", null)
     }
 
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        if (code == 8 && res.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) Bridge().wakeSet(true)
+    }
+
     override fun onPause() { super.onPause(); visible = false }
 
     override fun onResume() {
         super.onResume()
+        WakeService.send(this, "resume")   // 재부팅 뒤엔 앱을 한 번 열면 다시 듣기 시작
         visible = true
         // 사용 정보 접근을 막 허용하고 돌아왔으면 바로 한 번 모으고 예약
         if (UsageWorker.granted(this)) {
@@ -244,6 +250,21 @@ class DashboardActivity : Activity() {
                 val r = try { Files.uploadRecent(this@DashboardActivity, k, kind, n, actId) } catch (e: Exception) { "err:" + e.message }
                 runOnUiThread { web.evaluateJavascript("window.__uploaded && __uploaded(" + JSONObject.quote(r) + "," + JSONObject.quote(kind) + ")", null) }
             }.start()
+        }
+
+        /** 「비서야」 호출어 상태: off | on | downloading:N | need-mic */
+        @JavascriptInterface
+        fun wakeState(): String = if (!WakeService.on(this@DashboardActivity)) "off" else if (WakeService.ready(this@DashboardActivity)) "on" else "downloading"
+
+        @JavascriptInterface
+        fun wakeSet(on: Boolean) = runOnUiThread {
+            if (on && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 8); return@runOnUiThread }
+            val cb = { st: String -> runOnUiThread { web.evaluateJavascript("window.__wake && __wake(" + JSONObject.quote(st) + ")", null) } }
+            cb(WakeService.set(this@DashboardActivity, on, cb))
+            // 화면이 꺼져 있거나 다른 앱을 쓰는 중에도 바로 뜨게: 「다른 앱 위에 표시」
+            if (on && !android.provider.Settings.canDrawOverlays(this@DashboardActivity))
+                try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (_: Exception) {}
         }
 
         /** 음성 대화 열기 */

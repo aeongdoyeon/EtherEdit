@@ -1,0 +1,133 @@
+package com.ourhome.ledger
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import java.io.File
+import java.net.URL
+import java.util.zip.ZipInputStream
+
+/**
+ * 「비서야」 / 「헤이 비서」 호출어 — 폰 안에서만 듣는 오프라인 인식 (Vosk 한국어 작은 모델, 소리는 밖으로 안 보냄).
+ * 들리면 음성 대화(VoiceActivity)를 열고, 대화가 끝나면 다시 기다림.
+ */
+class WakeService : Service(), RecognitionListener {
+    private var speech: SpeechService? = null
+    private var model: Model? = null
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        if (!on(this)) { stopSelf(); return START_NOT_STICKY }
+        val n = Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle("「비서야」 하고 부르세요").setContentText("폰 안에서만 듣고, 부르는 말 외에는 저장하거나 보내지 않아요")
+            .setContentIntent(PendingIntent.getActivity(this, 9, Intent(this, VoiceActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setOngoing(true).build()
+        channel(this)
+        try {
+            if (Build.VERSION.SDK_INT >= 30) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(NID, n)
+        } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }
+        when (i?.action) { "pause" -> pause(); else -> resume() }
+        return START_STICKY
+    }
+
+    private fun resume() {
+        if (speech != null) return
+        Thread {
+            try {
+                if (model == null) model = Model(modelDir(this).path)
+                val rec = Recognizer(model, 16000f, GRAMMAR)
+                speech = SpeechService(rec, 16000f).also { it.startListening(this) }
+            } catch (_: Exception) { stopSelf() }
+        }.start()
+    }
+
+    private fun pause() { try { speech?.stop(); speech?.shutdown() } catch (_: Exception) {}; speech = null }
+
+    private fun heard(json: String?) {
+        val t = try { JSONObject(json ?: "").let { it.optString("text").ifEmpty { it.optString("partial") } } } catch (_: Exception) { "" }
+        if (!WAKE.containsMatchIn(t)) return
+        pause()
+        val i = Intent(this, VoiceActivity::class.java).putExtra("wake", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        // 다른 앱 위에 표시가 허용돼 있으면 바로 열고, 아니면 화면 전체 알림으로
+        if (Settings.canDrawOverlays(this)) try { startActivity(i); return } catch (_: Exception) {}
+        val pi = PendingIntent.getActivity(this, 8, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(this, ChatNotify.CHANNEL).setSmallIcon(R.drawable.ic_notify).setContentTitle("비서")
+            .setContentText("네, 말씀하세요").setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_CALL).build()
+        try { getSystemService(NotificationManager::class.java).notify(NID + 1, n) } catch (_: SecurityException) {}
+        android.os.Handler(mainLooper).postDelayed({ resume() }, 15_000)   // 알림을 안 누르면 다시 기다림
+    }
+
+    override fun onPartialResult(h: String?) = heard(h)
+    override fun onResult(h: String?) = heard(h)
+    override fun onFinalResult(h: String?) = heard(h)
+    override fun onError(e: Exception?) { pause(); android.os.Handler(mainLooper).postDelayed({ resume() }, 3000) }
+    override fun onTimeout() { pause(); resume() }
+
+    override fun onDestroy() { pause(); try { model?.close() } catch (_: Exception) {}; super.onDestroy() }
+
+    companion object {
+        private const val CH = "wake"
+        private const val NID = 7101
+        private val WAKE = Regex("비서 ?야|헤이 ?비서")
+        // 「비서 야」 외에 흔한 말을 함께 넣어서 다른 말을 비서로 잘못 듣지 않게 함
+        private const val GRAMMAR = "[\"비서 야\", \"헤이 비서\", \"비서\", \"[unk]\", " +
+            "\"오늘\", \"내일\", \"어제\", \"지금\", \"이거\", \"그거\", \"뭐\", \"왜\", \"어디\", \"언제\", \"누구\", \"얼마\", \"몇\", \"시\", \"분\", \"날씨\", \"일정\", \"알려 줘\", \"해 줘\", \"어때\", \"좋아\", \"네\", \"아니\", \"응\", \"그래\", \"진짜\", \"너무\", \"많이\", \"조금\", \"집\", \"회사\", \"밥\", \"먹어\", \"커피\", \"가자\", \"엄마\", \"아빠\", \"오빠\", \"언니\", \"여보\", \"고양이\", \"돈\", \"카드\", \"썼어\", \"샀어\", \"배달\", \"주문\", \"전화\", \"문자\", \"사진\", \"틀어\", \"꺼\", \"켜\", \"티비\", \"드라마\", \"회의\", \"출근\", \"퇴근\", \"병원\", \"시간\", \"저녁\", \"아침\", \"점심\", \"주말\", \"여기\", \"거기\", \"이제\", \"그냥\", \"근데\", \"그리고\", \"고마워\", \"안녕\", \"우리\", \"너\", \"나\", \"이\", \"그\", \"저\", \"것\", \"거\", \"수\", \"좀\", \"다\", \"또\", \"더\", \"안\", \"못\", \"잘\", \"하고\", \"했어\", \"있어\", \"없어\", \"같아\", \"봐\", \"말\", \"이야\", \"예요\", \"요\", \"어\", \"아\", \"음\", \"사람\", \"친구\", \"마트\", \"차\", \"버스\", \"지하철\", \"택시\", \"물\", \"비\", \"비가\", \"비싸\", \"비상\", \"비슷한\", \"비밀\", \"비행기\", \"서울\", \"서비스\", \"야\", \"헤이\"]"
+
+        fun on(ctx: Context) = ctx.getSharedPreferences("wake", MODE_PRIVATE).getBoolean("on", false)
+        fun modelDir(ctx: Context) = File(ctx.filesDir, "vosk-ko")
+        fun ready(ctx: Context) = File(modelDir(ctx), "am/final.mdl").exists()
+
+        private fun channel(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(CH) == null)
+                nm.createNotificationChannel(NotificationChannel(CH, "「비서야」 듣는 중", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        }
+
+        fun send(ctx: Context, action: String) {
+            if (!on(ctx) || !ready(ctx)) return
+            try { ctx.startForegroundService(Intent(ctx, WakeService::class.java).setAction(action)) } catch (_: Exception) {}
+        }
+
+        /** 켜기/끄기. 켤 때 모델이 없으면 받음(약 87MB, 한 번만). 결과: on | off | downloading | err:.. */
+        fun set(ctx: Context, enable: Boolean, progress: (String) -> Unit): String {
+            ctx.getSharedPreferences("wake", MODE_PRIVATE).edit().putBoolean("on", enable).apply()
+            if (!enable) { ctx.stopService(Intent(ctx, WakeService::class.java)); return "off" }
+            if (ready(ctx)) { send(ctx, "resume"); return "on" }
+            Thread {
+                try {
+                    val tmp = File(ctx.cacheDir, "vosk.zip")
+                    val c = URL("https://alphacephei.com/vosk/models/vosk-model-small-ko-0.22.zip").openConnection()
+                    val total = c.contentLengthLong.coerceAtLeast(1)
+                    var got = 0L; var last = -1
+                    c.getInputStream().use { inp -> tmp.outputStream().use { out ->
+                        val buf = ByteArray(65536); while (true) { val n = inp.read(buf); if (n < 0) break; out.write(buf, 0, n); got += n
+                            val p = (got * 100 / total).toInt(); if (p != last && p % 5 == 0) { last = p; progress("downloading:$p") } } } }
+                    val dir = modelDir(ctx); val part = File(ctx.filesDir, "vosk-tmp"); part.deleteRecursively(); part.mkdirs()
+                    ZipInputStream(tmp.inputStream()).use { z -> while (true) { val e = z.nextEntry ?: break
+                        val name = e.name.substringAfter('/'); if (name.isEmpty()) continue
+                        val f = File(part, name); if (!f.canonicalPath.startsWith(part.canonicalPath)) continue
+                        if (e.isDirectory) f.mkdirs() else { f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) } } } }
+                    dir.deleteRecursively(); part.renameTo(dir); tmp.delete()
+                    send(ctx, "resume"); progress("on")
+                } catch (e: Exception) { progress("err:" + (e.message ?: "받기 실패")) }
+            }.start()
+            return "downloading:0"
+        }
+    }
+}

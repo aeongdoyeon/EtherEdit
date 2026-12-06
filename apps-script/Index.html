@@ -325,6 +325,12 @@ body.chatmode { background: var(--chat-bg); }
 .cbub.card .ch { display: flex; align-items: center; gap: 7px; padding: 10px 13px; font-weight: 700; background: color-mix(in srgb, var(--accent) 10%, var(--bubble-ai)); border-bottom: 1px solid var(--line); }
 .cbub.card .cbd { padding: 9px 13px 11px; }
 .cmeta { font-size: 11px; color: var(--text-3); margin: 3px 4px 0; }
+.wakebox { margin: 10px 0 4px; }
+.wakerow { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.wakerow div { flex: 1; } .wakerow b { display: block; font-size: 15px; } .wakerow small { color: var(--text-2); font-size: 12.5px; }
+.wakerow .tog { width: 44px; height: 26px; border-radius: 13px; background: var(--line); position: relative; flex: none; transition: background .2s; }
+.wakerow .tog::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .2s; }
+.wakerow .tog.on { background: var(--accent); } .wakerow .tog.on::after { left: 21px; }
 .cbub.att { padding: 4px; overflow: hidden; }
 .cbub.att .ctext { padding: 6px 8px 4px; }
 .cimg { display: block; max-width: 230px; max-height: 320px; min-width: 120px; min-height: 90px; border-radius: 14px; background: var(--surface-2, rgba(0,0,0,.06)); object-fit: cover; cursor: zoom-in; }
@@ -2243,13 +2249,21 @@ function chatDraw() {
 function chatScroll() { setTimeout(function () { window.scrollTo(0, document.body.scrollHeight); var n = $('chatNew'); if (n) n.style.display = 'none'; }, 30); }
 window.addEventListener('scroll', function () { var n = $('chatNew'); if (n && window.innerHeight + window.scrollY >= document.body.scrollHeight - 80) n.style.display = 'none'; }, { passive: true });
 function openChatMenu() {
-  openSheet('<h3>비서</h3><div class="qgrid">' +
+  var ws = window.LedgerApp && LedgerApp.wakeState ? LedgerApp.wakeState() : null;
+  openSheet('<h3>비서</h3>' + (ws ? '<div class="wakebox" id="wakeBox">' + wakeHtml(ws) + '</div>' : '') + '<div class="qgrid">' +
     '<button id="copyTok">' + ic('lock', 20) + '<span>연결 토큰 복사</span></button>' +
     '<button data-ask="너 뭐 할 수 있어?">' + ic('help', 20) + '<span>할 수 있는 것</span></button>' +
     '<button data-ask="내가 알려준 것 중에 기억하고 있는 거 보여줘">' + ic('memo', 20) + '<span>기억하는 것 보기</span></button>' +
     '<button data-ask="예약된 알림이랑 다가오는 구독 결제일 알려줘">' + ic('repeat', 20) + '<span>구독·결제일</span></button></div>' +
     '<p style="color:var(--text-2);font-size:13px;line-height:1.55;margin:14px 2px 0">비서는 도연님의 Claude 구독으로 움직여요. 대화는 가계부 시트의 숨긴 「비서」 탭에 저장되고 남편 화면에는 안 보여요.</p>');
 }
+function wakeHtml(st) {
+  var on = st !== 'off', dl = /^downloading/.test(st), pct = (/:(\d+)/.exec(st) || [])[1];
+  return '<button class="wakerow" id="wakeTog">' + ic('mic', 22) + '<div><b>「비서야」 하고 부르기</b><small>' +
+    (dl ? '음성 인식 받는 중' + (pct ? ' ' + pct + '%' : '') + ' (처음 한 번, 약 87MB)' : /^err/.test(st) ? '못 받았어요: ' + esc(st.slice(4)) + ' · 다시 눌러 주세요' :
+      on ? '켜짐 · 폰 안에서만 듣고 밖으로 보내지 않아요' : '앱을 안 열어도 「비서야」로 대화 시작') + '</small></div><i class="tog' + (on && !/^err/.test(st) ? ' on' : '') + '"></i></button>';
+}
+window.__wake = function (st) { var b = $('wakeBox'); if (b) b.innerHTML = wakeHtml(st); if (st === 'on') toast('이제 「비서야」 하고 부르세요'); };
 function openChatPlus() {
   var Q = [['receipt', '가계부에 기록', '현금 '], ['calendar', '캘린더에 일정', '캘린더에 넣어줘: '], ['clock', '알림 예약', '내일 아침에 알려줘: '], ['wallet', '이번 달 정리', '이번 달 소비 정리해줘']];
   var F = [['image', '사진', 'pick:image/*'], ['file', '파일', 'pick:*/*'], ['shot', '최근 스크린샷', 'recent:screenshot'], ['download', '최근 다운로드', 'recent:download']];
@@ -2344,6 +2358,7 @@ document.addEventListener('click', function (e) {
   if (t.closest('#chatMenu')) { openChatMenu(); return; }
   if (t.closest('#pairOk')) { call('apiAssist', 'pair_ok').then(function () { S.data.assistPair = null; toast('비서를 연결했어요'); chatDraw(); }).catch(function (e2) { toast(e2.message); }); return; }
   if (t.closest('#chatPlus')) { openChatPlus(); return; }
+  if (t.closest('#wakeTog')) { var cur = LedgerApp.wakeState(); LedgerApp.wakeSet(cur === 'off'); if (cur !== 'off') __wake('off'); return; }
   if (t.closest('#chatVoice')) { LedgerApp.voice(); return; }
   if (t.closest('#filesPermGo')) { closeSheet(); if (window.LedgerApp && LedgerApp.openFilesPerm) LedgerApp.openFilesPerm(); return; }
   var at = t.closest('[data-attach]'); if (at) {

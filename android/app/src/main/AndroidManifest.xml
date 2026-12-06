@@ -12,6 +12,11 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- 비서와 음성 대화 (대화 화면이 열려 있을 때만 들음) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 「비서야」 호출어: 켜 두면 폰 안에서만 계속 들음 (상단에 알림이 떠 있음) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
@@ -84,6 +89,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <service android:name=".WakeService" android:exported="false" android:foregroundServiceType="microphone" />
 
         <receiver android:name=".AssistWidget" android:exported="true" android:label="비서">
             <intent-filter>
