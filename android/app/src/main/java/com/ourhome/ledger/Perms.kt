@@ -27,6 +27,7 @@ object Perms {
             .put("mic", has(a, Manifest.permission.RECORD_AUDIO))
             .put("files", Files.allowed())
             .put("overlay", Settings.canDrawOverlays(a))
+            .put("grab", ActivityLogService.enabled(a))
             .put("usage", UsageWorker.granted(a) && prefs.usageOn)
             .put("activity", ActivityLogService.enabled(a) && prefs.activityOn)
             .put("restricted", Build.VERSION.SDK_INT >= 33)
@@ -48,6 +49,7 @@ object Perms {
             "overlay" -> go(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg))
             "usage" -> { prefs.usageOn = true; if (!UsageWorker.granted(a)) UsageWorker.openSettings(a) }
             "activity" -> { prefs.activityOn = true; if (!ActivityLogService.enabled(a)) ActivityLogService.openSettings(a) }
+            "grab" -> ActivityLogService.openSettings(a)
             "appinfo" -> go(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg))
             "setup" -> a.startActivity(Intent(a, MainActivity::class.java))
         }

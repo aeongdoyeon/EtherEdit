@@ -2025,7 +2025,8 @@ var PERMS = [
     ['calendar', 'calendar', '캘린더', '일정 챙기기 · "일정 넣어 줘"'],
     ['mic', 'mic', '마이크', '음성 대화 · 「비서야」'],
     ['files', 'file', '파일', '"방금 받은 거 정리해 줘"'],
-    ['overlay', 'spark', '다른 앱 위에 표시', '「비서야」 하면 바로 뜨게']] },
+    ['overlay', 'spark', '다른 앱 위에 표시', '「비서야」 하면 바로 뜨게'],
+    ['grab', 'shot', '화면 가져오기 버튼', '카톡 대화·사진을 버튼 하나로 비서에게']] },
   { g: '맞춤 분석', opt: true, items: [
     ['usage', 'phone', '앱 사용 시간', '어떤 앱을 언제 쓰는지 (내용은 안 봐요)'],
     ['activity', 'trend', '앱 안 활동', '검색어·누른 것으로 더 잘 챙기기']] }];
@@ -2037,7 +2038,7 @@ function permEntry() {
 }
 function permsHtml() {
   var st = permState(), need = PERMS[0].items, ok = need.filter(function (it) { return st[it[0]]; }).length;
-  var blocked = st.restricted && (!st.push || !st.sms || !st.activity);
+  var blocked = st.restricted && (!st.push || !st.sms || !st.activity || !st.grab);
   return '<h3>폰 권한</h3><div class="psum ' + (ok === need.length ? 'good' : 'warn') + '">' + ic(ok === need.length ? 'check' : 'alert', 18) +
     '<span>' + (ok === need.length ? '자동 기록 준비 완료' : '자동 기록에 필요한 권한 ' + (need.length - ok) + '개가 꺼져 있어요') + '</span></div>' +
     PERMS.map(function (g) {

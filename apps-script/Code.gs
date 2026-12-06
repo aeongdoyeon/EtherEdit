@@ -1304,7 +1304,8 @@ function apiAssist(key, kind, arg) {
       var id = saveAssistFile_(String(f.name || 'file').slice(0, 120), String(f.mime || 'application/octet-stream'), data);
       var meta = { type: 'file', id: id, name: String(f.name || 'file').slice(0, 120), mime: String(f.mime || ''), size: Math.round(data.length * 3 / 4), src: String(f.src || '') };
       assistSheet_().appendRow([new Date(), String(f.text || '').slice(0, 2000), '', 'u', JSON.stringify(meta)]);
-      pp.setProperty('ASSIST_PENDING', String(Date.now())); return meta;
+      if (!f.quiet) pp.setProperty('ASSIST_PENDING', String(Date.now()));   // quiet: 여러 개를 올리는 중 (마지막 말과 함께 비서가 받음)
+      return meta;
     }
     case 'fileget': return readAssistFile_(String(arg || ''));
     case 'last': return Number(pp.getProperty('ASSIST_LAST') || 0);   // 비서가 마지막으로 말한 시각 (가볍게 확인용)

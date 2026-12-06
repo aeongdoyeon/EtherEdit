@@ -32,7 +32,21 @@ class ActivityLogService : AccessibilityService() {
     private var queryPkg = ""
     private var skip: Set<String> = emptySet()
 
+    private var grab: ScreenGrab? = null
+    private var grabbing = false
+
     override fun onServiceConnected() {
+        // 「화면 가져오기」 버튼: 누르면 지금 화면(카톡이면 대화 전체)을 비서에게
+        grab = ScreenGrab(this)
+        try {
+            accessibilityButtonController.registerAccessibilityButtonCallback(object : android.accessibilityservice.AccessibilityButtonController.AccessibilityButtonCallback() {
+                override fun onClicked(c: android.accessibilityservice.AccessibilityButtonController) {
+                    // 누른 동안만 모든 앱 화면을 읽을 수 있게 잠깐 풀었다가, 끝나면 원래대로
+                    grabbing = true; serviceInfo = serviceInfo.apply { packageNames = null }
+                    grab?.start { grabbing = false; val apps = AppLog.apps(this@ActivityLogService); serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray() } }
+                }
+            })
+        } catch (_: Exception) {}
         // 서버에서 받은 앱 목록으로 바꿈 (없으면 네이버 지도)
         val apps = AppLog.apps(this)
         serviceInfo = serviceInfo.apply { packageNames = if ("*" in apps) null else apps.toTypedArray() }
@@ -41,7 +55,7 @@ class ActivityLogService : AccessibilityService() {
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         val pkg = e.packageName?.toString() ?: return
-        if (pkg in skip || !Prefs(this).activityOn) return
+        if (grabbing || pkg in skip || !Prefs(this).activityOn) return
         val now = System.currentTimeMillis()
         // 다 친 검색어: 4초 동안 안 바뀌었거나 다른 동작이 생기면 확정
         if (query.isNotEmpty() && (now - queryAt > 4000 || e.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) flushQuery()

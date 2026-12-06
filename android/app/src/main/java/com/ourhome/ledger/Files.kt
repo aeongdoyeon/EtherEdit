@@ -53,10 +53,10 @@ object Files {
         return Triple(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
     }
 
-    private fun post(ctx: Context, k: String, name: String, mime: String, bytes: ByteArray, text: String, src: String): JSONObject {
+    private fun post(ctx: Context, k: String, name: String, mime: String, bytes: ByteArray, text: String, src: String, quiet: Boolean = false): JSONObject {
         val e = encode(name, mime, bytes) ?: return JSONObject().put("ok", false).put("error", "$name: 8MB가 넘어서 못 보내요")
         val p = Prefs(ctx)
-        val arg = JSONObject().put("name", e.first).put("mime", e.second).put("data", e.third).put("text", text).put("src", src)
+        val arg = JSONObject().put("name", e.first).put("mime", e.second).put("data", e.third).put("text", text).put("src", src).put("quiet", quiet)
         return Sender.post(p.url, JSONObject().put("rpc", "apiAssist").put("h", p.key).put("k", k).put("args", JSONArray().put("file").put(arg)))
     }
 
@@ -81,6 +81,12 @@ object Files {
         }
         if (ok > 0) ReplyWorker.start(ctx, k)
         return if (ok > 0) "ok:$ok" else "err:$err"
+    }
+
+    /** 이 앱이 만든 파일(화면 가져오기) 올리기 */
+    fun uploadFile(ctx: Context, k: String, f: File, text: String, src: String, quiet: Boolean = false): String {
+        val r = post(ctx, k, f.name, mimeOf(f.name), f.readBytes(), text, src, quiet)
+        return if (r.optBoolean("ok")) "ok:1" else "err:" + r.optString("error")
     }
 
     /** 고른 파일(content://) 올리기 — 공유하기·위젯·파일 고르기 */

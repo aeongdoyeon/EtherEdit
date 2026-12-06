@@ -46,6 +46,7 @@ class QuickAskActivity : Activity() {
             Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
             else -> emptyList()
         }
+        val grabbed = if (act == "grab") (intent.getStringArrayListExtra("files") ?: arrayListOf()).map { java.io.File(it) }.filter { it.exists() } else emptyList()
         val sharedText = if (act == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) ?: "" else ""
 
         val root = FrameLayout(this).apply { setBackgroundColor(0x66000000); setOnClickListener { finish() } }
@@ -76,17 +77,28 @@ class QuickAskActivity : Activity() {
                         scaleType = ImageView.ScaleType.FIT_START }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) })
                 } catch (_: Exception) {}
             }
+        } else if (grabbed.isNotEmpty()) {
+            val n = intent.getIntExtra("lines", 0); val p = intent.getIntExtra("photos", 0)
+            info.text = (intent.getStringExtra("title") ?: "화면") + " · 글 ${n}줄" + (if (p > 0) " · 사진 ${p}장" else "") + " 가져왔어요"
         } else if (uris.isNotEmpty()) {
             info.text = "파일 ${uris.size}개 · " + uris.take(3).joinToString(", ") { nameOf(it) } + if (uris.size > 3) " 외" else ""
         } else info.text = "답은 알림으로 드립니다."
 
         val input = EditText(this).apply {
-            hint = when { act == "screenshot" -> "무엇을 할까요? (비워 두면 정리)"; uris.isNotEmpty() -> "무엇을 할까요? (비워 두면 정리)"; else -> "무엇이든 물어보세요" }
+            hint = when { act == "screenshot" || grabbed.isNotEmpty() -> "무엇을 할까요? (비워 두면 정리)"; uris.isNotEmpty() -> "무엇을 할까요? (비워 두면 정리)"; else -> "무엇이든 물어보세요" }
             setText(sharedText); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             minLines = 2; maxLines = 6; textSize = 15f; setTextColor(color(R.color.text)); setHintTextColor(color(R.color.text2))
             setBackgroundResource(R.drawable.input_bg); setPadding(dp(14), dp(12), dp(14), dp(12)); gravity = Gravity.TOP
         }
         sheet.addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        if (grabbed.isNotEmpty() || act == "screenshot" || uris.isNotEmpty()) {
+            val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+            for (c in listOf("령기오빠한테 보내 줘", "정리해 줘", "보관해 둬")) chips.addView(TextView(this).apply {
+                text = c; textSize = 13f; setTextColor(color(R.color.text)); setBackgroundResource(R.drawable.chip_bg); setPadding(dp(12), dp(7), dp(12), dp(7))
+                setOnClickListener { input.setText(c); input.setSelection(c.length) }
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
+            sheet.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
+        }
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
         row.addView(Button(this).apply { text = "앱에서 열기"; isAllCaps = false; setTextColor(color(R.color.text2)); setBackgroundColor(0)
@@ -97,13 +109,20 @@ class QuickAskActivity : Activity() {
         sheet.addView(row)
         send.setOnClickListener {
             val t = input.text.toString().trim()
-            if (t.isEmpty() && shots.isEmpty() && uris.isEmpty()) return@setOnClickListener
+            if (t.isEmpty() && shots.isEmpty() && uris.isEmpty() && grabbed.isEmpty()) return@setOnClickListener
             send.isEnabled = false; send.text = "보내는 중"
             val k = prefs.viewKey; val ctx = applicationContext
             Thread {
                 val r = try {
                     when {
                         act == "screenshot" && shots.isNotEmpty() -> Files.uploadRecent(ctx, k, "screenshot", 1, "", t.ifEmpty { "이 스크린샷 정리해 주세요" })
+                        grabbed.isNotEmpty() -> { var ok = 0; var err = ""
+                            // 파일은 조용히 다 올리고, 마지막에 할 말을 보내서 비서가 한 번에 받게
+                            grabbed.forEach { f -> val x = Files.uploadFile(ctx, k, f, "", "화면 가져오기", true); if (x.startsWith("ok")) ok++ else err = x }
+                            if (ok > 0) {
+                                Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", k)
+                                    .put("args", JSONArray().put("ask").put("(위에 화면 가져오기로 보낸 ${intent.getStringExtra("title") ?: ""} 첨부 ${ok}개) " + t.ifEmpty { "정리해 주세요" })))
+                                ReplyWorker.start(ctx, k); "ok:$ok" } else err }
                         uris.isNotEmpty() -> { var ok = 0; var err = ""
                             uris.forEachIndexed { i, u -> val x = Files.uploadUri(ctx, k, u, if (i == 0) t.ifEmpty { "이 파일 보고 정리해 주세요" } else ""); if (x.startsWith("ok")) ok++ else err = x }
                             if (ok > 0) { ReplyWorker.start(ctx, k); "ok:$ok" } else err }
