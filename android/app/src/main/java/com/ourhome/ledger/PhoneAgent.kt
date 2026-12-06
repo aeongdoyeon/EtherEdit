@@ -32,6 +32,8 @@ object PhoneAgent {
     private val BLOCK = Regex("^(전송|보내기|send|결제|결제하기|구매|구매하기|송금|이체|삭제|삭제하기|나가기|채팅방 나가기|차단|신고|탈퇴|확인 후 송금)$", RegexOption.IGNORE_CASE)
     private var last = listOf<Rect>()
     @Volatile private var stoppedAt = 0L
+    /** 새 지시가 오면 하던 조작은 그만두고 새것부터 (말로 끼어들었을 때) */
+    @Volatile private var gen = 0
     /** 음성 대화에서 시작한 조작이면, 다 가져온 뒤 음성 대화로 돌아감 */
     @Volatile var voice = false
     private var pill: LinearLayout? = null
@@ -47,7 +49,8 @@ object PhoneAgent {
         }
         val s = ActivityLogService.live() ?: run { report(ctx, "[폰 화면] 폰 조작을 못 했어요: 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 주인에게 켜 달라고 하세요."); return "noperm" }
         if (System.currentTimeMillis() - stoppedAt < 120_000) { report(ctx, "[폰 화면] 주인이 「멈추기」를 눌러서 폰 조작을 멈췄어요. 다시 할지 주인에게 물어보세요."); return "stopped" }
-        ui.post { run(s, a) }
+        val g = ++gen
+        ui.post { if (g == gen) run(s, a) }
         return "ok"
     }
 
@@ -58,25 +61,32 @@ object PhoneAgent {
     private fun run(s: ActivityLogService, a: JSONObject) {
         val steps = if (a.optString("op") == "run") a.optJSONArray("steps") ?: JSONArray() else JSONArray().put(a)
         s.unlockAll()
-        exec(s, steps, 0, a.optBoolean("shot"), 0)
+        val g = gen
+        exec(s, steps, 0, a.optBoolean("shot"), 0, g)
+    }
+
+    /** 말로 「그만」 했을 때 등: 조작을 멈추고 비서에게 알림 */
+    fun stopAll(s: ActivityLogService, why: String) {
+        gen++; stoppedAt = System.currentTimeMillis(); ui.post { hidePill(); s.relockAll(); s.stopGrab() }
+        Thread { report(s, "[폰 화면] $why") }.start()
     }
 
     private fun label(st: JSONObject): String = st.optString("note").ifEmpty {
         when (st.optString("op")) { "open" -> "앱 여는 중"; "tap" -> "「${st.optString("text")}」 누르는 중".replace("「」 ", ""); "find" -> "「${st.optString("text")}」 찾는 중"
             "scroll" -> "넘기는 중"; "back" -> "뒤로"; "type" -> "입력하는 중"; "grab" -> "대화 가져오는 중"; else -> "화면 보는 중" } }
 
-    private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int) {
-        if (stopped()) return
+    private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int, g: Int) {
+        if (stopped() || g != gen) return
         if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, "", shotFlag) }, 500); return }
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "비서가 폰을 다루는 중 · " + (if (steps.length() > 1) "${i + 1}/${steps.length()} · " else "") + label(st))
-        val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0) }, d) }
+        val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }
         val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", true) }, 300) }
         try {
             when (op) {
                 "grab" -> { hidePill(); val v = voice || st.optBoolean("voice"); voice = false; s.grabFor(st.optString("then", "정리해 주세요"), v); return }
                 "wait" -> { next(st.optLong("ms", 1000)); return }
-                "find" -> { find(s, st.optString("text"), 0) { err -> if (err.isEmpty()) next(900) else fail(err) }; return }
+                "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find; if (err.isEmpty()) next(900) else fail(err) }; return }
                 "open" -> {
                     val li = s.packageManager.getLaunchIntentForPackage(st.optString("app"))
                     if (li == null) { fail("앱을 못 찾았어요: ${st.optString("app")}"); return }
@@ -85,7 +95,7 @@ object PhoneAgent {
                 "tap" -> {
                     val r = tap(s, st)
                     // 화면이 아직 안 떴을 수 있으니 잠깐씩 세 번 더 찾아봄
-                    if (r == NOT_FOUND && retry < 3) { ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1) }, 600); return }
+                    if (r == NOT_FOUND && retry < 3) { ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, 600); return }
                     if (r.isNotEmpty()) { fail(r); return }
                     next(900); return
                 }
@@ -139,7 +149,10 @@ object PhoneAgent {
         ui.removeCallbacks(autoHide); ui.postDelayed(autoHide, 45_000)
     }
 
-    private val autoHide = Runnable { ActivityLogService.live()?.let { hidePill(); it.relockAll() } }
+    private val autoHide = Runnable { ActivityLogService.live()?.let {
+        // 음성으로 대화 중이면 표시는 남겨 둠 (계속 듣는 중)
+        if (VoicePill.active) showPill(it, "비서가 다음 일을 정하는 중 · 말씀하시면 들어요") else hidePill()
+        it.relockAll() } }
 
     /** 번호(지난 화면의 n번) 또는 글자로 누르기 */
     private fun tap(s: ActivityLogService, a: JSONObject): String {
@@ -281,7 +294,7 @@ object PhoneAgent {
         val dp = s.resources.displayMetrics.density
         val tv = TextView(s).apply { text = t; textSize = 13f; setTextColor(0xFFFFFFFF.toInt()) }
         val stop = TextView(s).apply { text = "  멈추기"; textSize = 13f; setTextColor(0xFFFFD54F.toInt()); paint.isFakeBoldText = true
-            setOnClickListener { stoppedAt = System.currentTimeMillis(); hidePill(); s.relockAll(); s.stopGrab()
+            setOnClickListener { stoppedAt = System.currentTimeMillis(); gen++; hidePill(); s.relockAll(); s.stopGrab(); VoicePill.stop()
                 Thread { report(s, "[폰 화면] 주인이 「멈추기」를 눌러서 폰 조작을 멈췄어요.") }.start() } }
         val l = LinearLayout(s).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())

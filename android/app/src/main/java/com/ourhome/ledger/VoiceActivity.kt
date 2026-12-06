@@ -35,6 +35,11 @@ import java.util.Locale
 class VoiceActivity : Activity() {
     companion object {
         @Volatile var open = false
+        /** 「됐어·그만·빠이」 같은 끝내는 말 */
+        fun bye(t: String): Boolean {
+            val x = t.replace(" ", "").replace(Regex("[.!?~]"), "")
+            return x.length <= 12 && Regex("^(됐어|됐어요|됐다|그만|그만해|멈춰|스톱|끝|끝내|끝내자|끝났어|빠이|바이|빠빠이|안녕|잘가|고마워|고마워요|감사합니다|이제됐어|수고했어|오케이됐어)").containsMatchIn(x)
+        }
         /** 「~하겠습니다」처럼 비서가 아직 하는 중인 말 */
         private val WORK = Regex("겠습니다|잠시만|기다려 주세요|하는 중|확인 중|가져오는 중|찾는 중|정리 중")
     }
@@ -57,6 +62,7 @@ class VoiceActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = Prefs(this); open = true
+        VoicePill.stop(resumeWake = false)   // 작은 표시로 듣던 중이면 큰 창으로 넘겨받음
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // 「비서야」로 불렸을 때: 화면을 켜고, 잠겨 있으면 지문·얼굴로 잠금을 풀어야 대화 시작 (개인 내역 보호)
         if (intent.getBooleanExtra("wake", false) && android.os.Build.VERSION.SDK_INT >= 27) {
@@ -104,7 +110,7 @@ class VoiceActivity : Activity() {
         }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { ui.post { if (id == "bye") finish() else if (!closed) listen() } }
+            override fun onDone(id: String?) { ui.post { if (id == "bye") { if (handOff) ActivityLogService.live()?.let { VoicePill.start(it) }; finish() } else if (!closed) listen() } }
             @Deprecated("") override fun onError(id: String?) { ui.post { if (!closed) listen() } }
         })
         if (locked) { deferred = true; status.text = "잠금을 풀면 바로 들을게요" } else begin()
@@ -113,6 +119,8 @@ class VoiceActivity : Activity() {
     private var audioErr = 0
     @Volatile private var grabbing = false
     @Volatile private var awaiting = false
+    /** 폰 조작으로 넘겨줌 → 창을 닫고 작은 표시로 계속 들음 */
+    @Volatile private var handOff = false
     @Volatile private var working = false
     private var lastMove = System.currentTimeMillis()
     @Volatile private var grabNote = ""
@@ -170,10 +178,7 @@ class VoiceActivity : Activity() {
             } } }, 600)
     }
 
-    private fun isBye(t: String): Boolean {
-        val x = t.replace(" ", "").replace(Regex("[.!?~]"), "")
-        return x.length <= 12 && Regex("^(됐어|됐어요|됐다|그만|그만해|끝|끝내|끝내자|끝났어|빠이|바이|빠빠이|안녕|잘가|고마워|고마워요|감사합니다|이제됐어|수고했어|오케이됐어)").containsMatchIn(x)
-    }
+    private fun isBye(t: String) = bye(t)
 
     private fun state(s: String, listening: Boolean) {
         status.text = s
@@ -246,7 +251,7 @@ class VoiceActivity : Activity() {
         awaiting = false; lastMove = System.currentTimeMillis()
         working = acted || WORK.containsMatchIn(text)
         // 폰을 직접 다뤄야 하면 말을 마치고 창을 내려서 화면을 비켜 줌 (조작 중엔 아래쪽 「비서가 폰을 다루는 중」 표시)
-        if (handOff) { closed = true; sr?.cancel(); speak(text.ifBlank { "폰에서 직접 해 보겠습니다." } + grabNote, "bye"); return }
+        if (handOff) { this.handOff = true; closed = true; sr?.cancel(); speak(text.ifBlank { "폰에서 직접 해 보겠습니다." } + grabNote, "bye"); return }
         speak(text + grabNote, "a"); grabNote = ""
     }
 
@@ -290,6 +295,6 @@ class VoiceActivity : Activity() {
     override fun onDestroy() {
         closed = true; open = false; ui.removeCallbacksAndMessages(null); thread?.interrupt()
         try { sr?.destroy() } catch (_: Exception) {}
-        tts?.shutdown(); WakeService.send(this, "resume"); super.onDestroy()
+        tts?.shutdown(); if (!handOff && !VoicePill.active) WakeService.send(this, "resume"); super.onDestroy()
     }
 }
