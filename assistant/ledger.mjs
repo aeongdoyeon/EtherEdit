@@ -47,7 +47,7 @@ async function api(cmd, ...args) {
   for (let i = 0; ; i++) {
     try { return await api1(cmd, args); }
     catch (e) {
-      if (e.server || i >= 2 || !RETRY.has(cmd)) throw e;   // 쓰기 명령(add·keep·update·remember…)은 두 번 들어갈 수 있어 다시 안 보냄
+      if (e.server || i >= 2 || !RETRY.has(cmd) || (cmd === 'say' && args[2])) throw e;   // 폰 조작·캘린더 같은 할 일이 붙은 say도 다시 안 보냄   // 쓰기 명령(add·keep·update·remember…)은 두 번 들어갈 수 있어 다시 안 보냄
       if (cmd === 'say') {   // 끊겼어도 이미 저장됐을 수 있음
         try { const m = await api1('msgs', [3]); if (m.some(x => x.r === 'a' && (x.t || '') === String(args[0] || '').slice(0, 4000) && Date.now() - x.at < 120000)) return; } catch (_) {}
       }
