@@ -2558,7 +2558,8 @@ document.addEventListener('click', function (e) {
     if (pm.classList.contains('on')) {
       if (k === 'usage' && confirm('앱 사용 시간 모으기를 멈출까요?')) { LedgerApp.setUsage(false); __perms(); }
       else if (k === 'activity' && confirm('앱 안 활동 기록을 멈출까요?')) { LedgerApp.setActivity(false); __perms(); }
-      else if (k !== 'usage' && k !== 'activity') toast('이미 켜져 있어요');
+      // 켜져 있어도 누르면 설정 화면을 열어 줌 (껐다 켜기·다시 설정용)
+      else if (k !== 'usage' && k !== 'activity') { toast('설정 화면을 열어요. 껐다 켜려면 여기서 바꿔 주세요'); LedgerApp.permOpen(k); }
       return;
     }
     LedgerApp.permOpen(k); return;

@@ -118,7 +118,9 @@ const C = {
     if (!a.length || /^\d+$/.test(a[0])) return C.apps(a);   // phone 7 = 예전 사용 시간 명령
     const op = a.shift(); const act = { type: 'phone', op };
     if (op === 'run') {   // phone run "open com.kakao.talk; tap 채팅; find 잘앤제니뜨; grab 령기오빠한테 보내 줘" — 폰이 혼자 쭉 진행
-      const shot = a.includes('--shot'); const plan = a.filter(x => x !== '--shot').join(' ');
+      const shareText = opt(a, 'share-text'), shareFiles = opt(a, 'share-files');
+      const send = a.includes('--send'), shot = a.includes('--shot'); const plan = a.filter(x => x !== '--shot' && x !== '--send').join(' ');
+      if (send) act.send = true; if (shareText) act.shareText = shareText; if (shareFiles) act.shareFiles = shareFiles.split(',').map(x => x.trim()).filter(Boolean);
       act.steps = plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
         const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
         if (v === 'open') return { op: 'open', app: rest };
@@ -127,6 +129,7 @@ const C = {
         if (v === 'scroll') return { op: 'scroll', dir: rest || 'down' };
         if (v === 'grab') return { op: 'grab', then: rest || '정리해 주세요' };
         if (v === 'wait') return { op: 'wait', ms: +rest || 1000 };
+        if (v === 'share') return { op: 'share', text: rest === 'files' ? 'files' : 'text' };
         return { op: v };
       });
       if (shot) act.shot = true;

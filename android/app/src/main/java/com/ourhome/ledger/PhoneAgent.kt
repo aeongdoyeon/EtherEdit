@@ -30,6 +30,11 @@ import org.json.JSONObject
 object PhoneAgent {
     private val ui = Handler(Looper.getMainLooper())
     private val BLOCK = Regex("^(전송|보내기|send|결제|결제하기|구매|구매하기|송금|이체|삭제|삭제하기|나가기|채팅방 나가기|차단|신고|탈퇴|확인 후 송금)$", RegexOption.IGNORE_CASE)
+    /** 주인이 「직접 보내도 돼」라고 한 경우(send=true): 보내기·전송은 눌러도 됨. 돈·삭제·나가기·차단은 여전히 절대 안 됨 */
+    private val BLOCK_ALWAYS = Regex("^(결제|결제하기|구매|구매하기|송금|이체|삭제|삭제하기|나가기|채팅방 나가기|차단|신고|탈퇴|확인 후 송금)$", RegexOption.IGNORE_CASE)
+    @Volatile private var allowSend = false
+    @Volatile private var shareText = ""
+    @Volatile private var shareFiles = listOf<String>()
     private var last = listOf<Rect>()
     @Volatile private var stoppedAt = 0L
     /** 새 지시가 오면 하던 조작은 그만두고 새것부터 (말로 끼어들었을 때) */
@@ -60,6 +65,9 @@ object PhoneAgent {
      */
     private fun run(s: ActivityLogService, a: JSONObject) {
         val steps = if (a.optString("op") == "run") a.optJSONArray("steps") ?: JSONArray() else JSONArray().put(a)
+        allowSend = a.optBoolean("send")
+        shareText = a.optString("shareText")
+        shareFiles = a.optJSONArray("shareFiles")?.let { j -> (0 until j.length()).map { j.getString(it) } } ?: emptyList()
         s.unlockAll()
         val g = gen
         exec(s, steps, 0, a.optBoolean("shot"), 0, g)
@@ -84,8 +92,20 @@ object PhoneAgent {
         val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", true) }, 300) }
         try {
             when (op) {
-                "grab" -> { hidePill(); val v = voice || st.optBoolean("voice"); voice = false; s.grabFor(st.optString("then", "정리해 주세요"), v); return }
+                "grab" -> { hidePill(); val v = VoicePill.active; voice = false; s.grabFor(st.optString("then", "정리해 주세요"), v); return }
                 "wait" -> { next(st.optLong("ms", 1000)); return }
+                // 카톡 공유창 열기: share text = 정리한 글, share files = 사진·파일 (서버 첨부 id)
+                "share" -> {
+                    val what = st.optString("text", "text")
+                    Thread {
+                        try {
+                            val p = Prefs(s)
+                            val (uris, type) = if (what == "files") Share.fetch(s, p.viewKey, shareFiles) else (ArrayList<android.net.Uri>() to "text/plain")
+                            if (what == "files" && uris.isEmpty()) { ui.post { fail("보낼 파일을 못 받았어요") }; return@Thread }
+                            ui.post { try { s.startActivity(Share.kakaoIntent(s, shareText, uris, type)); next(1800) } catch (e: Exception) { fail("카톡 공유창을 못 열었어요") } }
+                        } catch (e: Exception) { ui.post { fail("공유 준비 실패: ${e.message}") } }
+                    }.start(); return
+                }
                 "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find; if (err.isEmpty()) next(900) else fail(err) }; return }
                 "open" -> {
                     val li = s.packageManager.getLaunchIntentForPackage(st.optString("app"))
@@ -171,7 +191,8 @@ object PhoneAgent {
         if (target == null && box == null) return NOT_FOUND
         // 보내기·결제 같은 버튼은 절대 안 누름
         var x = target; var d = 0
-        while (x != null && d < 4) { val t = (x.text ?: x.contentDescription)?.toString()?.trim().orEmpty(); if (BLOCK.matches(t)) return "「$t」은 주인이 직접 눌러야 해서 안 눌렀어요"; x = x.parent; d++ }
+        val block = if (allowSend) BLOCK_ALWAYS else BLOCK
+        while (x != null && d < 4) { val t = (x.text ?: x.contentDescription)?.toString()?.trim().orEmpty(); if (block.matches(t)) return "「$t」은 주인이 직접 눌러야 해서 안 눌렀어요"; x = x.parent; d++ }
         var c = target; d = 0
         while (c != null && !c.isClickable && d < 6) { c = c.parent; d++ }
         if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return ""

@@ -55,7 +55,7 @@ class WakeService : Service(), RecognitionListener {
         Thread {
             try {
                 if (model == null) model = Model(modelDir(this).path)
-                val rec = Recognizer(model, 16000f, GRAMMAR)
+                val rec = Recognizer(model, 16000f, GRAMMAR).apply { setWords(true) }
                 speech = SpeechService(rec, 16000f).also { it.startListening(this) }
             } catch (_: Exception) { stopSelf() }
         }.start()
@@ -64,8 +64,16 @@ class WakeService : Service(), RecognitionListener {
     private fun pause() { try { speech?.stop(); speech?.shutdown() } catch (_: Exception) {}; speech = null }
 
     private fun heard(json: String?) {
-        val t = try { JSONObject(json ?: "").let { it.optString("text").ifEmpty { it.optString("partial") } } } catch (_: Exception) { "" }
-        if (!WAKE.containsMatchIn(t)) return
+        // 부르지 않았는데 뜨지 않게: 말이 끝난 최종 결과만, 「비서야/헤이 비서」로 시작할 때만, 단어마다 확신이 높을 때만
+        val o = try { JSONObject(json ?: "") } catch (_: Exception) { return }
+        val t = o.optString("text").trim(); if (t.isEmpty()) return
+        if (!WAKE_START.containsMatchIn(t)) return
+        val words = o.optJSONArray("result")
+        if (words != null) {
+            var low = false
+            for (k in 0 until minOf(words.length(), 2)) if (words.getJSONObject(k).optDouble("conf", 1.0) < 0.9) low = true
+            if (low) return
+        }
         pause()
         val i = Intent(this, VoiceActivity::class.java).putExtra("wake", true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -99,7 +107,7 @@ class WakeService : Service(), RecognitionListener {
         h.postDelayed({ talking = false; resume() }, 20_000)   // 알림을 안 누르면 다시 기다림
     }
 
-    override fun onPartialResult(h: String?) = heard(h)
+    override fun onPartialResult(h: String?) {}   // 말 중간 결과로는 안 깸 (잘못 깨는 걸 줄임)
     override fun onResult(h: String?) = heard(h)
     override fun onFinalResult(h: String?) = heard(h)
     override fun onError(e: Exception?) { pause(); h.postDelayed({ resume() }, 3000) }
@@ -110,7 +118,7 @@ class WakeService : Service(), RecognitionListener {
     companion object {
         private const val CH = "wake"
         private const val NID = 7101
-        private val WAKE = Regex("비서 ?야|헤이 ?비서")
+        private val WAKE_START = Regex("^(비서 ?야|헤이 ?비서)( |$)")
         // 「비서 야」 외에 흔한 말을 함께 넣어서 다른 말을 비서로 잘못 듣지 않게 함
         private const val GRAMMAR = "[\"비서 야\", \"헤이 비서\", \"비서\", \"[unk]\", " +
             "\"오늘\", \"내일\", \"어제\", \"지금\", \"이거\", \"그거\", \"뭐\", \"왜\", \"어디\", \"언제\", \"누구\", \"얼마\", \"몇\", \"시\", \"분\", \"날씨\", \"일정\", \"알려 줘\", \"해 줘\", \"어때\", \"좋아\", \"네\", \"아니\", \"응\", \"그래\", \"진짜\", \"너무\", \"많이\", \"조금\", \"집\", \"회사\", \"밥\", \"먹어\", \"커피\", \"가자\", \"엄마\", \"아빠\", \"오빠\", \"언니\", \"여보\", \"고양이\", \"돈\", \"카드\", \"썼어\", \"샀어\", \"배달\", \"주문\", \"전화\", \"문자\", \"사진\", \"틀어\", \"꺼\", \"켜\", \"티비\", \"드라마\", \"회의\", \"출근\", \"퇴근\", \"병원\", \"시간\", \"저녁\", \"아침\", \"점심\", \"주말\", \"여기\", \"거기\", \"이제\", \"그냥\", \"근데\", \"그리고\", \"고마워\", \"안녕\", \"우리\", \"너\", \"나\", \"이\", \"그\", \"저\", \"것\", \"거\", \"수\", \"좀\", \"다\", \"또\", \"더\", \"안\", \"못\", \"잘\", \"하고\", \"했어\", \"있어\", \"없어\", \"같아\", \"봐\", \"말\", \"이야\", \"예요\", \"요\", \"어\", \"아\", \"음\", \"사람\", \"친구\", \"마트\", \"차\", \"버스\", \"지하철\", \"택시\", \"물\", \"비\", \"비가\", \"비싸\", \"비상\", \"비슷한\", \"비밀\", \"비행기\", \"서울\", \"서비스\", \"야\", \"헤이\"]"

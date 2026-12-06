@@ -1,6 +1,7 @@
 package com.ourhome.ledger
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -13,7 +14,7 @@ import java.io.File
 object Share {
     private const val KAKAO = "com.kakao.talk"
 
-    private fun kakao(a: Activity) = try { a.packageManager.getPackageInfo(KAKAO, 0); true } catch (_: Exception) { false }
+    private fun kakao(a: Context) = try { a.packageManager.getPackageInfo(KAKAO, 0); true } catch (_: Exception) { false }
 
     private fun launch(a: Activity, i: Intent) {
         if (kakao(a)) { i.setPackage(KAKAO); try { a.startActivity(i); return } catch (_: Exception) { i.setPackage(null) } }
@@ -22,6 +23,33 @@ object Share {
 
     fun text(a: Activity, t: String) =
         a.runOnUiThread { launch(a, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t)) }
+
+    /** 서버 첨부를 받아 공유용 파일로 (비서가 직접 보낼 때도 씀) */
+    fun fetch(c: Context, k: String, ids: List<String>): Pair<ArrayList<Uri>, String> {
+        val p = Prefs(c)
+        val dir = File(c.cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+        val uris = ArrayList<Uri>(); val types = HashSet<String>()
+        for (id in ids) {
+            val r = Sender.post(p.url, JSONObject().put("rpc", "apiAssist").put("h", p.key).put("k", k).put("args", JSONArray().put("fileget").put(id)))
+            val f = r.optJSONObject("result") ?: continue
+            val name = f.optString("name", id).replace(Regex("[/\\\\:]"), "_")
+            val out = File(dir, name.ifBlank { id }); out.writeBytes(Base64.decode(f.optString("data"), Base64.DEFAULT))
+            uris.add(FileProvider.getUriForFile(c, "com.ourhome.ledger.share", out)); types.add(f.optString("mime", "*/*"))
+        }
+        val type = if (types.size == 1) types.first() else if (types.all { it.startsWith("image/") }) "image/*" else "*/*"
+        return uris to type
+    }
+
+    /** 카톡 공유창 열기 (서비스에서도) — 글 또는 파일 */
+    fun kakaoIntent(c: Context, text: String?, uris: List<Uri>, type: String): Intent {
+        val i = when {
+            uris.isEmpty() -> Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text ?: "")
+            uris.size == 1 -> Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0]).setType(type)
+            else -> Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)).setType(type)
+        }
+        if (kakao(c)) i.setPackage(KAKAO)
+        return i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
 
     /** 서버에 있는 첨부(id들)를 받아 카톡으로. 결과: ok | err:.. */
     fun files(a: Activity, k: String, ids: List<String>, view: Boolean = false): String {
