@@ -36,7 +36,7 @@ class WakeService : Service(), RecognitionListener {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         if (!on(this)) { stopSelf(); return START_NOT_STICKY }
         val n = Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("「비서야」 하고 부르세요").setContentText("폰 안에서만 듣고, 부르는 말 외에는 저장하거나 보내지 않아요")
+            .setContentTitle("「모찌야」 하고 부르세요").setContentText("폰 안에서만 듣고, 부르는 말 외에는 저장하거나 보내지 않아요")
             .setContentIntent(PendingIntent.getActivity(this, 9, Intent(this, VoiceActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true).build()
         channel(this)
@@ -125,9 +125,9 @@ class WakeService : Service(), RecognitionListener {
     companion object {
         private const val CH = "wake"
         private const val NID = 7101
-        private val WAKE_START = Regex("^(비서 ?야|헤이 ?비서)( |$)")
+        private val WAKE_START = Regex("^(비서 ?야|헤이 ?비서|모찌 ?야)( |$)")
         // 「비서 야」 외에 흔한 말을 함께 넣어서 다른 말을 비서로 잘못 듣지 않게 함
-        private const val GRAMMAR = "[\"비서 야\", \"헤이 비서\", \"비서\", \"[unk]\", " +
+        private const val GRAMMAR = "[\"비서 야\", \"헤이 비서\", \"모찌 야\", \"모찌\", \"비서\", \"[unk]\", " +
             "\"오늘\", \"내일\", \"어제\", \"지금\", \"이거\", \"그거\", \"뭐\", \"왜\", \"어디\", \"언제\", \"누구\", \"얼마\", \"몇\", \"시\", \"분\", \"날씨\", \"일정\", \"알려 줘\", \"해 줘\", \"어때\", \"좋아\", \"네\", \"아니\", \"응\", \"그래\", \"진짜\", \"너무\", \"많이\", \"조금\", \"집\", \"회사\", \"밥\", \"먹어\", \"커피\", \"가자\", \"엄마\", \"아빠\", \"오빠\", \"언니\", \"여보\", \"고양이\", \"돈\", \"카드\", \"썼어\", \"샀어\", \"배달\", \"주문\", \"전화\", \"문자\", \"사진\", \"틀어\", \"꺼\", \"켜\", \"티비\", \"드라마\", \"회의\", \"출근\", \"퇴근\", \"병원\", \"시간\", \"저녁\", \"아침\", \"점심\", \"주말\", \"여기\", \"거기\", \"이제\", \"그냥\", \"근데\", \"그리고\", \"고마워\", \"안녕\", \"우리\", \"너\", \"나\", \"이\", \"그\", \"저\", \"것\", \"거\", \"수\", \"좀\", \"다\", \"또\", \"더\", \"안\", \"못\", \"잘\", \"하고\", \"했어\", \"있어\", \"없어\", \"같아\", \"봐\", \"말\", \"이야\", \"예요\", \"요\", \"어\", \"아\", \"음\", \"사람\", \"친구\", \"마트\", \"차\", \"버스\", \"지하철\", \"택시\", \"물\", \"비\", \"비가\", \"비싸\", \"비상\", \"비슷한\", \"비밀\", \"비행기\", \"서울\", \"서비스\", \"야\", \"헤이\"]"
 
         fun on(ctx: Context) = ctx.getSharedPreferences("wake", MODE_PRIVATE).getBoolean("on", false)

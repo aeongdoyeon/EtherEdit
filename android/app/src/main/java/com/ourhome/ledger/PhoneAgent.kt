@@ -191,6 +191,7 @@ object PhoneAgent {
             for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
         walk(root, 0); return out
     }
+    private var sentTo = ""
     /** 보내기 버튼 (「보내기」「1 보내기」「전송」 등) */
     private val SEND = Regex("^(\\d+\\s*)?(보내기|전송|send)$|^(\\d+\\s*)보내기$", RegexOption.IGNORE_CASE)
 
@@ -219,13 +220,14 @@ object PhoneAgent {
         if (isSend) {
             if (!allowSend) return "「$tt」은 주인이 직접 눌러야 해서 안 눌렀어요"
             // 같은 사람이 목록·위쪽 칩에 두 번 나올 수 있어 이름으로 셈
-            val cnt = picked(root).map { (it.contentDescription ?: it.text).toString().removePrefix("선택함").trim(',', ' ') }.toSet().size
+            val who = picked(root).map { (it.contentDescription ?: it.text).toString().removePrefix("선택함").trim(',', ' ') }.toSet()
+            val cnt = who.size; sentTo = who.firstOrNull().orEmpty()
             val num = Regex("^(\\d+)").find(tt)?.groupValues?.get(1)?.toIntOrNull()
             if (cnt != 1 || (num != null && num != 1)) return "받는 사람이 ${maxOf(cnt, num ?: 0)}명 선택돼 있어서 안 보냈어요 (1명만 골라야 보냄)"
         }
         var c = target; d = 0
         while (c != null && !c.isClickable && d < 6) { c = c.parent; d++ }
-        if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return ""
+        if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { if (isSend) Pet.sent(s, sentTo); return "" }
         if (isSend || target == null && allowSend) return "보내기 버튼을 못 눌렀어요 (글자로 「tap 보내기」를 써 주세요)"
         val b = box ?: return "못 눌렀어요"
         val p = Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()) }

@@ -77,7 +77,7 @@
         <activity
             android:name=".ChatPopActivity"
             android:exported="false"
-            android:label="비서"
+            android:label="모찌"
             android:theme="@style/SheetTheme"
             android:excludeFromRecents="true"
             android:taskAffinity=".chat"

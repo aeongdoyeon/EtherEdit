@@ -21,7 +21,7 @@ import kotlin.math.abs
 import kotlin.random.Random
 
 /**
- * 화면에 사는 아기 턱시도 비서 고양이 (도트, assistant/pet/tux.py로 그림).
+ * 화면에 사는 아기 턱시도 비서 고양이 「모찌」 (도트, assistant/pet/tux.py로 그림).
  *
  * 비서 상태에 따라 (먼저 것이 우선):
  *  쓰담 받는 중(하트) → 말하는 중(입 벙긋) → 듣는 중(귀 쫑긋·소리 물결) → 일하는 중(노트북·메모·돋보기·서류 나르기·폰·도장 번갈아)
@@ -37,6 +37,7 @@ object Pet {
     @Volatile private var talkUntil = 0L
     @Volatile private var workUntil = 0L
     @Volatile private var thinkUntil = 0L
+    @Volatile private var sendUntil = 0L
     @Volatile var lastAct = System.currentTimeMillis()
     /** 채팅창이 열려 있으면 그 위(창 꼭대기)에 앉음 */
     @Volatile private var perchY = -1
@@ -51,6 +52,12 @@ object Pet {
         when (m) { "talk" -> { talkUntil = until; thinkUntil = 0 }; "work" -> workUntil = until }
         ActivityLogService.live()?.let { ensure(it) }
     }
+    /** 비서가 카톡을 직접 보냄: 종이비행기 + 누구에게 보냈는지 알림 */
+    fun sent(ctx: Context, to: String) {
+        sendUntil = System.currentTimeMillis() + 3600; lastAct = System.currentTimeMillis()
+        ui.post { Toast.makeText(ctx.applicationContext, "📨 모찌가 " + (if (to.isNotBlank()) to.replace(Regex(",.*"), "").trim() + "한테 " else "") + "카톡 보냈다냥!", Toast.LENGTH_LONG).show() }
+        ActivityLogService.live()?.let { ensure(it) }
+    }
     /** 비서에게 말을 보냄 → 답이 올 때까지 생각하는 모습 */
     fun thinking() { thinkUntil = System.currentTimeMillis() + 9 * 60_000; lastAct = System.currentTimeMillis() }
     /** 비서 답이 옴 */
@@ -62,6 +69,7 @@ object Pet {
     private fun duty(): String? {
         val now = System.currentTimeMillis()
         return when {
+            now < sendUntil -> "send"
             now < talkUntil -> "talk"
             VoicePill.active || VoiceActivity.open -> { lastAct = now; "listen" }
             now < workUntil -> "work"
@@ -157,7 +165,7 @@ object Pet {
             if (a != null) { fi++; if (fi >= a.frames.size) { fi = 0; loops++ } }
             val d = if (now < petUntil) "pet" else duty()
             when (d) {
-                "pet", "talk", "listen", "think", "wait" -> choose(d)
+                "pet", "send", "talk", "listen", "think", "wait" -> choose(d)
                 "work" -> {   // 일할 땐 여러 가지를 번갈아
                     if (now > workSwitch || !anim.startsWith("work")) {
                         workKind = listOf("work_laptop", "work_write", "work_search", "work_carry", "work_phone", "work_stamp").filter { it != workKind }.random()
@@ -225,12 +233,12 @@ object Pet {
         private var dx = 0f; private var dy = 0f; private var sx = 0f; private var sy = 0f; private var moved = false; private var downAt = 0L; private var lastTap = 0L
         private val slop = ViewConfiguration.get(c).scaledTouchSlop
         private val long = Runnable { if (!moved) { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); set(context, false)
-            Toast.makeText(context.applicationContext, "고양이를 숨겼어요. 가계부 → 비서 메뉴에서 다시 켤 수 있어요", Toast.LENGTH_LONG).show() } }
+            Toast.makeText(context.applicationContext, "모찌를 숨겼어요. 가계부 → 비서 메뉴에서 다시 켤 수 있어요", Toast.LENGTH_LONG).show() } }
         private val single = Runnable {   // 한 번 톡: 쓰담쓰담
             petUntil = System.currentTimeMillis() + 2600; lastAct = System.currentTimeMillis(); playEnd = 0
             choose("pet"); invalidate()
             val p = sp(context); if (!p.getBoolean("hint", false)) { p.edit().putBoolean("hint", true).apply()
-                Toast.makeText(context.applicationContext, "톡톡 두 번 누르면 비서 채팅이 열려요", Toast.LENGTH_SHORT).show() }
+                Toast.makeText(context.applicationContext, "톡톡 두 번 누르면 모찌랑 채팅할 수 있다냥!", Toast.LENGTH_SHORT).show() }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {

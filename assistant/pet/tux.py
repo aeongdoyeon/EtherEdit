@@ -98,6 +98,7 @@ def front(g, cx=20, base=27, eyes='open', mouth='w', ears='norm', paws='down', t
     put(g, cx - 1, hy - 4, 'x'); put(g, cx, hy - 4, 'x')
     # eyes
     ex = [cx - 4 + look, cx + 2 + look]; ey = hy - 2
+    eyes = {'open': 'closed', 'up': 'closed', 'wide': 'happy'}.get(eyes, eyes)   # 주인이 고른 얼굴: 늘 실눈(ㅡ ㅡ)
     for x in ex:
         if eyes in ('open', 'wide'):
             pix(g, x, ey - (1 if eyes == 'wide' else 0), ['Hyy', 'yEy', 'yyy'] if eyes == 'open' else ['Hyy', 'yEy', 'yEy', 'yyy'])
@@ -117,7 +118,6 @@ def front(g, cx=20, base=27, eyes='open', mouth='w', ears='norm', paws='down', t
     elif mouth == 'tongue': put(g, cx - 1, hy + 3, 'E'); put(g, cx + 1, hy + 3, 'E'); put(g, cx, hy + 4, 'P')
     elif mouth == 'flat': rect(g, cx - 1, hy + 3, cx + 1, hy + 3, 'E')
     # cheeks
-    put(g, cx - 5, hy + 2, 'P'); put(g, cx + 5, hy + 2, 'P')
     # collar + bell
     put(g, cx - 2, hy + 5, 'R'); put(g, cx + 2, hy + 5, 'R'); put(g, cx - 1, hy + 5, 'R'); put(g, cx + 1, hy + 5, 'R'); put(g, cx, hy + 5, 'g'); put(g, cx, hy + 6, 'g')
     # paws
@@ -164,7 +164,6 @@ def side(g, cx=18, base=27, eyes='open', mouth='none', leg=0, head_dy=0, tail=0,
     else:
         tri(g, [(hx - 5, hy - 1), (hx - 3.8, hy - 7.5), (hx - 0.5, hy - 3.5)], 'k'); tri(g, [(hx - 0.8, hy - 3.5), (hx + 1.6, hy - 7.5), (hx + 3.8, hy - 1.5)], 'k')
     ell(g, hx, hy, 5.2, 4.6, 'k')
-    put(g, hx - 4, hy - 3, 'P'); put(g, hx + 1, hy - 3, 'P')
     ell(g, hx + 3, hy + 2, 2.2, 1.6, 'w')
     ex, ey = hx + 1, hy - 1
     if eyes == 'open': pix(g, ex, ey - 1, ['Hy', 'yE', 'yy'])
@@ -175,7 +174,6 @@ def side(g, cx=18, base=27, eyes='open', mouth='none', leg=0, head_dy=0, tail=0,
     if mouth == 'tongue': put(g, hx + 5, hy + 3, 'P'); put(g, hx + 4, hy + 3, 'P')
     elif mouth == 'open': rect(g, hx + 3, hy + 3, hx + 4, hy + 3, 'E')
     elif mouth == 'chew': put(g, hx + 4, hy + 3, 'E')
-    put(g, hx - 1, hy + 2, 'P')
     put(g, hx - 2, hy + 4, 'R'); put(g, hx - 1, hy + 4, 'g')
     return g
 
@@ -365,6 +363,29 @@ def _():
         g = blank(); front(g, cx=16, eyes='squint' if down else 'open', mouth='o' if down else 'flat', paws='down', tail=i % 3)
         papers(g, 23, 24, i >= 2); stamp(g, 26, 16, down); g = outline(g)
         if down: sparkle(g, 31, 20)
+        out.append(g)
+    return out
+
+def overlay(g, draw):   # 소품을 따로 그려 테두리를 둘러서 얹기
+    p = blank(); draw(p); p = outline(p)
+    for y in range(CH):
+        for x in range(CW):
+            if p[y][x] != '.': g[y][x] = p[y][x]
+def plane(g, x, y):
+    overlay(g, lambda p: pix(p, x, y, ['b....', 'bbb..', '.bbbb', 'bB...', 'B....']))
+def envelope(g, x, y):
+    overlay(g, lambda p: pix(p, x, y, ['TTTTTT', 'TtTTtT', 'TTttTT', 'TTTTTT']) or put(p, x + 2, y + 3, 'R') or put(p, x + 3, y + 3, 'R'))
+
+@anim('send', 200)   # 비서가 카톡을 보냄: 편지를 들었다가 종이비행기로 슝
+def _():
+    out = []
+    g = blank(); front(g, paws='both_up', mouth='w'); g = outline(g); envelope(g, 18, 6); out.append(g)
+    g = blank(); front(g, paws='both_up', mouth='open', ears='perk'); g = outline(g); envelope(g, 18, 5); out.append(g)
+    for i, (px_, py_) in enumerate([(24, 8), (28, 5), (32, 3), (35, 1)]):
+        g = blank(); front(g, paws='right_up' if i < 2 else 'down', eyes='happy', mouth='open' if i < 2 else 'w', tail=i % 3); g = outline(g)
+        plane(g, px_, py_)
+        for k in range(i + 1): put(g, px_ - 2 - k * 2, py_ + 3 + k, 't')
+        if i == 3: heart(g, 8, 9)
         out.append(g)
     return out
 

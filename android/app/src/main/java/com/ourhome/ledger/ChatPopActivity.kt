@@ -66,7 +66,7 @@ class ChatPopActivity : Activity() {
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(6), dp(8)) }
         head.addView(ImageView(this).apply { setImageDrawable(Pet.avatar(this@ChatPopActivity)) }, LinearLayout.LayoutParams(dp(40), dp(40)))
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
-        names.addView(TextView(this).apply { text = "비서"; textSize = 16f; setTextColor(0xFF191919.toInt()); paint.isFakeBoldText = true })
+        names.addView(TextView(this).apply { text = "모찌"; textSize = 16f; setTextColor(0xFF191919.toInt()); paint.isFakeBoldText = true })
         sub = TextView(this).apply { textSize = 12f; setTextColor(0xFF888888.toInt()); text = "보통 1분 안에 답해요" }
         names.addView(sub)
         head.addView(names, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -85,7 +85,7 @@ class ChatPopActivity : Activity() {
 
         // ── 아래: 입력
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(8), dp(8), dp(10)) }
-        input = EditText(this).apply { hint = "비서에게 말하기"; textSize = 15f; setTextColor(0xFF191919.toInt()); maxLines = 5
+        input = EditText(this).apply { hint = "모찌에게 말하기"; textSize = 15f; setTextColor(0xFF191919.toInt()); maxLines = 5
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_SEND
             background = GradientDrawable().apply { setColor(0xFFF0EFEA.toInt()); cornerRadius = dp(20).toFloat() }

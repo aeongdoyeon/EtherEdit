@@ -48,7 +48,7 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                         if (!DashboardActivity.visible && !ChatPopActivity.open && act?.optString("type") != "phone") {
                             val id = "chat:" + m.optLong("at")
                             prefs.seenAlerts = (prefs.seenAlerts + id).takeLast(300)
-                            AlertWorker.show(applicationContext, id, "비서", m.optString("t").replace("**", ""), "", "chat")
+                            AlertWorker.show(applicationContext, id, "모찌", m.optString("t").replace("**", ""), "", "chat")
                         }
                     }
                 }

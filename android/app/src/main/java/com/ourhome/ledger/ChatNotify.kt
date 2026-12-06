@@ -57,7 +57,7 @@ object ChatNotify {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         try {
             val sm = ctx.getSystemService(ShortcutManager::class.java)
-            val b = ShortcutInfo.Builder(ctx, SHORTCUT).setShortLabel("비서").setLongLabel("비서와 대화").setIcon(icon)
+            val b = ShortcutInfo.Builder(ctx, SHORTCUT).setShortLabel("모찌").setLongLabel("모찌와 대화").setIcon(icon)
                 .setIntent(openIntent(ctx)).setLongLived(true).setCategories(setOf("android.shortcut.conversation"))
             if (bot != null) b.setPerson(bot)
             sm.pushDynamicShortcut(b.build())
@@ -79,7 +79,7 @@ object ChatNotify {
         val b = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setLargeIcon(icon)
-            .setContentTitle("비서")
+            .setContentTitle("모찌")
             .setContentText(text)
             .setNumber(list.length())
             .setCategory(Notification.CATEGORY_MESSAGE)
@@ -87,7 +87,7 @@ object ChatNotify {
             .setAutoCancel(true)
             .setShowWhen(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val bot = Person.Builder().setName("비서").setIcon(icon).setKey("assist").setBot(false).build()
+            val bot = Person.Builder().setName("모찌").setIcon(icon).setKey("assist").setBot(false).build()
             val me = Person.Builder().setName("나").setKey("me").build()
             val style = Notification.MessagingStyle(me)
             for (i in 0 until list.length()) { val m = list.getJSONObject(i); style.addMessage(m.optString("t"), m.optLong("at"), bot) }
