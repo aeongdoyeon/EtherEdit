@@ -936,7 +936,11 @@ function goalProgress(ym) {
   if (!acct || !S.data.savingsGoal) return null;
   var re = acctRe(acct), sum = 0, list = [];
   S.data.txs.forEach(function (t) {
-    if (!inYm(t, ym) || t.k === 'move') return;     // 청약 해지금처럼 원래 있던 저축을 옮긴 건 이번 달 목표에서 제외
+    if (!inYm(t, ym)) return;
+    if (t.k === 'move') {   // 청약 해지금처럼 원래 있던 저축이 들어온 건 제외, 목표 통장에서 꺼내 다른 통장으로 옮긴 돈(카드대금용 등)은 뺌
+      if (re.test(t.account) && t.type !== '수입') { sum -= signed(t); list.push(t); }
+      return;
+    }
     var txt = (t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '');
     if (re.test(t.account)) { var v = t.type === '수입' ? t.amount : -signed(t); sum += v; list.push(t); }
     else if (t.type === '지출' && t.k === 'saving' && re.test(txt)) { sum += t.amount; list.push(t); }
@@ -1081,7 +1085,7 @@ function renderHome() {
   var ym = S.ym, now = new Date(), cur = curCycle() === ym, dayN = cur ? dayIdx(now, ym) : cycleDays(ym);
   var m = summarize(ym), prevSame = summarize(prevYm(ym), dayN);
   var budgetTotal = S.who === '전체' ? (S.data.budgets['전체'] || 0) : 0;
-  var h = secSummary(ym, m, cur) + secUpcoming(14, 3) + secBudget(ym, m, cur, dayN, budgetTotal) + secPrivate(m);
+  var h = secSummary(ym, m, cur) + secGoal(ym) + secFixedMini(ym) + secUpcoming(14, 3) + secBudget(ym, m, cur, dayN, budgetTotal) + secPrivate(m);
   h += '<section class="card"><h2>꼭 알아둘 것</h2>' + insights(ym, m, prevSame, dayN, cur, budgetTotal) + '</section>';
   if (!budgetTotal && S.who === '전체') h += '<div class="note" style="text-align:center;margin-top:12px"><a href="#" data-go="settings">한 달 생활비 예산 정하기</a></div>';
   return h;
@@ -1118,6 +1122,21 @@ function secUpcoming(days, limit) {
   return '<section class="card"><h2>곧 나갈 돈 <small>' + manW(rest.reduce(function (s2, u) { return s2 + (u.amount || 0); }, 0)) + '</small>' +
     (limit && rest.length > limit ? '<a href="#" data-tab="plan" style="margin-left:auto;font-size:13px;font-weight:500;color:var(--text-3)">' + rest.length + '건 전체 ›</a>' : '') + '</h2>' +
     (shown.length ? shown.map(upRow).join('') : '<div class="empty">' + days + '일 안에 예정된 돈이 없어요</div>') + '</section>';
+}
+
+/** 홈: 이번 달 고정지출 한눈에 (나감/남음 + 남은 항목 몇 개) */
+function secFixedMini(ym) {
+  var outs = planFor(ym).filter(function (p) { return p.type !== '수입'; });
+  if (!outs.length) return '';
+  var tot = 0, paid = 0;
+  outs.forEach(function (p) { tot += p.amount; if (p.paid) paid += p.amount; });
+  var left = outs.filter(function (p) { return !p.paid; }).sort(function (a, b) { return a.date - b.date; });
+  return '<section class="card"><h2>이번 달 고정지출 <small>월 ' + manW(tot) + '</small>' +
+    '<a href="#" data-tab="plan" style="margin-left:auto;font-size:13px;font-weight:500;color:var(--text-3)">' + outs.length + '건 전체 ›</a></h2>' +
+    '<div class="meter"><i style="width:' + (tot ? paid / tot * 100 : 0) + '%"></i></div>' +
+    '<div class="meta-row"><span>나감 ' + manW(paid) + '</span><span>' + (left.length ? '남음 ' + manW(tot - paid) + ', ' + left.length + '건' : '<span class="status ok">다 나감</span>') + '</span></div>' +
+    (left.length ? '<div style="margin-top:8px"></div>' + left.slice(0, 3).map(function (p) { return upRow({ date: p.date, name: p.name, amount: p.amount, sub: p.category, paid: false }); }).join('') : '') +
+    '</section>';
 }
 
 function secGoal(ym) {
