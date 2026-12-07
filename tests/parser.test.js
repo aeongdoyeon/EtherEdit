@@ -28,6 +28,8 @@ const cases = [
   ['토스 12,500원 결제 | 스타벅스 강남점', { type: '지출', amount: 12500, merchant: '스타벅스 강남점', cat: '카페/간식' }],
   ['카카오페이\n스타벅스에서 12,500원 결제했어요', { type: '지출', amount: 12500, merchant: '스타벅스', cat: '카페/간식' }],
   ['KB Pay 결제 승인 12,500원 스타벅스', { type: '지출', amount: 12500, merchant: '스타벅스' }],
+  ['PAYCO\n[결제완료] 쿠팡 27,640원', { type: '지출', amount: 27640, merchant: '쿠팡' }],
+  ['PAYCO 결제 완료\n쿠팡(주) 8,200원 결제되었습니다.', { type: '지출', amount: 8200, merchant: '쿠팡' }],
   ['토스뱅크 출금 30,000원 → 이영희', { type: '지출', amount: 30000, merchant: '이영희' }],
   ['카카오뱅크 입금 50,000원 김철수', { type: '수입', amount: 50000, merchant: '김철수' }],
 ];

@@ -269,6 +269,17 @@ function parseMessage(text, opts) {
   // 앱 푸시 문장형: "스타벅스에서 12,500원 결제했어요", "김철수님에게 30,000원 보냈어요"
   var sent = /([^\n|:]{1,30}?)\s*(?:에서|님?에게|님?께|으로부터|님?으로부터)\s*[\d,]+\s*원/.exec(t);
   if (sent) merchant = cleanMerchant_(sent[1].replace(/^.*(카카오페이|네이버페이|토스|페이코|KB Pay|SOL페이)\s*/, ''));
+  // 페이 앱 푸시: "[결제완료] 쿠팡 27,640원", "쿠팡(주) 8,200원 결제되었습니다" → 금액 앞 같은 줄
+  if (!merchant) {
+    var ls = t.lastIndexOf('\n', amt.index) + 1, le = t.indexOf('\n', amt.index); if (le < 0) le = t.length;
+    var post = t.slice(amt.index + amt.raw.length, le);
+    if (/^\s*(결제|승인|사용|$)/.test(post)) {
+      var pre = t.slice(ls, amt.index).replace(/\[[^\]]*\]/g, ' ').replace(/결제\s*완료|결제|승인|PAYCO|페이코/gi, ' ');
+      for (var q = 0; q < KNOWN_ISSUERS.length; q++) pre = pre.split(KNOWN_ISSUERS[q]).join(' ');
+      pre = cleanMerchant_(pre.replace(/\(주\)|㈜/g, '').trim());
+      if (pre && !NOISE_LINE.test(pre) && !/^\d[\d\/.: ]*$/.test(pre)) merchant = pre;
+    }
+  }
   if (!merchant && dt.found) {
     var after = t.slice(dt.index + dt.length).split(/\n/);
     for (var i = 0; i < after.length && !merchant; i++) {
