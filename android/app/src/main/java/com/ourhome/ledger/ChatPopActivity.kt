@@ -106,7 +106,7 @@ class ChatPopActivity : Activity() {
         val root = FrameLayout(this).apply { setOnClickListener { finish() }; addView(col, panel) }   // 패널 밖(빈 곳)을 누르면 내려감
         fun fit(nh: Int, padB: Int) {
             if (panel.height != nh || col.paddingBottom != padB) { panel.height = nh; col.setPadding(0, 0, 0, padB); col.layoutParams = panel }
-            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            toBottom(force = true)
         }
         if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { v, ins ->
             val ime = ins.getInsets(WindowInsets.Type.ime()).bottom
@@ -140,7 +140,7 @@ class ChatPopActivity : Activity() {
     private fun sendNow() {
         val t = input.text.toString().trim(); if (t.isEmpty()) return
         input.setText(""); sp().edit().putString("draft", "").apply()
-        msgs.add(JSONObject().put("r", "u").put("t", t).put("at", System.currentTimeMillis()).put("pending", true)); render()
+        msgs.add(JSONObject().put("r", "u").put("t", t).put("at", System.currentTimeMillis()).put("pending", true)); render(); toBottom(force = true)
         Thread {
             try { post(JSONArray().put("ask").put(t)); ReplyWorker.start(applicationContext, prefs.viewKey) }
             catch (_: Exception) { ui.post { sub.text = "못 보냈어요, 인터넷 연결을 확인해 주세요"; input.setText(t) } }
@@ -178,6 +178,7 @@ class ChatPopActivity : Activity() {
         else {
             val have = msgs.filter { !it.optBoolean("pending") }.map { it.optLong("at") }.toSet()
             val news = got.filter { it.optLong("at") !in have }
+            if (news.isEmpty()) return
             if (news.any { it.optString("r") == "u" }) msgs.removeAll { it.optBoolean("pending") }
             if (news.any { it.optString("r") == "a" }) Pet.replied()
             msgs.addAll(news); msgs.sortBy { it.optLong("at") }
@@ -277,7 +278,28 @@ class ChatPopActivity : Activity() {
         return "비서가 폰 조작"
     }
 
+    /** 맨 아래로 (포커스는 그대로: 입력칸 포커스, 글 선택이 안 풀림). 위로 올려 보고 있으면 force일 때만 */
+    private fun toBottom(force: Boolean) {
+        scroll.post {
+            val bottom = list.height - scroll.height
+            val nearBottom = scroll.scrollY >= bottom - dp(140)
+            if (force || nearBottom) scroll.scrollTo(0, maxOf(0, bottom))
+        }
+    }
+
+    private val rerender = Runnable { render() }
+    /** 글을 고르는(복사하려는) 중인지: 그동안은 다시 그리지 않음 */
+    private fun selecting(): Boolean {
+        fun walk(v: View): Boolean = when (v) {
+            is TextView -> v.hasSelection()
+            is android.view.ViewGroup -> (0 until v.childCount).any { walk(v.getChildAt(it)) }
+            else -> false
+        }
+        return walk(list)
+    }
+
     private fun render() {
+        if (selecting()) { ui.removeCallbacks(rerender); ui.postDelayed(rerender, 1500); return }
         list.removeAllViews()
         val tf = SimpleDateFormat("a h:mm", Locale.KOREA)
         if (msgs.isEmpty()) list.addView(TextView(this).apply { text = "불러오는 중…"; setTextColor(0xFF999999.toInt()); gravity = Gravity.CENTER; setPadding(0, dp(40), 0, 0) })
@@ -320,7 +342,7 @@ class ChatPopActivity : Activity() {
             ui.removeCallbacks(ticker); ui.post(ticker)
         } else { waitSince = 0L; status = "" }
         drawTyping()
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        toBottom(force = false)
     }
 
     /** 「모찌가 답 쓰는 중」 말풍선: 점 움직임 + 지금 하는 일 + 걸린 시간 */
