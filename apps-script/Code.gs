@@ -317,8 +317,12 @@ function doPost(e) {
   if (body.rpc) return json_(appRpc_(body));
   if (body.at) return json_(assistCmd_(body));
   if (body.pair) return json_(assistPair_(body));
-  var key = body.key || (e.parameter && e.parameter.key);
-  if (key !== getConfig_().hookKey) return json_({ ok: false, error: 'bad key' });
+  var key = body.key || (e.parameter && e.parameter.key), cfgK = getConfig_();
+  // 아이폰(단축어 자동화): 각자 개인 링크 키로 문자, 메일 글만 보낼 수 있음 → 누구 거래인지는 키로 정함
+  if (key && (key === cfgK.partnerKey || key === cfgK.meKey) && !body.phoneUsage && !body.appEvents) {
+    body.who = key === cfgK.partnerKey ? cfgK.partner : cfgK.me; body.source = body.source || '아이폰'; body.pkg = ''; key = cfgK.hookKey;
+  }
+  if (key !== cfgK.hookKey) return json_({ ok: false, error: 'bad key' });
   if (body.phoneUsage) return json_(savePhoneUsage_(body));
   if (body.appEvents) return json_(saveAppEvents_(body));
 
