@@ -934,19 +934,19 @@ function acctBalance(a) {
 function goalProgress(ym) {
   var acct = (S.data.accounts || []).filter(function (a) { return a.name === S.data.goalAccount; })[0];
   if (!acct || !S.data.savingsGoal) return null;
-  var re = acctRe(acct), sum = 0, list = [];
+  var re = acctRe(acct), sum = 0, list = [], eff = [];
   S.data.txs.forEach(function (t) {
     if (!inYm(t, ym)) return;
     if (t.k === 'move') {   // 청약 해지금처럼 원래 있던 저축이 들어온 건 제외, 목표 통장에서 꺼내 다른 통장으로 옮긴 돈(카드대금용 등)은 뺌
-      if (re.test(t.account) && t.type !== '수입') { sum -= signed(t); list.push(t); }
+      if (re.test(t.account) && t.type !== '수입') { sum -= signed(t); list.push(t); eff.push(-signed(t)); }
       return;
     }
     var txt = (t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '');
-    if (re.test(t.account)) { var v = t.type === '수입' ? t.amount : -signed(t); sum += v; list.push(t); }
-    else if (t.type === '지출' && t.k === 'saving' && re.test(txt)) { sum += t.amount; list.push(t); }
-    else if (t.type === '수입' && t.category === '저축인출' && re.test(txt)) { sum -= t.amount; list.push(t); }   // 저축통장에서 다시 꺼낸 돈
+    if (re.test(t.account)) { var v = t.type === '수입' ? t.amount : -signed(t); sum += v; list.push(t); eff.push(v); }
+    else if (t.type === '지출' && t.k === 'saving' && re.test(txt)) { sum += t.amount; list.push(t); eff.push(t.amount); }
+    else if (t.type === '수입' && t.category === '저축인출' && re.test(txt)) { sum -= t.amount; list.push(t); eff.push(-t.amount); }   // 저축통장에서 다시 꺼낸 돈
   });
-  return { sum: sum, goal: S.data.savingsGoal, list: list, name: acct.name };
+  return { sum: sum, goal: S.data.savingsGoal, list: list, eff: eff, name: acct.name };
 }
 /** 곧 나갈 돈: 카드대금·자동납부 예정 알림 + 고정지출 + 구독 */
 function upcomingItems(days) {
@@ -1140,6 +1140,26 @@ function secFixedMini(ym) {
     '</section>';
 }
 
+/** 목표 통장 내역: 들어온 돈 / 나간 돈 → 그 안에서 카테고리별 합계 */
+function goalBreakdown(g) {
+  var sides = { inn: {}, out: {} }, tot = { inn: 0, out: 0 };
+  g.list.forEach(function (t, i) {
+    var v = g.eff[i], sd = v >= 0 ? 'inn' : 'out', c = t.category || '미분류';
+    (sides[sd][c] = sides[sd][c] || { sum: 0, list: [] }); sides[sd][c].sum += Math.abs(v); sides[sd][c].list.push(t); tot[sd] += Math.abs(v);
+  });
+  var part = function (sd, title, cls) {
+    var cats = Object.keys(sides[sd]).sort(function (a, b) { return sides[sd][b].sum - sides[sd][a].sum; });
+    if (!cats.length) return '';
+    return '<div class="grp" style="font-size:15px"><span>' + title + '</span><span class="' + cls + '">' + (sd === 'out' ? '-' : '+') + won(tot[sd]) + '</span></div>' +
+      cats.map(function (c) {
+        var x = sides[sd][c];
+        return '<div class="grp" style="border-top:0;padding-top:8px;color:var(--text-2)"><span>' + (CAT_ICON[c] || '') + ' ' + esc(c) + '<small>' + x.list.length + '건</small></span><span>' + won(x.sum) + '</span></div>' +
+          rowsWithDates(x.list.slice().sort(function (a, b) { return b.d - a.d; }), 'saving', true, g.name);
+      }).join('');
+  };
+  return '<div class="exp">' + part('inn', '들어온 돈', 'amt-plus') + part('out', '나간 돈', '') + '</div>';
+}
+
 function secGoal(ym) {
   var g = goalProgress(ym);
   if (!g) return '';
@@ -1150,7 +1170,7 @@ function secGoal(ym) {
     '<div class="meter ' + (pct >= 1 ? '' : cur && pct < dayN / cycleDays(ym) - 0.15 ? 'warn' : '') + '"><i style="width:' + Math.min(100, Math.max(0, pct) * 100) + '%"></i></div>' +
     '<div class="meta-row"><span>' + (pct >= 1 ? '<span class="status ok">이번 달 목표 달성</span>' : manW(g.goal - g.sum) + ' 더 모으면 달성') + '</span><span>' + (cur && pct < 1 ? daysLeft + '일 남음' : '') + '</span></div>' +
     (g.list.length ? '<div class="row clickable' + (S.exp[key] ? ' open' : '') + '" data-exp="' + key + '" style="margin-top:6px"><div class="grow"><div class="t" style="font-size:14px">이번 달 넣고 뺀 내역<span class="chev-s">▾</span></div></div><div class="v" style="font-size:14px">' + g.list.length + '건</div></div>' +
-      (S.exp[key] ? rowsWithDates(g.list.slice().sort(function (a, b) { return b.d - a.d; }), 'saving', true, g.name) : '') : '') +
+      (S.exp[key] ? goalBreakdown(g) : '') : '') +
     '</section>';
 }
 
