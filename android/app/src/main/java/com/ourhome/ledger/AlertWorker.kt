@@ -39,6 +39,7 @@ class AlertWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
 
     override fun doWork(): Result {
         val prefs = Prefs(applicationContext)
+        Pet.check(applicationContext)   // 접근성이 죽어 있어도 다른 앱 위 표시 권한이 있으면 모찌 다시 띄움
         val ui = File(applicationContext.filesDir, "ui.html")
         if (!prefs.configured || !prefs.alertsOn || !ui.exists()) return Result.success()
         val html = "<script>window.__headless=true</script>" + ui.readText()

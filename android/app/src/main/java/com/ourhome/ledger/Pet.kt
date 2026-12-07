@@ -101,6 +101,20 @@ object Pet {
         try { c.getSystemService(WindowManager::class.java).addView(v, lp); view = v } catch (_: Exception) {}
     }
 
+    /** 떠 있어야 하는데 없어졌으면(창이 떨어짐, 접근성 재연결 등) 다시 띄움. 주기적으로 불림 */
+    fun check(ctx: Context) = ui.post {
+        if (!on(ctx)) return@post
+        val v = view
+        val stale = v != null && (!v.isAttachedToWindow || (v.context is ActivityLogService && ActivityLogService.live() !== v.context))
+        if (stale) { try { v!!.stop(); v.context.getSystemService(WindowManager::class.java).removeView(v) } catch (_: Exception) {}; view = null }
+        // 접근성이 살아났는데 일반 표시창으로 떠 있으면 접근성 표시창으로 옮김 (더 잘 안 죽음)
+        val cur = view
+        if (cur != null && cur.context !is ActivityLogService && ActivityLogService.live() != null) {
+            try { cur.stop(); cur.context.getSystemService(WindowManager::class.java).removeView(cur) } catch (_: Exception) {}; view = null
+        }
+        if (view == null) ensure(ActivityLogService.live() ?: ctx.applicationContext)
+    }
+
     fun hide() = ui.post {
         val v = view ?: return@post; view = null; v.stop()
         try { v.context.getSystemService(WindowManager::class.java).removeView(v) } catch (_: Exception) {}
