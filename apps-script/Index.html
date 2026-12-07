@@ -1858,6 +1858,7 @@ $('sheetBg').onclick = closeSheet;
 /* 폰 뒤로 가기: 팝업 닫기 → 홈 탭으로 → (홈이면) 앱이 「닫을까요?」 물음 */
 window.__back = function () {
   if ($('sheet').classList.contains('open')) { closeSheet(); return 'ok'; }
+  if ($('bank').classList.contains('open')) { closeBank(); try { history.back(); } catch (e) {} return 'ok'; }   // 통장 상세 → 앞 화면
   if (S.tab !== 'home') { go('home'); window.scrollTo(0, 0); return 'ok'; }
   return 'exit';
 };
