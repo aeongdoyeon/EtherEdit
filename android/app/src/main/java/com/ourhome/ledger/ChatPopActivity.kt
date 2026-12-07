@@ -311,34 +311,58 @@ class ChatPopActivity : Activity() {
         return walk(list)
     }
 
+    /** 본문 속 긴 주소(%EC%9D… 같은)는 「🔗 도메인」으로 짧게, 누르면 열림 */
+    private fun shortLinks(cs: CharSequence): CharSequence {
+        val sb = android.text.SpannableStringBuilder(cs)
+        val re = Regex("https?://[^\\s<>()]+")
+        for (m in re.findAll(sb.toString()).toList().asReversed()) {
+            val u = m.value.trimEnd('.', ',', '!', '?')
+            val host = Regex("^https?://(?:www\\.)?([^/?#]+)").find(u)?.groupValues?.get(1) ?: u
+            val label = "🔗 $host"
+            sb.replace(m.range.first, m.range.first + u.length, label)
+            sb.setSpan(android.text.style.URLSpan(u), m.range.first, m.range.first + label.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return sb
+    }
+
+    /** 사진 주소가 없으면 그 페이지의 대표 사진(og:image)을 찾음 */
+    private fun ogImage(page: String): String? = try {
+        val c = java.net.URL(page).openConnection().apply { connectTimeout = 8000; readTimeout = 10000; setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Mobile") }
+        val html = c.getInputStream().use { inp -> val b = ByteArray(300_000); var n = 0; while (n < b.size) { val r = inp.read(b, n, b.size - n); if (r < 0) break; n += r }; String(b, 0, n) }
+        val m = Regex("<meta[^>]+(?:property|name)=[\"'](?:og:image|twitter:image)[\"'][^>]*content=[\"']([^\"']+)", RegexOption.IGNORE_CASE).find(html)
+            ?: Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]*(?:property|name)=[\"'](?:og:image|twitter:image)[\"']", RegexOption.IGNORE_CASE).find(html)
+        m?.groupValues?.get(1)?.replace("&amp;", "&")?.let { if (it.startsWith("//")) "https:$it" else if (it.startsWith("/")) java.net.URL(java.net.URL(page), it).toString() else it }
+    } catch (_: Exception) { null }
+
     /** 인터넷 사진은 한 번 받아서 기억 (다시 그릴 때마다 받지 않게) */
     private val imgs = HashMap<String, android.graphics.Bitmap>()
     private val imgLoading = HashSet<String>(); private val imgFail = HashSet<String>()
     private fun card(c: org.json.JSONObject): View {
-        val url = c.optString("url"); val img = c.optString("img")
+        val url = c.optString("url"); val img = c.optString("img").ifBlank { c.optString("image") }.ifBlank { if (url.startsWith("http")) "og:$url" else "" }
         return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(8), dp(10), dp(8))
+            orientation = LinearLayout.VERTICAL; clipToOutline = true
             background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(14).toFloat(); setStroke(1, 0xFFE6E6E6.toInt()) }
-            if (img.startsWith("http")) {
-                val iv = ImageView(this@ChatPopActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
-                    background = GradientDrawable().apply { setColor(0xFFF0F0F0.toInt()); cornerRadius = dp(10).toFloat() } }
-                addView(iv, LinearLayout.LayoutParams(dp(64), dp(64)).apply { rightMargin = dp(10) })
+            if (img.startsWith("http") || img.startsWith("og:")) {
+                val iv = ImageView(this@ChatPopActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFFF0F0F0.toInt()) }
+                addView(iv, LinearLayout.LayoutParams(MATCH_PARENT, dp(120)))
                 val got = imgs[img]
                 if (got != null) iv.setImageBitmap(got)
                 else if (img in imgFail) iv.visibility = View.GONE
                 else if (img !in imgLoading) { imgLoading.add(img); Thread {
-                    val bm = try { java.net.URL(img).openConnection().apply { connectTimeout = 8000; readTimeout = 10000; setRequestProperty("User-Agent", "Mozilla/5.0") }
+                    val src = if (img.startsWith("og:")) ogImage(img.removePrefix("og:")) else img
+                    val bm = if (src == null) null else try { java.net.URL(src).openConnection().apply { connectTimeout = 8000; readTimeout = 10000; setRequestProperty("User-Agent", "Mozilla/5.0") }
                         .getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
-                    val small = bm?.let { android.graphics.Bitmap.createScaledBitmap(it, 192, (192f * it.height / maxOf(1, it.width)).toInt().coerceAtLeast(1), true) }
+                    val small = bm?.let { android.graphics.Bitmap.createScaledBitmap(it, 480, (480f * it.height / maxOf(1, it.width)).toInt().coerceAtLeast(1), true) }
                     ui.post { imgLoading.remove(img); if (small != null) imgs[img] = small else imgFail.add(img); if (!closed) { ui.removeCallbacks(rerender); ui.postDelayed(rerender, 100) } }
                 }.start() }
             }
             addView(LinearLayout(this@ChatPopActivity).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(10))
                 addView(TextView(this@ChatPopActivity).apply { text = c.optString("title"); textSize = 14f; setTextColor(0xFF191919.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 2 })
-                if (c.optString("sub").isNotBlank()) addView(TextView(this@ChatPopActivity).apply { text = c.optString("sub"); textSize = 12.5f; setTextColor(0xFF666666.toInt()); maxLines = 2 })
+                val sub = c.optString("sub").ifBlank { listOf(c.optString("price"), c.optString("note")).filter { it.isNotBlank() }.joinToString(", ") }
+                if (sub.isNotBlank()) addView(TextView(this@ChatPopActivity).apply { text = sub; textSize = 12.5f; setTextColor(0xFF666666.toInt()); maxLines = 2 })
                 if (url.isNotBlank()) addView(TextView(this@ChatPopActivity).apply { text = "열기 ›"; textSize = 12f; setTextColor(accent) })
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             if (url.startsWith("http")) setOnClickListener { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {} }
         }
     }
@@ -361,9 +385,9 @@ class ChatPopActivity : Activity() {
             if (voice) t = t.removePrefix("[음성]").replace(Regex("\\s*\\(다른 후보:[^)]*\\)"), "").replace(Regex("\\s*\\(폰 조작 중에 한 말\\)"), "").trim()
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = if (me) Gravity.END else Gravity.START; setPadding(0, dp(3), 0, dp(3)) }
             val bub = TextView(this).apply {
-                text = rich((if (voice) "🎤 " else "") + t, me); textSize = 15f; setLineSpacing(0f, 1.3f); setTextIsSelectable(true)
+                text = shortLinks(rich((if (voice) "🎤 " else "") + t, me)); textSize = 15f; setLineSpacing(0f, 1.3f); setTextIsSelectable(true)
                 setTextColor(if (me) Color.WHITE else 0xFF191919.toInt()); setLinkTextColor(if (me) Color.WHITE else accent)
-                Linkify.addLinks(this, Linkify.WEB_URLS)
+                movementMethod = android.text.method.LinkMovementMethod.getInstance()
                 maxWidth = (resources.displayMetrics.widthPixels * 0.78).toInt()
                 setPadding(dp(13), dp(9), dp(13), dp(9))
                 background = GradientDrawable().apply { setColor(if (me) accent else Color.WHITE); cornerRadius = dp(18).toFloat(); if (!me) setStroke(1, 0xFFE6E6E6.toInt()) }
@@ -377,7 +401,11 @@ class ChatPopActivity : Activity() {
             else if (m.optString("link").startsWith("http")) items.add(org.json.JSONObject().put("title", "열기").put("url", m.optString("link")))
             val body: View = if (items.isEmpty()) bub else LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; addView(bub)
-                for (c in items) addView(card(c), LinearLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.78).toInt(), WRAP_CONTENT).apply { topMargin = dp(6) })
+                // 카드는 가로로 넘겨 보기 (사진 크게)
+                val strip = LinearLayout(this@ChatPopActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                for (c in items) strip.addView(card(c), LinearLayout.LayoutParams(dp(160), WRAP_CONTENT).apply { rightMargin = dp(8) })
+                addView(android.widget.HorizontalScrollView(this@ChatPopActivity).apply { isHorizontalScrollBarEnabled = false; addView(strip) },
+                    LinearLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.86).toInt(), WRAP_CONTENT).apply { topMargin = dp(8) })
             }
             if (me) { row.addView(time); row.addView(body) } else { row.addView(body); row.addView(time) }
             list.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))

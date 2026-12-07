@@ -114,9 +114,21 @@ const C = {
     // 상품, 장소 추천: --card "이름|링크|사진 URL|가격 등 한 줄" (여러 번). 링크 여러 개(--link 여러 번)도 카드로
     const cards = []; let cv;
     while ((cv = opt(a, 'card')) !== undefined) { const [title, url, img, sub] = String(cv).split('|').map(x => (x || '').trim()); if (url || title) cards.push({ title: noDot(title || url), url: url || '', img: img || '', sub: noDot(sub || '') }); }
+    const cj = opt(a, 'cards');   // --cards '[{"title","price","note","url","image"}, …]'
+    if (cj) { try { JSON.parse(cj).forEach(c => cards.push({ title: noDot(c.title || ''), url: c.url || '', img: c.image || c.img || '', sub: noDot(c.sub || [c.price, c.note].filter(Boolean).join(', ')) })); } catch (e) { return console.log('--cards JSON이 이상해요: ' + e.message); } }
     const links = []; while ((cv = opt(a, 'link')) !== undefined) links.push(cv);
     if (cards.length || links.length > 1) {
-      links.forEach(u => cards.push({ title: u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40), url: u, img: '', sub: '' }));
+      links.forEach(l => { const [t, u] = l.includes('|') ? l.split('|').map(x => x.trim()) : ['', l]; let h = u; try { h = new URL(u).hostname.replace(/^www\./, ''); } catch {} cards.push({ title: noDot(t || h), url: u, img: '', sub: t ? h : '' }); });
+      // 사진이 없으면 그 페이지의 대표 사진(og:image)을 찾아 붙임 (웹, 앱 둘 다 보이게)
+      await Promise.all(cards.slice(0, 10).map(async c => {
+        if (c.img || !/^https?:/.test(c.url)) return;
+        try {
+          const r = await fetch(c.url, { headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Mobile' }, signal: AbortSignal.timeout(6000) });
+          const h = (await r.text()).slice(0, 400000);
+          const m = h.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*content=["']([^"']+)/i) || h.match(/<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["']/i);
+          if (m) c.img = new URL(m[1].replace(/&amp;/g, '&'), c.url).toString();
+        } catch {}
+      }));
       await api('say', a.join(' '), '', { type: 'cards', items: cards.slice(0, 10) });
       return console.log(`보냈어요 (카드 ${Math.min(cards.length, 10)}개)`);
     }

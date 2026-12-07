@@ -405,12 +405,13 @@ body.chatmode { background: var(--chat-bg); }
 .cnotice .btn { width: 100%; margin-top: 10px; }
 .qgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .qgrid button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 14px; padding: 14px 12px; font: inherit; text-align: left; display: flex; gap: 10px; align-items: center; cursor: pointer; }
-.pcards { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.pcard { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card, #fff); cursor: pointer; }
-.pcard img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; flex: none; background: var(--line); }
-.pcard b { display: block; font-size: 14px; line-height: 1.35; }
-.pcard small { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
-.pcard span { display: block; font-size: 12px; color: var(--accent); margin-top: 3px; }
+.pcards { display: flex; gap: 10px; margin-top: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.pcard { flex: none; width: 160px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--card, #fff); overflow: hidden; cursor: pointer; scroll-snap-align: start; }
+.pcard img { width: 100%; height: 120px; object-fit: cover; background: var(--line); display: block; }
+.pcard > div { padding: 8px 10px 10px; }
+.pcard b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; line-height: 1.35; }
+.pcard small { display: block; font-size: 12px; color: var(--text-2); margin-top: 3px; }
+.pcard span { display: inline-block; font-size: 12px; font-weight: 600; color: var(--accent); margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -2298,7 +2299,7 @@ function claudeLive() { return !!(S.data && S.data.assistLast && Date.now() - S.
 function mdLite(s) {
   s = String(s).replace(/^([ \t]*)·\s*/gm, '$1- ').replace(/\s*·\s*/g, ', ');   // 가운뎃점(·)은 안 씀 (주인이 싫어함)
   var h = esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/(https?:\/\/[^\s<)]+)/g, '<a href="#" data-open="$1">$1</a>').replace(/^#{1,4}\s*(.+)$/gm, '<b>$1</b>');
+    .replace(/(https?:\/\/[^\s<)]+)/g, function (u) { var h = (/^https?:\/\/(?:www\.)?([^\/?#]+)/.exec(u) || [])[1] || u; return '<a href="#" data-open="' + u + '">🔗 ' + h + '</a>'; }).replace(/^#{1,4}\s*(.+)$/gm, '<b>$1</b>');
   // "- 항목" 줄은 목록으로
   h = h.replace(/(?:^|\n)((?:[-•·] .+(?:\n|$))+)/g, function (_, block) { return '\n<ul>' + block.trim().split('\n').map(function (l) { return '<li>' + l.replace(/^[-•·] /, '') + '</li>'; }).join('') + '</ul>'; });
   return h.replace(/^\n/, '').replace(/\n(?!<\/?(ul|li))/g, '<br>').replace(/<br>(<ul>)/g, '$1').replace(/(<\/ul>)<br>/g, '$1');
