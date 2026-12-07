@@ -140,6 +140,7 @@ const C = {
       act.steps = plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
         const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
         if (v === 'open') return { op: 'open', app: rest };
+        if (v === 'tap?') return { op: 'tap', text: rest, opt: true };   // 있으면 누르고, 없으면 그냥 넘어감 (확인 창 등)
         if (v === 'tap') { const m = rest.match(/^(\d+)\s*,\s*(\d+)$/); if (m) return { op: 'tap', x: +m[1], y: +m[2] }; const k = rest.match(/^#(\d+)$/); return k ? { op: 'tap', n: +k[1] } : { op: 'tap', text: rest }; }
         if (v === 'find' || v === 'type') return { op: v, text: rest };
         if (v === 'scroll') return { op: 'scroll', dir: rest || 'down' };

@@ -149,6 +149,7 @@ object PhoneAgent {
                     val r = tap(s, st)
                     // 화면이 아직 안 떴을 수 있으니 잠깐씩 세 번 더 찾아봄
                     if (r == NOT_FOUND && retry < 3) { ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, 600); return }
+                    if (r == NOT_FOUND && st.optBoolean("opt")) { next(300); return }   // 「tap?」: 창이 안 떴으면 그냥 다음
                     if (r.isNotEmpty()) { fail(r); return }
                     next(900); return
                 }
