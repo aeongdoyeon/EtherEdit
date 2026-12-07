@@ -1126,7 +1126,8 @@ function secUpcoming(days, limit) {
 
 /** 홈: 이번 달 고정지출 한눈에 (나감/남음 + 남은 항목 몇 개) */
 function secFixedMini(ym) {
-  var outs = planFor(ym).filter(function (p) { return p.type !== '수입'; });
+  var w0 = S.who; S.who = '전체';   // 고정지출은 집 전체 기준 (나 보기에서도 보이게)
+  var outs; try { outs = planFor(ym).filter(function (p) { return p.type !== '수입'; }); } finally { S.who = w0; }
   if (!outs.length) return '';
   var tot = 0, paid = 0;
   outs.forEach(function (p) { tot += p.amount; if (p.paid) paid += p.amount; });
@@ -1141,7 +1142,7 @@ function secFixedMini(ym) {
 
 function secGoal(ym) {
   var g = goalProgress(ym);
-  if (!g || S.who !== '전체') return '';
+  if (!g) return '';
   var cur = curCycle() === ym, dayN = cur ? dayIdx(new Date(), ym) : cycleDays(ym);
   var pct = g.sum / g.goal, daysLeft = cur ? cycleDays(ym) - dayN + 1 : 0, key = 'goal';
   return '<section class="card"><h2>' + esc(g.name) + ' 목표 <small>월 ' + manW(g.goal) + '</small></h2>' +
