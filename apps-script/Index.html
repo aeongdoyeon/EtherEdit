@@ -798,7 +798,8 @@ function planFor(ym) {
   return S.recurring.filter(function (r) { return (S.who === '전체' || r.who === S.who) && !(r.until && ym > r.until); }).map(function (r) {
     var kw = r.manual ? String(r.match || r.name).toLowerCase() : '';
     var hit = S.data.txs.filter(function (t) {
-      if (!inYm(t, ym)) return false;
+      if (!inYm(t, ym) || t.d.getTime() > Date.now()) return false;   // 아직 오지 않은 날짜는 「나감」 아님
+      if (t.category === '내부이동') return false;   // 「삼성카드 대금용 → 웨딩통장」 같은 통장 이동은 대금 납부가 아님
       if ((t.type === '수입' ? 'in:' : 'out:') + normKey(t.merchant) === r.key) return true;
       return kw && t.type === '지출' && (t.merchant + ' ' + (t.counterparty || '') + ' ' + (t.memo || '')).toLowerCase().indexOf(kw) >= 0;
     });
@@ -957,7 +958,9 @@ function upcomingItems(days) {
   (S.data.notices || []).forEach(function (n) {
     var d = new Date(n.dueDate), dd = ddays(d);
     if (dd < -1 || dd > days) return;
-    var paid = S.data.txs.some(function (t) { return t.type === '지출' && t.amount === n.amount && Math.abs(t.d - d) < 3 * 86400000; });
+    // 실제로 나간 돈만 「나감」: 아직 오지 않은 날짜의 거래, 카드로 긁은 거래(대금은 통장에서 나감)는 제외
+    var nowT = Date.now();
+    var paid = S.data.txs.some(function (t) { return t.type === '지출' && t.amount === n.amount && t.d.getTime() <= nowT && !(n.kind === '카드대금' && isCardAcct(t.account)) && Math.abs(t.d - d) < 3 * 86400000; });
     out.push({ date: d, name: n.name + (n.kind === '카드대금' ? ' 카드값' : ''), amount: n.amount, icon: '', sub: n.kind + ' 예정 알림', paid: paid, sure: true });
   });
   [curCycle(), nextYm(curCycle())].forEach(function (ym) {
