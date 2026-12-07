@@ -329,7 +329,7 @@ function doPost(e) {
   ensureSheets_();
   var texts = body.texts || [body.text];
   var results = texts.filter(Boolean).map(function (text) {
-    var res;
+    var res, nt;
     // 카톡 등 메신저: 제목(채널명)이 금융 채널일 때만 (친구 대화의 "5만원 이체해줘" 같은 것 제외)
     var title = String(text).split('\n')[0];
     var pkg = String(body.pkg || ''), isChat = CHAT_PKGS.indexOf(pkg) >= 0;
@@ -339,7 +339,10 @@ function doPost(e) {
       res = { ok: false, reason: '금융 문자가 아님' };
     } else if (body.source === '알림' && pkg && !isChat && MSG_PKGS.indexOf(pkg) < 0 && !FIN_APP.test(pkg + ' ' + (body.app || ''))) {
       res = { ok: false, reason: '금융 앱 알림이 아님(' + (body.app || pkg) + ')' };
-    } else if (REPORT_WORDS.test(text)) {
+    } else if ((nt = parseNotice(text, new Date()))) {
+      upsertNotice_(nt, new Date()); bump_();
+      res = { ok: false, reason: '결제 예정 안내(' + nt.kind + ' ' + nt.amount + ')' };
+    } else if (REPORT_WORDS.test(text) || /결제\s*금액[\s\S]{0,40}출금[\s\S]{0,20}기준/.test(text)) {
       res = { ok: false, reason: '거래가 아닌 리포트, 안내' };
     } else {
       var parsed = parseMessage(text, { fx: getFx_() });
