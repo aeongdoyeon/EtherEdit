@@ -226,10 +226,10 @@ class ChatPopActivity : Activity() {
                 val a = l.indexOf("**", k); if (a < 0) break
                 val b = l.indexOf("**", a + 2); if (b < 0) break
                 out.append(l, k, a); val bs = out.length; out.append(l, a + 2, b)
-                out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), bs, out.length, 0); k = b + 2
+                if (out.length > bs) out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), bs, out.length, 0); k = b + 2
             }
             out.append(l.substring(k))
-            if (head) out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, out.length, 0)
+            if (head && out.length > start) out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, out.length, 0)
             if (i < lines.size - 1) { out.append("\n"); if (l.isEmpty()) out.setSpan(android.text.style.RelativeSizeSpan(0.5f), out.length - 1, out.length, 0) }   // 빈 줄은 반 줄만
             if (bullet) out.setSpan(android.text.style.LeadingMarginSpan.Standard(0, dp(14)), start, out.length, android.text.Spanned.SPAN_INCLUSIVE_EXCLUSIVE)   // 줄바꿈까지 (문단 경계)
         }
