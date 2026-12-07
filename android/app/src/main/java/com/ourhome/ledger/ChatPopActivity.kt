@@ -76,6 +76,7 @@ class ChatPopActivity : Activity() {
         head.addView(names, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         fun btn(label: String, desc: String, on: () -> Unit) = TextView(this).apply { text = label; textSize = 20f; gravity = Gravity.CENTER; contentDescription = desc
             setTextColor(0xFF444444.toInt()); setOnClickListener { on() } }
+        head.addView(btn("⏰", "모찌 루틴") { showRoutines() }, LinearLayout.LayoutParams(dp(40), dp(44)))
         head.addView(btn("🎤", "음성으로") { startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
         head.addView(btn("⤢", "가계부 앱에서 보기") { startActivity(Intent(this, DashboardActivity::class.java).putExtra("open", "chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
         head.addView(btn("✕", "닫기") { finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
@@ -142,7 +143,7 @@ class ChatPopActivity : Activity() {
         msgs.add(JSONObject().put("r", "u").put("t", t).put("at", System.currentTimeMillis()).put("pending", true)); render()
         Thread {
             try { post(JSONArray().put("ask").put(t)); ReplyWorker.start(applicationContext, prefs.viewKey) }
-            catch (_: Exception) { ui.post { sub.text = "못 보냈어요 · 인터넷 연결을 확인해 주세요"; input.setText(t) } }
+            catch (_: Exception) { ui.post { sub.text = "못 보냈어요, 인터넷 연결을 확인해 주세요"; input.setText(t) } }
         }.start()
     }
 
@@ -207,11 +208,29 @@ class ChatPopActivity : Activity() {
         }
     }
 
+    /** 모찌 루틴 목록 (정해진 때 알아서 하는 일) */
+    private fun showRoutines() {
+        Thread {
+            val arr = try { post(JSONArray().put("routines")).optJSONArray("result") ?: JSONArray() } catch (_: Exception) { null }
+            ui.post {
+                if (closed) return@post
+                val msg = when {
+                    arr == null -> "못 불러왔어요. 인터넷을 확인해 주세요"
+                    arr.length() == 0 -> "아직 없어요.\n모찌한테 \"매일 아침 8시 반에 ○○ 해 줘\"라고 말해 보세요"
+                    else -> (0 until arr.length()).joinToString("\n\n") { val r = arr.getJSONObject(it)
+                        (if (r.optBoolean("on", true)) "✅ " else "⏸ ") + r.optString("title") + "\n" + r.optString("when") + (if (r.optString("what").isNotEmpty()) "\n" + r.optString("what") else "") }
+                }
+                android.app.AlertDialog.Builder(this).setTitle("모찌 루틴").setMessage(msg + "\n\n바꾸거나 끄려면 모찌한테 말하거나, 가계부 앱의 모찌 메뉴에서 바꿀 수 있어요")
+                    .setPositiveButton("닫기", null).show()
+            }
+        }.start()
+    }
+
     // ── 그리기 ──
     /** 모찌 글 꾸미기: **굵게**, "- 목록" → 「•」 들여쓰기, "# 제목" → 굵게, 빈 줄은 살짝 띄움 */
     private fun rich(src: String, me: Boolean): CharSequence {
         val out = android.text.SpannableStringBuilder()
-        val lines = src.replace("\r", "").trim().split("\n")
+        val lines = src.replace("\r", "").replace(Regex("(?m)^([ \\t]*)\u00b7\\s*"), "$1- ").replace(Regex("\\s*\u00b7\\s*"), ", ").trim().split("\n")   // 가운뎃점은 안 씀
         for ((i, raw) in lines.withIndex()) {
             var l = raw.trimEnd()
             val start = out.length
@@ -246,14 +265,14 @@ class ChatPopActivity : Activity() {
         if (a?.optString("type") == "file") return "폰 화면 사진을 비서에게 보여 줌"
         if (m.optString("r") == "u") return when {
             t.contains("멈추기") -> "폰 조작을 멈췄어요"
-            t.contains("접근성이 꺼져") -> "폰 조작 못 함 · 「화면 가져오기 버튼」 권한이 꺼져 있어요"
-            t.contains("에서 멈춤") -> "폰 조작 중 막힘 · 비서가 화면을 보고 다시 정하는 중"
+            t.contains("접근성이 꺼져") -> "폰 조작 못 함, 「화면 가져오기 버튼」 권한이 꺼져 있어요"
+            t.contains("에서 멈춤") -> "폰 조작 중 막힘, 비서가 화면을 보고 다시 정하는 중"
             else -> "폰 화면을 비서에게 보여 줌"
         }
         if (a == null) return ""
         if (a.optString("op") == "run") {
             val st = a.optJSONArray("steps") ?: JSONArray()
-            return "비서가 폰 조작 · " + (0 until st.length()).map { st.getJSONObject(it) }.filter { it.optString("op") in setOf("find", "tap") }.map { it.optString("text") }.filter { it.isNotEmpty() }.joinToString(" → ").take(50)
+            return "비서가 폰 조작, " + (0 until st.length()).map { st.getJSONObject(it) }.filter { it.optString("op") in setOf("find", "tap") }.map { it.optString("text") }.filter { it.isNotEmpty() }.joinToString(" → ").take(50)
         }
         return "비서가 폰 조작"
     }
@@ -313,7 +332,7 @@ class ChatPopActivity : Activity() {
         val what = status.ifEmpty { if (sec < 15) "모찌한테 전하는 중" else "곧 읽을 거다냥" }
         val dots = listOf("•  ", "••  ", "•••").let { it[tick % 3] }
         val time = if (sec < 60) "${sec}초" else "${sec / 60}분 ${sec % 60}초"
-        t.text = "$dots  $what · $time"
+        t.text = "$dots  $what, $time"
         sub.text = "$what…"
     }
 }

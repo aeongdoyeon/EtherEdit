@@ -169,7 +169,7 @@ class VoiceActivity : Activity() {
     private fun start() {
         sr = Speech.create(this)
         sr?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) { state(when { working -> "비서가 하는 중 · 말씀하시면 들어요"; awaiting -> "생각 중 · 더 말씀하셔도 돼요"; else -> "듣고 있어요" }, !working && !awaiting) }
+            override fun onReadyForSpeech(p: Bundle?) { state(when { working -> "비서가 하는 중, 말씀하시면 들어요"; awaiting -> "생각 중, 더 말씀하셔도 돼요"; else -> "듣고 있어요" }, !working && !awaiting) }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(v: Float) { val s = 1f + (v.coerceIn(0f, 10f) / 40f); orb.scaleX = s; orb.scaleY = s }
             override fun onBufferReceived(b: ByteArray?) {}
@@ -250,7 +250,7 @@ class VoiceActivity : Activity() {
     private fun ask(t: String) {
         awaiting = true; lastMove = System.currentTimeMillis(); reply.text = ""
         Pet.thinking()
-        state(if (working) "전해 드렸어요 · 하던 일에 반영할게요" else "생각 중 · 더 말씀하셔도 돼요", false)
+        state(if (working) "전해 드렸어요, 하던 일에 반영할게요" else "생각 중, 더 말씀하셔도 돼요", false)
         Thread { try { post(JSONArray().put("ask").put("[음성] $t")) } catch (_: Exception) { ui.post { if (!closed) end("인터넷 연결을 확인해 주세요.") } } }.start()
         listen()
     }

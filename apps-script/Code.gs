@@ -104,7 +104,7 @@ function setup() {
   if (!ss) {   // 독립 스크립트로 설치된 경우 자동 생성
     try { ss = SpreadsheetApp.create('우리집 가계부'); }
     catch (e) {
-      throw new Error('스프레드시트를 만들 수 없어요. Google 저장공간(드라이브·Gmail·포토 합계)이 꽉 찼는지 확인하세요: ' +
+      throw new Error('스프레드시트를 만들 수 없어요. Google 저장공간(드라이브, Gmail, 포토 합계)이 꽉 찼는지 확인하세요: ' +
         'https://one.google.com/storage  (원래 오류: ' + e.message + ')');
     }
   }
@@ -297,8 +297,8 @@ function setupPage_() {
     row('📱 앱에 넣을 「웹 앱 주소」', url) +
     row('🔑 앱에 넣을 「웹훅 키」', c.hookKey) +
     row('📊 공용 가계부 주소 (개인 항목 없이 공용만)', dash, '이 주소는 두 사람만 알고 있어야 해요.') +
-    row('🔒 ' + c.me + ' 개인 링크 (공용 + ' + c.me + '의 개인 카드·계좌)', url + '?k=' + c.meKey, c.me + '만 쓰세요.') +
-    row('🔒 ' + c.partner + ' 개인 링크 (공용 + ' + c.partner + '의 개인 카드·계좌)', url + '?k=' + c.partnerKey, c.partner + '에게만 보내세요.') +
+    row('🔒 ' + c.me + ' 개인 링크 (공용 + ' + c.me + '의 개인 카드, 계좌)', url + '?k=' + c.meKey, c.me + '만 쓰세요.') +
+    row('🔒 ' + c.partner + ' 개인 링크 (공용 + ' + c.partner + '의 개인 카드, 계좌)', url + '?k=' + c.partnerKey, c.partner + '에게만 보내세요.') +
     '<a class="b" href="' + dash + '" target="_top">가계부 열기</a>' +
     '<p style="font-size:12px;color:#888;margin-top:20px">원본 데이터: <a href="' + ssUrl + '" target="_top">우리집 가계부 스프레드시트</a></p>' +
     '<script>function cp(el){var ok=function(){el.style.background="#d8ecd9";setTimeout(function(){el.style.background=""},700)};' +
@@ -336,7 +336,7 @@ function doPost(e) {
     } else if (body.source === '알림' && pkg && !isChat && MSG_PKGS.indexOf(pkg) < 0 && !FIN_APP.test(pkg + ' ' + (body.app || ''))) {
       res = { ok: false, reason: '금융 앱 알림이 아님(' + (body.app || pkg) + ')' };
     } else if (REPORT_WORDS.test(text)) {
-      res = { ok: false, reason: '거래가 아닌 리포트·안내' };
+      res = { ok: false, reason: '거래가 아닌 리포트, 안내' };
     } else {
       var parsed = parseMessage(text, { fx: getFx_() });
       if (parsed && !parsed.account && body.app) parsed.account = String(body.app);
@@ -443,7 +443,7 @@ function processMessage_(msg, c, existing) {
       result = r.ok ? '등록 ' + parsed.type + ' ' + parsed.amount + ' ' + parsed.merchant : (r.reason || '실패');
     }
   }
-  if (sub) result += ' · 구독 ' + sub.service + ' ' + (sub.status === 'canceling' ? '해지예정' : '활성');
+  if (sub) result += ', 구독 ' + sub.service + ' ' + (sub.status === 'canceling' ? '해지예정' : '활성');
   appendLog_([msg.getDate(), from, subject, body.slice(0, 1500), result, msg.getId()]);
   return result;
 }
@@ -576,7 +576,7 @@ function editSub_(q, p) {
   if (!hit.length) throw new Error('그런 구독이 없어요: ' + q);
   if (hit.length > 1) throw new Error('여러 개예요: ' + hit.map(function (i) { return rows[i][1] + '(' + rows[i][0] + ')'; }).join(', ') + ' — 키로 다시');
   var cur = rows[hit[0]], st = { '사용중': '활성', '사용 중': '활성', '활성': '활성', 'active': '활성', '해지예정': '해지예정', 'canceling': '해지예정', '해지': '해지됨', '해지됨': '해지됨', 'canceled': '해지됨' };
-  if (p.status != null) { if (!st[p.status]) throw new Error('상태는 사용중·해지예정·해지됨'); cur[2] = st[p.status]; if (cur[2] === '활성' && p.endDate == null) cur[7] = ''; }
+  if (p.status != null) { if (!st[p.status]) throw new Error('상태는 사용중, 해지예정, 해지됨'); cur[2] = st[p.status]; if (cur[2] === '활성' && p.endDate == null) cur[7] = ''; }
   if (p.amount != null && !isNaN(+p.amount)) cur[3] = +p.amount;
   if (p.period) cur[5] = String(p.period);
   var dt = function (v) { return v ? new Date(String(v).length <= 10 ? v + 'T00:00:00+09:00' : v) : ''; };
@@ -609,7 +609,7 @@ function dailyBrief() {
     var md = function (d) { return (d.getMonth() + 1) + '/' + d.getDate(); };
     var when = function (n) { return n === 0 ? '오늘' : n === 1 ? '내일' : n + '일 뒤'; };
     if (s.status === '해지예정' && end && dd(end) >= 0 && dd(end) <= 2) lines.push('⏳ ' + s.service + ' 구독이 ' + when(dd(end)) + '(' + md(end) + ') 끝나요.');
-    else if (s.status === '활성' && next && dd(next) >= 0 && dd(next) <= 2) lines.push('💳 ' + s.service + ' ' + when(dd(next)) + '(' + md(next) + ') 결제 예정' + (s.amount ? ' · ₩' + s.amount.toLocaleString() : '') + (s.note ? ' · ' + s.note : ''));
+    else if (s.status === '활성' && next && dd(next) >= 0 && dd(next) <= 2) lines.push('💳 ' + s.service + ' ' + when(dd(next)) + '(' + md(next) + ') 결제 예정' + (s.amount ? ', ₩' + s.amount.toLocaleString() : '') + (s.note ? ', ' + s.note : ''));
   });
   if (!lines.length) return 0;
   MailApp.sendEmail(c.myEmail, '[우리집 가계부] 구독 알림 ' + lines.length + '건', lines.join('\n') + '\n\n가계부: ' + ScriptApp.getService().getUrl() + '?k=' + c.meKey);
@@ -1330,6 +1330,11 @@ function apiAssist(key, kind, arg) {
     }
     case 'fileget': return readAssistFile_(String(arg || ''));
     case 'last': return Number(pp.getProperty('ASSIST_LAST') || 0);
+    case 'routines': return routines_();
+    case 'routine_on': {   // 주인이 루틴 켜기/끄기: { id, on }
+      var rs = routines_(), r = rs.filter(function (x) { return x.id === String((arg || {}).id); })[0];
+      if (!r) throw new Error('없는 루틴'); r.on = !!(arg || {}).on; pp.setProperty('ASSIST_ROUTINES', JSON.stringify(rs)); return rs;
+    }
     case 'status': {   // 모찌가 지금 하는 일 (답 쓰는 동안 채팅창에 보임): { t, at } 또는 null
       var st = null; try { st = JSON.parse(pp.getProperty('ASSIST_STATUS') || 'null'); } catch (e) {}
       return st && Date.now() - st.at < 15 * 60000 ? st : null;
@@ -1481,6 +1486,19 @@ function assistPair_(b) {
   }
   return { ok: false, error: 'bad' };
 }
+/** 모찌 루틴 (정해진 때 알아서 하는 일): [{ id, when, title, what, on }] — 실제로 깨우는 건 비서 세션의 예약 작업 */
+function routines_() { try { return JSON.parse(props_().getProperty('ASSIST_ROUTINES') || '[]'); } catch (e) { return []; } }
+function putRoutine_(r) {
+  r = r || {}; var id = String(r.id || '').trim(); if (!id) throw new Error('id가 필요해요');
+  var rs = routines_(), cur = rs.filter(function (x) { return x.id === id; })[0];
+  if (!cur) { cur = { id: id, on: true }; rs.push(cur); }
+  ['when', 'title', 'what'].forEach(function (k) { if (r[k] != null) cur[k] = noDot_(String(r[k])).slice(0, 300); });
+  if (r.on != null) cur.on = !!r.on;
+  props_().setProperty('ASSIST_ROUTINES', JSON.stringify(rs.slice(0, 30))); return cur;
+}
+
+/** 주인이 가운뎃점(·)을 싫어함 (AI 티) → 모찌 말에서 없앰: 줄 앞은 「- 」, 나머지는 「, 」 */
+function noDot_(t) { return String(t).replace(/^([ \t]*)·\s*/gm, '$1- ').replace(/\s*·\s*/g, ', '); }
 function assistCmd_(b) {
   var tok = props_().getProperty('ASSIST_TOKEN');
   if (!tok || b.at !== tok) return { ok: false, error: 'bad token' };
@@ -1498,14 +1516,17 @@ function assistCmd_(b) {
       case 'file': return { ok: true, result: readAssistFile_(String(a[0] || '')) };
       case 'update': return { ok: true, result: apiUpdate(k, String(a[0]), a[1] || {}) };
       case 'add': return { ok: true, result: apiAdd(k, a[0] || {}) };
+      case 'routines': return { ok: true, result: routines_() };
+      case 'routine': return { ok: true, result: putRoutine_(a[0]) };
+      case 'routine_del': { var rd = routines_().filter(function (x) { return x.id !== String(a[0]); }); props_().setProperty('ASSIST_ROUTINES', JSON.stringify(rd)); return { ok: true, result: rd.length }; }
       case 'sub': return { ok: true, result: editSub_(a[0], a[1] || {}) };
       case 'say': {
-        assistSheet_().appendRow([new Date(), String(a[0] || '').slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
+        assistSheet_().appendRow([new Date(), noDot_(String(a[0] || '')).slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
         var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING'); pp.deleteProperty('ASSIST_STATUS');
         return { ok: true };
       }
       case 'status': {   // 모찌가 지금 하는 일 알리기 (빈 글이면 지움)
-        var stt = String(a[0] || '').trim().slice(0, 80);
+        var stt = noDot_(String(a[0] || '')).trim().slice(0, 80);
         if (stt) props_().setProperty('ASSIST_STATUS', JSON.stringify({ t: stt, at: Date.now() })); else props_().deleteProperty('ASSIST_STATUS');
         return { ok: true };
       }
@@ -1695,10 +1716,10 @@ function monthlyReport() {
   });
   var fmt = function (n) { return Math.round(n).toLocaleString('ko-KR') + '원'; };
   var lines = Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; })
-    .map(function (k) { return '· ' + k + ': ' + fmt(byCat[k]); });
+    .map(function (k) { return '- ' + k + ': ' + fmt(byCat[k]); });
   var ym = start.getFullYear() + '년 ' + (start.getMonth() + 1) + '월';
   var body = ym + ' 가계부 요약\n\n수입: ' + fmt(income) + '\n지출: ' + fmt(spend) + '\n저축: ' + fmt(saving) + '\n남은 돈: ' + fmt(income - spend - saving) +
-    '\n\n사람별\n' + Object.keys(byWho).map(function (k) { return '· ' + k + ': ' + fmt(byWho[k]); }).join('\n') +
+    '\n\n사람별\n' + Object.keys(byWho).map(function (k) { return '- ' + k + ': ' + fmt(byWho[k]); }).join('\n') +
     '\n\n카테고리별\n' + lines.join('\n') + '\n\n대시보드: ' + ScriptApp.getService().getUrl() + '?k=' + c.viewKey;
   var to = [c.myEmail, c.partnerEmail].filter(Boolean).join(',');
   MailApp.sendEmail(to, '[우리집 가계부] ' + ym + ' 결산', body);

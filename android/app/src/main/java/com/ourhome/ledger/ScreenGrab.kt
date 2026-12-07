@@ -62,7 +62,7 @@ class ScreenGrab(private val svc: AccessibilityService) {
     }
 
     private fun step(i: Int, max: Int) {
-        if (auto != null) (svc as? ActivityLogService)?.let { PhoneAgent.showStatus(it, "비서가 대화를 모으는 중 · ${i + 1}쪽" + if (photos.isNotEmpty()) " · 사진 ${photos.size}장" else "") }
+        if (auto != null) (svc as? ActivityLogService)?.let { PhoneAgent.showStatus(it, "비서가 대화를 모으는 중, ${i + 1}쪽" + if (photos.isNotEmpty()) ", 사진 ${photos.size}장" else "") }
         if (cancelled) return finish()
         val root = svc.rootInActiveWindow
         if (root == null || root.packageName?.toString() != pkg) return finish()
@@ -294,16 +294,16 @@ class ScreenGrab(private val svc: AccessibilityService) {
         for (p in pages.reversed()) for (l in p) { if (l in tail) continue; lines.add(l); tail.addLast(l); if (tail.size > 60) tail.removeFirst() }
         val app = try { svc.packageManager.getApplicationLabel(svc.packageManager.getApplicationInfo(pkg, 0)).toString() } catch (_: Exception) { pkg }
         val stamp = SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(Date())
-        val origNote = if (pkg != KAKAO) "" else "\n[원본 사진: 시도 $triedOrig · 사진 열림 $opened · 저장 버튼 찾음 $btnFound · 받은 원본 ${originals().size}" +
-            (if (origWhy.isNotEmpty()) " · $origWhy" else "") + (if (viewerLabels.isNotEmpty()) " · 사진 화면 버튼: $viewerLabels" else "") + "]"
-        val head = "[$app${if (title.isNotEmpty()) " · $title" else ""}] $stamp 가져옴$origNote\n\n"
+        val origNote = if (pkg != KAKAO) "" else "\n[원본 사진: 시도 $triedOrig, 사진 열림 $opened, 저장 버튼 찾음 $btnFound, 받은 원본 ${originals().size}" +
+            (if (origWhy.isNotEmpty()) ", $origWhy" else "") + (if (viewerLabels.isNotEmpty()) ", 사진 화면 버튼: $viewerLabels" else "") + "]"
+        val head = "[$app${if (title.isNotEmpty()) ", $title" else ""}] $stamp 가져옴$origNote\n\n"
         val txt = File(dir, "${app}_${title.ifEmpty { "화면" }}.txt".replace(Regex("[/\\\\:*?\"<>|]"), "_")).apply { writeText(head + lines.joinToString("\n")) }
         // 원본을 받았으면 원본, 못 받았으면 화면에서 잘라 낸 사진, 그것도 없으면 화면 캡처
         val orig = originals().takeLast(MAX_ORIG)
         val pics = if (orig.isNotEmpty()) orig else if (photos.isNotEmpty()) photos else shots
         val files = arrayListOf(txt.path); files.addAll(pics.map { it.path })
         svc.startActivity(Intent(svc, QuickAskActivity::class.java).setAction("grab")
-            .putStringArrayListExtra("files", files).putExtra("title", "$app${if (title.isNotEmpty()) " · $title" else ""}")
+            .putStringArrayListExtra("files", files).putExtra("title", "$app${if (title.isNotEmpty()) ", $title" else ""}")
             .putExtra("lines", lines.size).putExtra("photos", if (orig.isNotEmpty()) orig.size else photos.size).putExtra("orig", orig.isNotEmpty()).putExtra("auto", auto).putExtra("voice", voice)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     }

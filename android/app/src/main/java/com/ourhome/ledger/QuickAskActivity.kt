@@ -70,7 +70,7 @@ class QuickAskActivity : Activity() {
             }
             shots = Files.recent("screenshot", 1)
             if (shots.isEmpty()) info.text = "스크린샷이 없습니다." else {
-                info.text = "최근 스크린샷 · " + android.text.format.DateUtils.getRelativeTimeSpanString(shots[0].lastModified())
+                info.text = "최근 스크린샷, " + android.text.format.DateUtils.getRelativeTimeSpanString(shots[0].lastModified())
                 try {
                     val o = BitmapFactory.Options().apply { inSampleSize = 4 }
                     sheet.addView(ImageView(this).apply { setImageBitmap(BitmapFactory.decodeFile(shots[0].path, o)); adjustViewBounds = true; maxHeight = dp(220)
@@ -79,9 +79,9 @@ class QuickAskActivity : Activity() {
             }
         } else if (grabbed.isNotEmpty()) {
             val n = intent.getIntExtra("lines", 0); val p = intent.getIntExtra("photos", 0)
-            info.text = (intent.getStringExtra("title") ?: "화면") + " · 글 ${n}줄" + (if (p > 0) " · 사진 ${p}장" + (if (intent.getBooleanExtra("orig", false)) "(원본)" else "(화면 크기)") else "") + " 가져왔어요"
+            info.text = (intent.getStringExtra("title") ?: "화면") + ", 글 ${n}줄" + (if (p > 0) ", 사진 ${p}장" + (if (intent.getBooleanExtra("orig", false)) "(원본)" else "(화면 크기)") else "") + " 가져왔어요"
         } else if (uris.isNotEmpty()) {
-            info.text = "파일 ${uris.size}개 · " + uris.take(3).joinToString(", ") { nameOf(it) } + if (uris.size > 3) " 외" else ""
+            info.text = "파일 ${uris.size}개, " + uris.take(3).joinToString(", ") { nameOf(it) } + if (uris.size > 3) " 외" else ""
         } else info.text = "답은 알림으로 드립니다."
 
         val input = EditText(this).apply {

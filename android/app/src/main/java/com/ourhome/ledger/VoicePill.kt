@@ -36,7 +36,7 @@ object VoicePill {
         if (active) return@post
         active = true; svc = s; lastMove = System.currentTimeMillis()
         WakeService.send(s, "pause")
-        PhoneAgent.showStatus(s, "모찌가 폰을 다루는 중 · 말씀하시면 들어요")
+        PhoneAgent.showStatus(s, "모찌가 폰을 다루는 중, 말씀하시면 들어요")
         tts = TextToSpeech(s) { st -> ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) { tts?.language = Locale.KOREAN; tts?.setSpeechRate(1.08f) } }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
@@ -92,7 +92,7 @@ object VoicePill {
                 PhoneAgent.stopAll(s, "주인이 음성으로 「$t」라고 해서 폰 조작을 멈췄어요.")
                 say("네, 멈췄습니다."); ui.postDelayed({ stop() }, 1800); return
             }
-            PhoneAgent.showStatus(s, "「$t」 전했어요 · 비서가 반영하는 중")
+            PhoneAgent.showStatus(s, "「$t」 전했어요, 비서가 반영하는 중")
             val alt = all.drop(1).distinct().take(2)
             val msg = "[음성] $t" + (if (alt.isNotEmpty()) " (다른 후보: ${alt.joinToString(" / ")})" else "") + " (폰 조작 중에 한 말)"
             Thread { try { post(s, JSONArray().put("ask").put(msg)) } catch (_: Exception) {} }.start()

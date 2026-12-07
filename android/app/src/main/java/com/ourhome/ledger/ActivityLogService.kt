@@ -193,7 +193,7 @@ class ActivityLogService : AccessibilityService() {
             }
             return "ok"
         }
-        fun norm(s: String) = s.replace(Regex("[\\s\\d()\\[\\]·,.]"), "").lowercase()
+        fun norm(s: String) = s.replace(Regex("[\\s\\d()\\[\\]\u00b7,.]"), "").lowercase()
         /**
          * 방 이름이 찾는 이름과 얼마나 맞나 (0~1). a = 화면의 방 이름, b = 찾는 이름.
          * 「스튜디오 잘앤제니뜨 관리팀(월화휴무)」처럼 앞뒤에 다른 말이 붙어도 찾는 이름이 들어 있으면 맞음.

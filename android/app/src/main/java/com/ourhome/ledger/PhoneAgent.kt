@@ -54,9 +54,34 @@ object PhoneAgent {
         }
         val s = ActivityLogService.live() ?: run { report(ctx, "[폰 화면] 폰 조작을 못 했어요: 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 주인에게 켜 달라고 하세요."); return "noperm" }
         if (System.currentTimeMillis() - stoppedAt < 120_000) { report(ctx, "[폰 화면] 주인이 「멈추기」를 눌러서 폰 조작을 멈췄어요. 다시 할지 주인에게 물어보세요."); return "stopped" }
+        // 화면이 꺼져 있거나 잠겨 있으면 폰을 못 다룸 → 주인이 잠금을 풀면 바로 이어서 (30분 안)
+        val pm = ctx.getSystemService(android.os.PowerManager::class.java); val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
+        if (!pm.isInteractive || km.isKeyguardLocked) {
+            waitUnlock(s, a)
+            Thread { report(ctx, "[폰 화면] 폰 화면이 꺼져(잠겨) 있어서 아직 못 했어요. 주인이 잠금을 풀면 폰이 바로 이어서 해요(30분 안). 그동안 알릴 게 있으면 say로 먼저 보내세요(알림은 화면이 꺼져도 가요).") }.start()
+            return "locked"
+        }
         val g = ++gen
         ui.post { if (g == gen) run(s, a) }
         return "ok"
+    }
+
+    private var unlockRx: android.content.BroadcastReceiver? = null
+    private fun waitUnlock(s: ActivityLogService, a: JSONObject) {
+        val since = System.currentTimeMillis()
+        ui.post {
+            unlockRx?.let { try { s.unregisterReceiver(it) } catch (_: Exception) {} }
+            val rx = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    try { s.unregisterReceiver(this) } catch (_: Exception) {}; if (unlockRx === this) unlockRx = null
+                    if (System.currentTimeMillis() - since > 30 * 60_000) return
+                    val g = ++gen; ui.postDelayed({ if (g == gen) run(s, a) }, 900)
+                }
+            }
+            unlockRx = rx
+            val f = android.content.IntentFilter(Intent.ACTION_USER_PRESENT)
+            if (android.os.Build.VERSION.SDK_INT >= 33) s.registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED) else s.registerReceiver(rx, f)
+        }
     }
 
     /**
@@ -87,7 +112,7 @@ object PhoneAgent {
         if (stopped() || g != gen) return
         if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, "", shotFlag, false) }, 500); return }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
-        showPill(s, "모찌가 폰을 다루는 중 · " + (if (steps.length() > 1) "${i + 1}/${steps.length()} · " else "") + label(st))
+        showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
         val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }
         val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", shotFlag, true) }, 300) }
         try {
@@ -179,7 +204,7 @@ object PhoneAgent {
 
     private val autoHide = Runnable { ActivityLogService.live()?.let {
         // 음성으로 대화 중이면 표시는 남겨 둠 (계속 듣는 중)
-        if (VoicePill.active) showPill(it, "모찌가 다음 일을 정하는 중 · 말씀하시면 들어요") else hidePill()
+        if (VoicePill.active) showPill(it, "모찌가 다음 일을 정하는 중, 말씀하시면 들어요") else hidePill()
         it.relockAll() } }
 
     /** 카톡 공유창에서 미리 선택된 대상(「선택함, …」)을 모두 해제 */

@@ -55,6 +55,8 @@ async function api(cmd, ...args) {
     }
   }
 }
+// 주인이 가운뎃점(·)을 싫어해요 (AI 티) → 모찌가 쓰는 글에서 없앰
+const noDot = t => t == null ? t : String(t).replace(/^([ \t]*)·\s*/gm, '$1- ').replace(/\s*·\s*/g, ', ');
 const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
 const pad = n => String(n).padStart(2, '0');
 const fmt = d => { d = new Date(d); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -116,7 +118,7 @@ const C = {
       await api('say', a.join(' '), link, { type: 'grab_room', room: gr, then });
       return console.log(`보냈어요 (폰이 카톡 「${gr}」 방을 가져와요 — wait로 받기)`);
     }
-    const need = opt(a, 'need'), n = +(opt(a, 'n') || 1), st = opt(a, 'share-text'), sf = opt(a, 'share-files'), sto = opt(a, 'share-to');
+    const need = opt(a, 'need'), n = +(opt(a, 'n') || 1), st = noDot(opt(a, 'share-text')), sf = opt(a, 'share-files'), sto = opt(a, 'share-to');
     if (st != null || sf) {   // 카톡 공유창 띄우기: 주인이 받을 사람만 고르고 보내기
       const files = (sf || '').split(',').map(x => x.trim()).filter(Boolean);
       await api('say', a.join(' '), link, { type: 'share_kakao', text: st || '', files, to: sto || '' });
@@ -132,7 +134,7 @@ const C = {
     if (!a.length || /^\d+$/.test(a[0])) return C.apps(a);   // phone 7 = 예전 사용 시간 명령
     const op = a.shift(); const act = { type: 'phone', op };
     if (op === 'run') {   // phone run "open com.kakao.talk; tap 채팅; find 잘앤제니뜨; grab 령기오빠한테 보내 줘" — 폰이 혼자 쭉 진행
-      const shareText = opt(a, 'share-text'), shareFiles = opt(a, 'share-files');
+      const shareText = noDot(opt(a, 'share-text')), shareFiles = opt(a, 'share-files');
       const send = a.includes('--send'), shot = a.includes('--shot'); const plan = a.filter(x => x !== '--shot' && x !== '--send').join(' ');
       if (send) act.send = true; if (shareText) act.shareText = shareText; if (shareFiles) act.shareFiles = shareFiles.split(',').map(x => x.trim()).filter(Boolean);
       act.steps = plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
@@ -193,6 +195,30 @@ const C = {
     if (r.next && new Date(r.next) < new Date() && r.status !== '해지됨') console.log('⚠ 다음 결제일이 지난 날짜예요 → --next 로 고쳐 주세요');
     if (p.status && p.note == null && r.note) console.log('⚠ 예전 메모가 남아 있어요: "' + r.note + '" → 맞지 않으면 --note 로 고치거나 --note "" 로 지우세요');
   },
+  // holiday [YYYY-MM-DD] : 그날이 쉬는 날(주말, 공휴일, 대체공휴일)인지 (date.nager.at, 해마다 한 번 받아 둠)
+  async holiday(a) {
+    const d = a[0] || new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), y = d.slice(0, 4);
+    const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.holidays ||= {};
+    if (!cfg.holidays[y]) {
+      try { const r = await fetch(`https://date.nager.at/api/v3/PublicHolidays/${y}/KR`, { signal: AbortSignal.timeout(15000) }); cfg.holidays[y] = (await r.json()).map(h => [h.date, h.localName]); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2)); }
+      catch (e) { console.log(`공휴일 목록을 못 받았어요 (${e.message}) — 주말만 확인: ` + ([0, 6].includes(new Date(d + 'T12:00:00+09:00').getUTCDay()) ? '쉬는 날 (주말)' : '평일')); return; }
+    }
+    const h = cfg.holidays[y].find(x => x[0] === d), wd = new Date(d + 'T12:00:00+09:00').getUTCDay();
+    console.log(h ? `쉬는 날 (${h[1].replace(/·/g, '.')})` : wd === 0 || wd === 6 ? '쉬는 날 (주말)' : '평일');
+  },
+  // routine list | routine add <id> --when "평일 8:30 (공휴일 제외)" --title "출근길 안내" --what "할 일" | routine off|on <id> | routine del <id>
+  // 루틴 목록은 주인 앱(모찌 메뉴)에 보여요. 실제로 그때 깨우는 건 이 세션의 예약 작업(create_trigger) — 만들 때 둘 다.
+  async routine(a) {
+    const sub = a.shift() || 'list';
+    if (sub === 'list') { const rs = await api('routines'); return console.log(rs.map(r => `${r.id} | ${r.on ? '켜짐' : '꺼짐'} | ${r.when} | ${r.title} | ${r.what || ''}`).join('\n') || '루틴 없음'); }
+    if (sub === 'del') return console.log('남은 루틴 ' + await api('routine_del', a[0]) + '개');
+    if (sub === 'on' || sub === 'off') { const r = await api('routine', { id: a[0], on: sub === 'on' }); return console.log(`${r.id} ${r.on ? '켜짐' : '꺼짐'}`); }
+    if (sub === 'add' || sub === 'set') {
+      const o = { id: a.shift(), when: opt(a, 'when'), title: opt(a, 'title'), what: opt(a, 'what') };
+      const r = await api('routine', o); return console.log(`저장: ${r.id} | ${r.when} | ${r.title}`);
+    }
+    console.log('routine list | add <id> --when .. --title .. --what .. | on|off <id> | del <id>');
+  },
   async status(a) { await api('status', a.join(' ')); console.log(a.length ? '상태: ' + a.join(' ') : '상태 지움'); },   // status "카드값 찾아보는 중" — 채팅창에 모찌가 뭐 하는지 보임
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
   async box(a) {       // box [검색어] : 보관함 (도연님·비서가 함께 쓰는 파일·링크·메모)
@@ -233,7 +259,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';
