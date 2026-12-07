@@ -111,7 +111,16 @@ const C = {
   async forget(a) { console.log(await api('forget', a.join(' ')) + '개 지움'); },
   async msgs(a) { (await api('msgs', +(a[0] || 20))).forEach(m => console.log(fmt(m.at) + ' | ' + (m.r === 'u' ? '도연님' : '비서') + ' | ' + m.t.replace(/\n/g, ' / ') + att(m))); },
   async say(a) {       // say "메시지" [--link url] [--cal-title .. --cal-start "YYYY-MM-DD HH:mm" --cal-end .. --cal-location ..]
-    const link = opt(a, 'link') || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
+    // 상품, 장소 추천: --card "이름|링크|사진 URL|가격 등 한 줄" (여러 번). 링크 여러 개(--link 여러 번)도 카드로
+    const cards = []; let cv;
+    while ((cv = opt(a, 'card')) !== undefined) { const [title, url, img, sub] = String(cv).split('|').map(x => (x || '').trim()); if (url || title) cards.push({ title: noDot(title || url), url: url || '', img: img || '', sub: noDot(sub || '') }); }
+    const links = []; while ((cv = opt(a, 'link')) !== undefined) links.push(cv);
+    if (cards.length || links.length > 1) {
+      links.forEach(u => cards.push({ title: u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40), url: u, img: '', sub: '' }));
+      await api('say', a.join(' '), '', { type: 'cards', items: cards.slice(0, 10) });
+      return console.log(`보냈어요 (카드 ${Math.min(cards.length, 10)}개)`);
+    }
+    const link = links[0] || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
     const gr = opt(a, 'grab-room');
     if (gr) {   // 폰이 카톡을 열어 그 방 대화·사진을 가져와 보내 줌 → wait로 받기
       const then = opt(a, 'then') || '정리해 주세요';
@@ -260,7 +269,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = who || (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

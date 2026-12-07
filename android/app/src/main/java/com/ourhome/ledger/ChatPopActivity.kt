@@ -311,6 +311,38 @@ class ChatPopActivity : Activity() {
         return walk(list)
     }
 
+    /** 인터넷 사진은 한 번 받아서 기억 (다시 그릴 때마다 받지 않게) */
+    private val imgs = HashMap<String, android.graphics.Bitmap>()
+    private val imgLoading = HashSet<String>(); private val imgFail = HashSet<String>()
+    private fun card(c: org.json.JSONObject): View {
+        val url = c.optString("url"); val img = c.optString("img")
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(14).toFloat(); setStroke(1, 0xFFE6E6E6.toInt()) }
+            if (img.startsWith("http")) {
+                val iv = ImageView(this@ChatPopActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true
+                    background = GradientDrawable().apply { setColor(0xFFF0F0F0.toInt()); cornerRadius = dp(10).toFloat() } }
+                addView(iv, LinearLayout.LayoutParams(dp(64), dp(64)).apply { rightMargin = dp(10) })
+                val got = imgs[img]
+                if (got != null) iv.setImageBitmap(got)
+                else if (img in imgFail) iv.visibility = View.GONE
+                else if (img !in imgLoading) { imgLoading.add(img); Thread {
+                    val bm = try { java.net.URL(img).openConnection().apply { connectTimeout = 8000; readTimeout = 10000; setRequestProperty("User-Agent", "Mozilla/5.0") }
+                        .getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
+                    val small = bm?.let { android.graphics.Bitmap.createScaledBitmap(it, 192, (192f * it.height / maxOf(1, it.width)).toInt().coerceAtLeast(1), true) }
+                    ui.post { imgLoading.remove(img); if (small != null) imgs[img] = small else imgFail.add(img); if (!closed) { ui.removeCallbacks(rerender); ui.postDelayed(rerender, 100) } }
+                }.start() }
+            }
+            addView(LinearLayout(this@ChatPopActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@ChatPopActivity).apply { text = c.optString("title"); textSize = 14f; setTextColor(0xFF191919.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 2 })
+                if (c.optString("sub").isNotBlank()) addView(TextView(this@ChatPopActivity).apply { text = c.optString("sub"); textSize = 12.5f; setTextColor(0xFF666666.toInt()); maxLines = 2 })
+                if (url.isNotBlank()) addView(TextView(this@ChatPopActivity).apply { text = "열기 ›"; textSize = 12f; setTextColor(accent) })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            if (url.startsWith("http")) setOnClickListener { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {} }
+        }
+    }
+
     private fun render() {
         if (selecting()) { ui.removeCallbacks(rerender); ui.postDelayed(rerender, 1500); return }
         list.removeAllViews()
@@ -338,7 +370,16 @@ class ChatPopActivity : Activity() {
                 alpha = if (m.optBoolean("pending")) 0.6f else 1f
             }
             val time = TextView(this).apply { text = tf.format(m.optLong("at")); textSize = 10f; setTextColor(0xFFAAAAAA.toInt()); setPadding(dp(5), 0, dp(5), dp(2)); gravity = Gravity.BOTTOM }
-            if (me) { row.addView(time); row.addView(bub) } else { row.addView(bub); row.addView(time) }
+            // 추천 카드(사진 + 이름 + 한 줄, 누르면 링크) 또는 링크 하나
+            val act = m.optJSONObject("act")
+            val items = ArrayList<org.json.JSONObject>()
+            if (act?.optString("type") == "cards") act.optJSONArray("items")?.let { a -> for (k in 0 until a.length()) items.add(a.getJSONObject(k)) }
+            else if (m.optString("link").startsWith("http")) items.add(org.json.JSONObject().put("title", "열기").put("url", m.optString("link")))
+            val body: View = if (items.isEmpty()) bub else LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; addView(bub)
+                for (c in items) addView(card(c), LinearLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.78).toInt(), WRAP_CONTENT).apply { topMargin = dp(6) })
+            }
+            if (me) { row.addView(time); row.addView(body) } else { row.addView(body); row.addView(time) }
             list.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         val lastU = msgs.lastOrNull { !isSys(it) }?.takeIf { it.optString("r") == "u" }

@@ -405,6 +405,12 @@ body.chatmode { background: var(--chat-bg); }
 .cnotice .btn { width: 100%; margin-top: 10px; }
 .qgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .qgrid button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 14px; padding: 14px 12px; font: inherit; text-align: left; display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.pcards { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.pcard { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--card, #fff); cursor: pointer; }
+.pcard img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; flex: none; background: var(--line); }
+.pcard b { display: block; font-size: 14px; line-height: 1.35; }
+.pcard small { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+.pcard span { display: block; font-size: 12px; color: var(--accent); margin-top: 3px; }
 </style>
 </head>
 <body>
@@ -2319,6 +2325,12 @@ function bubbleHtml(m) {
       '<div class="kbtns">' + (sk.text ? '<button class="kbtn" data-kt="' + m.at + '">' + (nf ? '① ' : '') + '글 보내기</button>' : '') +
       (nf ? '<button class="kbtn" data-kf="' + m.at + '">' + (sk.text ? '② ' : '') + '사진, 파일 ' + nf + '개 보내기</button>' : '') + '</div>' +
       '<small>누르면 카톡이 열려요. ' + esc(sk.to || '받을 사람') + '을 고르고 보내기만 누르세요.</small></div>';
+  }
+  if (m.act && m.act.type === 'cards') {   // 상품, 장소 추천: 사진 + 이름 + 한 줄, 누르면 링크
+    act = '<div class="pcards">' + (m.act.items || []).map(function (c) {
+      return '<div class="pcard"' + (c.url ? ' data-open="' + esc(c.url) + '"' : '') + '>' + (c.img ? '<img src="' + esc(c.img) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display=\'none\'">' : '') +
+        '<div><b>' + esc(c.title || '') + '</b>' + (c.sub ? '<small>' + esc(c.sub) + '</small>' : '') + (c.url ? '<span>열기 ›</span>' : '') + '</div></div>';
+    }).join('') + '</div>';
   }
   var links = m.link ? '<div class="clinks"><button class="chip" data-open="' + esc(m.link) + '">열기 ›</button></div>' : '';
   if (title && m.r !== 'u') return '<div class="cbub card"><div class="ch">' + ic(/아침|☀/.test(title[1]) ? 'clock' : /정리|🌙/.test(title[1]) ? 'check' : 'spark', 16) + esc(title[1]) + '</div><div class="cbd">' + mdLite(title[2]) + act + links + '</div></div>';
