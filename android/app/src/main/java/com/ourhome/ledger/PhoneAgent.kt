@@ -25,7 +25,7 @@ import org.json.JSONObject
  * 비서는 그걸 읽고 다음 동작을 정함 → 원하는 방에 들어갈 때까지 반복.
  *
  * 안전: 「전송·보내기·결제·송금·삭제·나가기·차단」 같은 버튼은 폰이 절대 누르지 않음 (마지막 보내기는 주인이 직접).
- * 조작하는 동안 화면 위에 「비서가 폰을 다루는 중 · 멈추기」 표시가 뜨고, 멈추기를 누르면 바로 그만둠.
+ * 조작하는 동안 화면 위에 「모찌가 폰을 다루는 중 · 멈추기」 표시가 뜨고, 멈추기를 누르면 바로 그만둠.
  */
 object PhoneAgent {
     private val ui = Handler(Looper.getMainLooper())
@@ -85,11 +85,11 @@ object PhoneAgent {
 
     private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int, g: Int) {
         if (stopped() || g != gen) return
-        if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, "", shotFlag) }, 500); return }
+        if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, "", shotFlag, false) }, 500); return }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
-        showPill(s, "비서가 폰을 다루는 중 · " + (if (steps.length() > 1) "${i + 1}/${steps.length()} · " else "") + label(st))
+        showPill(s, "모찌가 폰을 다루는 중 · " + (if (steps.length() > 1) "${i + 1}/${steps.length()} · " else "") + label(st))
         val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }
-        val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", true) }, 300) }
+        val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", shotFlag, true) }, 300) }
         try {
             when (op) {
                 "grab" -> { hidePill(); val v = VoicePill.active; voice = false; s.grabFor(st.optString("then", "정리해 주세요"), v); return }
@@ -110,7 +110,13 @@ object PhoneAgent {
                 }
                 "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find; if (err.isEmpty()) next(900) else fail(err) }; return }
                 "open" -> {
-                    val li = s.packageManager.getLaunchIntentForPackage(st.optString("app"))
+                    val app = st.optString("app")
+                    if (app.contains("://") || app.startsWith("intent:")) {   // 바로가기 주소 (nmap://…, https://…): 앱 안 원하는 화면을 한 번에
+                        val vi = if (app.startsWith("intent:")) Intent.parseUri(app, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, android.net.Uri.parse(app))
+                        try { s.startActivity(vi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { fail("바로가기를 못 열었어요: ${e.message}"); return }
+                        next(2200); return
+                    }
+                    val li = s.packageManager.getLaunchIntentForPackage(app)
                     if (li == null) { fail("앱을 못 찾았어요: ${st.optString("app")}"); return }
                     s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); next(1500); return
                 }
@@ -153,27 +159,27 @@ object PhoneAgent {
     }
 
     /** 화면을 글(+필요하면 사진)로 비서에게 보고 */
-    private fun sendScreen(s: ActivityLogService, head0: String, shotFlag: Boolean) {
+    private fun sendScreen(s: ActivityLogService, head0: String, shotFlag: Boolean, auto: Boolean = true) {
         if (stopped()) return
         val txt = screen(s)
         val head = "[폰 화면] $head0"
         // 글로 잡히는 게 적으면(카톡 목록처럼) 화면 사진도 같이 보냄 → 비서가 사진을 보고 좌표로 누름
-        if (android.os.Build.VERSION.SDK_INT >= 30 && (shotFlag || last.size < 15)) {
+        if (android.os.Build.VERSION.SDK_INT >= 30 && (shotFlag || (auto && last.size < 15))) {
             hidePill()
             ui.postDelayed({ shot(s) { f ->
-                showPill(s, "비서가 화면을 보고 다음을 정하는 중")
+                showPill(s, "모찌가 화면을 보고 다음을 정하는 중")
                 Thread {
                     val id = if (f != null) Files.uploadFileId(s, Prefs(s).viewKey, f, "폰 화면") else ""
                     report(s, head + txt + if (id.isNotEmpty()) "\n[화면 사진: file $id — 글 목록에 없는 건 사진을 보고 tap --x --y (0~1000 비율)로]" else "")
                 }.start()
             } }, 250)
-        } else { showPill(s, "비서가 화면을 보고 다음을 정하는 중"); Thread { report(s, head + txt) }.start() }
+        } else { showPill(s, "모찌가 화면을 보고 다음을 정하는 중"); Thread { report(s, head + txt) }.start() }
         ui.removeCallbacks(autoHide); ui.postDelayed(autoHide, 45_000)
     }
 
     private val autoHide = Runnable { ActivityLogService.live()?.let {
         // 음성으로 대화 중이면 표시는 남겨 둠 (계속 듣는 중)
-        if (VoicePill.active) showPill(it, "비서가 다음 일을 정하는 중 · 말씀하시면 들어요") else hidePill()
+        if (VoicePill.active) showPill(it, "모찌가 다음 일을 정하는 중 · 말씀하시면 들어요") else hidePill()
         it.relockAll() } }
 
     /** 카톡 공유창에서 미리 선택된 대상(「선택함, …」)을 모두 해제 */
@@ -342,7 +348,7 @@ object PhoneAgent {
         } catch (_: Exception) {}
     }
 
-    // ── 화면 위 표시 「비서가 폰을 다루는 중 · 멈추기」 (접근성 표시창이라 다른 앱 조작을 안 막음) ──
+    // ── 화면 위 표시 「모찌가 폰을 다루는 중 · 멈추기」 (접근성 표시창이라 다른 앱 조작을 안 막음) ──
     private fun showPill(s: ActivityLogService, t: String) {
         Pet.poke("work", 8000)
         if (pill != null) { pillText?.text = t; return }

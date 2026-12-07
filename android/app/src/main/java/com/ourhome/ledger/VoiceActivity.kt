@@ -287,7 +287,7 @@ class VoiceActivity : Activity() {
         // 「알겠습니다」는 하는 중이 아니라 대답일 뿐
         working = acted || WORK.containsMatchIn(text.replace(Regex("알겠습니다|알겠어요|감사하겠습니다"), ""))
         if (!handOff && !acted && !working && CLOSE.containsMatchIn(text)) { end(text); return }
-        // 폰을 직접 다뤄야 하면 말을 마치고 창을 내려서 화면을 비켜 줌 (조작 중엔 아래쪽 「비서가 폰을 다루는 중」 표시)
+        // 폰을 직접 다뤄야 하면 말을 마치고 창을 내려서 화면을 비켜 줌 (조작 중엔 아래쪽 「모찌가 폰을 다루는 중」 표시)
         if (handOff) { this.handOff = true; closed = true; sr?.cancel(); speak(text.ifBlank { "폰에서 직접 해 보겠습니다." } + grabNote, "bye"); return }
         speak(text + grabNote, "a"); grabNote = ""
     }

@@ -36,7 +36,7 @@ object VoicePill {
         if (active) return@post
         active = true; svc = s; lastMove = System.currentTimeMillis()
         WakeService.send(s, "pause")
-        PhoneAgent.showStatus(s, "비서가 폰을 다루는 중 · 말씀하시면 들어요")
+        PhoneAgent.showStatus(s, "모찌가 폰을 다루는 중 · 말씀하시면 들어요")
         tts = TextToSpeech(s) { st -> ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) { tts?.language = Locale.KOREAN; tts?.setSpeechRate(1.08f) } }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
