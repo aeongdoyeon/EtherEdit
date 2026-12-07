@@ -40,6 +40,8 @@ class ActivityLogService : AccessibilityService() {
     override fun onServiceConnected() {
         live = this
         Pet.ensure(this)   // 화면 구석 비서 고양이
+        // 앱 업데이트·재부팅 뒤엔 「모찌야」 듣기가 꺼져 있음 → 접근성이 다시 붙을 때 다시 켬 (전엔 앱을 열어야만 켜졌음)
+        android.os.Handler(mainLooper).postDelayed({ WakeService.send(this, "resume") }, 3000)
         // 「화면 가져오기」 버튼: 누르면 지금 화면(카톡이면 대화 전체)을 비서에게
         grab = ScreenGrab(this)
         try {

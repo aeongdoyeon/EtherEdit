@@ -126,7 +126,7 @@ class ChatPopActivity : Activity() {
     }
 
     // 보이는 동안만 open (홈 버튼 등으로 뒤로 가면 닫아서, 다음에 고양이를 누르면 언제나 새로 열림)
-    override fun onStart() { super.onStart(); open = true }
+    override fun onStart() { super.onStart(); open = true; WakeService.send(this, "resume") }   // 「모찌야」 듣기가 꺼져 있었으면 다시
     override fun onStop() { super.onStop(); open = false; if (!isChangingConfigurations) finish() }
 
     override fun onPause() { super.onPause(); sp().edit().putString("draft", input.text.toString()).apply() }
