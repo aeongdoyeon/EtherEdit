@@ -847,7 +847,9 @@ function acctRe(a) { try { return new RegExp(a.match); } catch (e) { return /$^/
 /** 이 거래가 그 통장 잔액에 주는 영향 (+들어옴 / −나감 / 0 상관없음) */
 function acctEffect(a, t, re) {
   re = re || acctRe(a);
-  var txt = (t.counterparty || '') + ' ' + t.merchant + ' ' + (t.memo || '');
+  // 메모는 이체(내부이동, 저축, 카드대금)일 때만 봄: 「웨딩사진」 같은 메모가 웨딩통장 입금으로 오인되지 않게
+  var isMove = t.k === 'move' || t.k === 'saving' || /내부이동|저축|카드대금/.test(t.category || '');
+  var txt = (t.counterparty || '') + ' ' + t.merchant + (isMove ? ' ' + (t.memo || '') : '');
   if (re.test(t.account)) return t.type === '수입' ? t.amount : -signed(t);
   if (t.type === '지출' && !isCardAcct(t.account) && re.test(txt)) {                        // 다른 통장에서 이 통장으로 보냄
     // 받은 쪽(이 통장) 입금 기록이 이미 있으면 두 번 세지 않음
