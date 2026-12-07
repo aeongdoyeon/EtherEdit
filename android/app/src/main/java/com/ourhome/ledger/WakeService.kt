@@ -72,11 +72,12 @@ class WakeService : Service(), RecognitionListener {
                 if (model == null) model = Model(modelDir(this).path)
                 val rec = Recognizer(model, 16000f, GRAMMAR).apply { setWords(true) }
                 speech = SpeechService(rec, 16000f).also { it.startListening(this) }
+                listening = true; lastFix = 0L
             } catch (_: Exception) { stopSelf() }
         }.start()
     }
 
-    private fun pause() { try { speech?.stop(); speech?.shutdown() } catch (_: Exception) {}; speech = null }
+    private fun pause() { listening = false; try { speech?.stop(); speech?.shutdown() } catch (_: Exception) {}; speech = null }
 
     private fun heard(json: String?) {
         // 부르지 않았는데 뜨지 않게: 말이 끝난 최종 결과만, 「비서야/헤이 비서」로 시작할 때만, 단어마다 확신이 높을 때만
@@ -146,6 +147,15 @@ class WakeService : Service(), RecognitionListener {
             "\"오늘\", \"내일\", \"어제\", \"지금\", \"이거\", \"그거\", \"뭐\", \"왜\", \"어디\", \"언제\", \"누구\", \"얼마\", \"몇\", \"시\", \"분\", \"날씨\", \"일정\", \"알려 줘\", \"해 줘\", \"어때\", \"좋아\", \"네\", \"아니\", \"응\", \"그래\", \"진짜\", \"너무\", \"많이\", \"조금\", \"집\", \"회사\", \"밥\", \"먹어\", \"커피\", \"가자\", \"엄마\", \"아빠\", \"오빠\", \"언니\", \"여보\", \"고양이\", \"돈\", \"카드\", \"썼어\", \"샀어\", \"배달\", \"주문\", \"전화\", \"문자\", \"사진\", \"틀어\", \"꺼\", \"켜\", \"티비\", \"드라마\", \"회의\", \"출근\", \"퇴근\", \"병원\", \"시간\", \"저녁\", \"아침\", \"점심\", \"주말\", \"여기\", \"거기\", \"이제\", \"그냥\", \"근데\", \"그리고\", \"고마워\", \"안녕\", \"우리\", \"너\", \"나\", \"이\", \"그\", \"저\", \"것\", \"거\", \"수\", \"좀\", \"다\", \"또\", \"더\", \"안\", \"못\", \"잘\", \"하고\", \"했어\", \"있어\", \"없어\", \"같아\", \"봐\", \"말\", \"이야\", \"예요\", \"요\", \"어\", \"아\", \"음\", \"사람\", \"친구\", \"마트\", \"차\", \"버스\", \"지하철\", \"택시\", \"물\", \"비\", \"비가\", \"비싸\", \"비상\", \"비슷한\", \"비밀\", \"비행기\", \"서울\", \"서비스\", \"야\", \"헤이\"]"
 
         fun on(ctx: Context) = ctx.getSharedPreferences("wake", MODE_PRIVATE).getBoolean("on", false)
+        /** 지금 마이크로 듣고 있나 (서비스가 죽었거나 멈췄으면 false) */
+        @Volatile var listening = false
+        @Volatile private var lastFix = 0L
+        /** 화면이 켜져 있는데 안 듣고 있으면 다시 켬. 주기적으로 불림 (업데이트, 폰의 앱 정리 뒤에도 살아나게) */
+        fun heal(ctx: Context) {
+            if (listening || !on(ctx) || !ready(ctx) || VoiceActivity.open || VoicePill.active) return
+            val now = System.currentTimeMillis(); if (now - lastFix < 20_000) return
+            lastFix = now; send(ctx, "resume")
+        }
         fun modelDir(ctx: Context) = File(ctx.filesDir, "vosk-ko")
         fun ready(ctx: Context) = File(modelDir(ctx), "am/final.mdl").exists()
         /** 불렸을 때 다른 앱 위에 바로 뜰 수 있나 */

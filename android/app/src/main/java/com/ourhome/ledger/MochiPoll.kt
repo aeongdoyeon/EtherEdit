@@ -20,7 +20,7 @@ object MochiPoll {
             val prefs = Prefs(app); var seen = 0L
             val pm = app.getSystemService(PowerManager::class.java)
             while (!Thread.currentThread().isInterrupted) {
-                if (pm.isInteractive) Pet.check(app)   // 모찌가 사라졌으면 다시 띄움
+                if (pm.isInteractive) { Pet.check(app); WakeService.heal(app) }   // 모찌가 사라졌거나 「모찌야」 듣기가 꺼졌으면 다시
                 try {
                     val k = prefs.viewKey
                     if (k.isNotEmpty() && prefs.url.isNotEmpty()) {
