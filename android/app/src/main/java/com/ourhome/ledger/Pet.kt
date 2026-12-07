@@ -158,10 +158,14 @@ object Pet {
 
         private val tick = object : Runnable { override fun run() {
             if (!running) return
+            // 배터리: 화면 꺼져 있으면 그리지 않고 5초 뒤 다시 보기, 자는 중엔 천천히
+            if (!pm.isInteractive) { postDelayed(this, 5000); return }
             step()
             invalidate()
-            postDelayed(this, PetAnims.A[anim]?.ms ?: 400L)
+            val ms = PetAnims.A[anim]?.ms ?: 400L
+            postDelayed(this, if (anim == "sleep" || anim == "sit") maxOf(ms, 700L) else ms)
         } }
+        private val pm = c.getSystemService(android.os.PowerManager::class.java)
         init { post(tick) }
         fun stop() { running = false; removeCallbacks(tick) }
 

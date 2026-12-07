@@ -33,6 +33,20 @@ class WakeService : Service(), RecognitionListener {
 
     override fun onBind(i: Intent?): IBinder? = null
 
+    /** 배터리: 화면이 꺼지면 듣기를 멈추고(마이크가 켜져 있으면 폰이 잠들지 못함), 켜지면 다시 */
+    private val screen = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_SCREEN_OFF -> { h.removeCallbacksAndMessages(null); pause() }
+                Intent.ACTION_SCREEN_ON -> { h.removeCallbacksAndMessages(null); h.postDelayed({ if (!talking) resume() }, 500) }
+            }
+        }
+    }
+    override fun onCreate() {
+        super.onCreate()
+        registerReceiver(screen, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
+    }
+
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         if (!on(this)) { stopSelf(); return START_NOT_STICKY }
         val n = Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_notify)
@@ -52,6 +66,7 @@ class WakeService : Service(), RecognitionListener {
 
     private fun resume() {
         if (speech != null || talking) return
+        if (!getSystemService(android.os.PowerManager::class.java).isInteractive) return   // 화면 꺼짐: 켜질 때 다시
         Thread {
             try {
                 if (model == null) model = Model(modelDir(this).path)
@@ -120,7 +135,7 @@ class WakeService : Service(), RecognitionListener {
     override fun onError(e: Exception?) { pause(); h.postDelayed({ resume() }, 3000) }
     override fun onTimeout() { pause(); resume() }
 
-    override fun onDestroy() { pause(); try { model?.close() } catch (_: Exception) {}; super.onDestroy() }
+    override fun onDestroy() { try { unregisterReceiver(screen) } catch (_: Exception) {}; pause(); try { model?.close() } catch (_: Exception) {}; super.onDestroy() }
 
     companion object {
         private const val CH = "wake"

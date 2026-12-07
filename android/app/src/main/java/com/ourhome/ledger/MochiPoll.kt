@@ -8,7 +8,7 @@ import org.json.JSONObject
 /**
  * 모찌가 먼저 보낸 것(아침 루틴 알림, 폰 조작 지시 등)을 바로 받기.
  * 전에는 주인이 말을 건 뒤 9분 동안만(ReplyWorker) 확인하고, 그 밖엔 15분마다(AlertWorker)라 늦었음.
- * 접근성 서비스가 살아 있는 동안: 화면 켜져 있으면 6초, 꺼져 있으면 45초마다 「마지막 말한 시각」만 가볍게 확인.
+ * 접근성 서비스가 살아 있는 동안: 화면 켜져 있으면 12초, 꺼져 있으면 2분마다 「마지막 말한 시각」만 가볍게 확인.
  */
 object MochiPoll {
     @Volatile private var th: Thread? = null
@@ -29,7 +29,7 @@ object MochiPoll {
                         else if (l > seen) { check(app, prefs, k, seen); seen = l }
                     }
                 } catch (_: Exception) {}
-                try { Thread.sleep(if (pm.isInteractive) 6_000 else 45_000) } catch (_: InterruptedException) { break }
+                try { Thread.sleep(if (pm.isInteractive) 12_000 else 120_000) } catch (_: InterruptedException) { break }
             }
         }.apply { isDaemon = true; start() }
     }
