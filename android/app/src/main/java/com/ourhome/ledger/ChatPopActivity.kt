@@ -11,6 +11,7 @@ import android.os.Looper
 import android.text.InputType
 import android.text.util.Linkify
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -85,7 +86,15 @@ class ChatPopActivity : Activity() {
 
         // ── 가운데: 대화
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
-        scroll = ScrollView(this).apply { addView(list); isFillViewport = true; setBackgroundColor(0xFFF7F7F5.toInt()) }
+        scroll = ScrollView(this).apply { addView(list); isFillViewport = true; setBackgroundColor(0xFFF7F7F5.toInt())
+            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
+        // 말풍선이 그려지거나 크기가 바뀔 때마다(처음 열 때 포함) 아래에 붙어 있으면 바로 맨 아래로 → 중간부터 보이지 않음
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if (stick) scroll.scrollTo(0, maxOf(0, list.height - scroll.height)) }
+        scroll.setOnTouchListener { _, e -> touching = e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE; false }
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            val atBottom = y >= list.height - scroll.height - dp(60)
+            if (atBottom) stick = true else if (touching) stick = false
+        }
         col.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
         // ── 아래: 입력
@@ -153,7 +162,7 @@ class ChatPopActivity : Activity() {
             var seen = 0L; var first = true
             while (!closed) {
                 try {
-                    val l = post(JSONArray().put("last")).optLong("result")
+                    val l = if (first) 0L else post(JSONArray().put("last")).optLong("result")   // 처음엔 바로 대화부터 받음 (한 번 덜 기다림)
                     if (first || l > seen) {
                         val arr = post(JSONArray().put("msgs").put(if (first) 40 else 10)).optJSONArray("result") ?: JSONArray()
                         val got = (0 until arr.length()).map { arr.getJSONObject(it) }
@@ -174,7 +183,11 @@ class ChatPopActivity : Activity() {
     }
 
     private fun merge(got: List<JSONObject>, replace: Boolean) {
-        if (replace) msgs = got.toMutableList()
+        if (replace) {
+            val same = got.map { it.optLong("at") } == msgs.filter { !it.optBoolean("pending") }.map { it.optLong("at") }
+            if (same) return
+            msgs = got.toMutableList()
+        }
         else {
             val have = msgs.filter { !it.optBoolean("pending") }.map { it.optLong("at") }.toSet()
             val news = got.filter { it.optLong("at") !in have }
@@ -279,12 +292,12 @@ class ChatPopActivity : Activity() {
     }
 
     /** 맨 아래로 (포커스는 그대로: 입력칸 포커스, 글 선택이 안 풀림). 위로 올려 보고 있으면 force일 때만 */
+    // 맨 아래에 붙어 있기: 처음 열 때와 맨 아래를 보고 있을 땐 늘 마지막 말이 보이게. 손으로 위로 올리면 풀림
+    private var stick = true
+    private var touching = false
     private fun toBottom(force: Boolean) {
-        scroll.post {
-            val bottom = list.height - scroll.height
-            val nearBottom = scroll.scrollY >= bottom - dp(140)
-            if (force || nearBottom) scroll.scrollTo(0, maxOf(0, bottom))
-        }
+        if (force) stick = true
+        if (stick) scroll.post { scroll.scrollTo(0, maxOf(0, list.height - scroll.height)) }
     }
 
     private val rerender = Runnable { render() }
