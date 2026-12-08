@@ -147,6 +147,7 @@ const C = {
     }
     const act = ct && cs ? { type: 'calendar_add', title: ct, start: cs, end: ce || '', location: cl || '' }
       : need ? { type: 'upload_recent', kind: need, n: Math.min(Math.max(n, 1), 5) } : null;
+    if (!a.join(' ').trim() && !act && !link) return console.log('보낼 글이 비어 있어요 (답할 게 없으면 say 하지 말고 그냥 wait)');
     await api('say', a.join(' '), link, act); console.log('보냈어요' + (act ? act.type === 'calendar_add' ? ' (폰이 캘린더에 넣어요)' : ' (폰이 최근 파일을 올려요 — wait로 받기)' : ''));
   },
   // 폰 직접 다루기: phone open|screen|tap|scroll|back|home|type|grab [--app 패키지] [--n 번호] [--text 글] [--dir up|down] [--then 할일] [--note 설명]
@@ -265,7 +266,14 @@ const C = {
   async wait(a) {      // wait [분=110] : 도연님이 앱 비서 탭에 말을 쓰면 출력하고 끝남 (10초마다 확인)
     const started = Date.now(), until = started + (+(a[0] || 110)) * 60000;
     while (Date.now() < until) {
-      try { const m = await api('inbox'); if (m.length) { console.log('새 말:\n' + m.map(line).join('\n')); await Promise.race([api1('status', ['읽었다냥 · 생각하는 중']).catch(() => {}), new Promise(r => setTimeout(r, 3000))]); process.exit(0); } } catch (e) { console.error('확인 실패: ' + e.message); }
+      try {
+        // 이미 한 번 돌려준 말은 다시 안 줌 (답할 게 없는 「[폰 화면] 멈췄어요」 같은 것이 wait마다 되풀이되지 않게)
+        const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), seen = +cfg.seenAt || 0;
+        const m = (await api('inbox')).filter(x => +x.at > seen);
+        if (m.length) {
+          cfg.seenAt = Math.max(...m.map(x => +x.at)); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+          console.log('새 말:\n' + m.map(line).join('\n')); await Promise.race([api1('status', ['읽었다냥, 생각하는 중']).catch(() => {}), new Promise(r => setTimeout(r, 3000))]); process.exit(0); }
+      } catch (e) { console.error('확인 실패: ' + e.message); }
       // 방금 답한 직후 10분은 2초마다(대화가 이어질 때 빠르게), 그 뒤엔 10초마다
       await new Promise(r => setTimeout(r, Date.now() - started < 10 * 60000 ? 2000 : 10000));
     }
