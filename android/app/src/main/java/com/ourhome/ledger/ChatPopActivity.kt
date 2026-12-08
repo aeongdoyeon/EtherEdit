@@ -86,7 +86,8 @@ class ChatPopActivity : Activity() {
 
         // ── 가운데: 대화
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
-        scroll = ScrollView(this).apply { addView(list); isFillViewport = true; setBackgroundColor(0xFFF7F7F5.toInt())
+        // 글 고르기가 되는 말풍선이 포커스를 받으면 ScrollView가 그쪽(맨 위)으로 끌려가던 것 막기: 포커스로는 스크롤 안 함
+        scroll = object : ScrollView(this) { override fun computeScrollDeltaToGetChildRectOnScreen(r: android.graphics.Rect) = 0 }.apply { addView(list); isFillViewport = true; setBackgroundColor(0xFFF7F7F5.toInt())
             isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
         // 말풍선이 그려지거나 크기가 바뀔 때마다(처음 열 때 포함) 아래에 붙어 있으면 바로 맨 아래로 → 중간부터 보이지 않음
         list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if (stick) scroll.scrollTo(0, maxOf(0, list.height - scroll.height)) }
@@ -136,7 +137,8 @@ class ChatPopActivity : Activity() {
     }
 
     // 보이는 동안만 open (홈 버튼 등으로 뒤로 가면 닫아서, 다음에 고양이를 누르면 언제나 새로 열림)
-    override fun onStart() { super.onStart(); open = true; WakeService.send(this, "resume") }   // 「모찌야」 듣기가 꺼져 있었으면 다시
+    override fun onStart() { super.onStart(); open = true; WakeService.send(this, "resume"); stick = true; for (d in longArrayOf(60, 250, 600)) ui.postDelayed({ toBottom(false) }, d) }
+    override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) toBottom(false) }   // 「모찌야」 듣기가 꺼져 있었으면 다시
     override fun onStop() { super.onStop(); open = false; if (!isChangingConfigurations) finish() }
 
     override fun onPause() { super.onPause(); sp().edit().putString("draft", input.text.toString()).apply() }
