@@ -51,7 +51,8 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                     if (!DashboardActivity.visible && !ChatPopActivity.open && act?.optString("type") != "phone" && m.optString("t").isNotBlank()) {
                         val id = "chat:$at"
                         prefs.seenAlerts = (prefs.seenAlerts + id).takeLast(300)
-                        AlertWorker.show(applicationContext, id, "모찌", m.optString("t").replace("**", ""), "", "chat")
+                        if (act?.optString("type") == "nav") ChatNotify.show(applicationContext, id, m.optString("t").replace("**", ""), act.optJSONArray("steps"))
+                        else AlertWorker.show(applicationContext, id, "모찌", m.optString("t").replace("**", ""), "", "chat")
                     }
                 }
                 if (newest > since) {

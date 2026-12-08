@@ -74,6 +74,14 @@
 
         <!-- 비서와 음성 대화: 위젯 마이크 · 앱 아이콘 길게 · 「디지털 어시스턴트 앱」으로 지정 시 홈 버튼 길게/모서리 쓸기 -->
         <!-- 어디서든 비서와 채팅 (화면 구석 고양이를 누르면) -->
+        <!-- 출퇴근 알림의 「길안내 시작」 버튼 (화면 없이 바로 끝남) -->
+        <activity
+            android:name=".NavActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".nav"
+            android:noHistory="true" />
         <activity
             android:name=".ChatPopActivity"
             android:exported="false"

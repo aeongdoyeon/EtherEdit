@@ -62,6 +62,22 @@ const pad = n => String(n).padStart(2, '0');
 const fmt = d => { d = new Date(d); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const NOT_SPEND = new Set(['내부이동', '카드대금', '저축/투자', '저축인출']);
 const opt = (a, k) => { const i = a.indexOf('--' + k); return i >= 0 ? a.splice(i, 2)[1] : undefined; };
+const NAV = {   // 알림 「길안내 시작」 기본 단계 (nav set 으로 바꿈)
+  출근: 'open nmap://route/public?dlat=37.5006&dlng=127.0364&dname=역삼역&appname=com.ourhome.ledger; tap? 경로 재탐색; tap? 괜찮아요',
+  퇴근: 'open com.nhn.android.nmap; tap? 경로 재탐색; tap? 괜찮아요; tap 길찾기; tap 집',
+};
+const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
+        const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
+        if (v === 'open') return { op: 'open', app: rest };
+        if (v === 'tap?') return { op: 'tap', text: rest, opt: true };   // 있으면 누르고, 없으면 그냥 넘어감 (확인 창 등)
+        if (v === 'tap') { const m = rest.match(/^(\d+)\s*,\s*(\d+)$/); if (m) return { op: 'tap', x: +m[1], y: +m[2] }; const k = rest.match(/^#(\d+)$/); return k ? { op: 'tap', n: +k[1] } : { op: 'tap', text: rest }; }
+        if (v === 'find' || v === 'type') return { op: v, text: rest };
+        if (v === 'scroll') return { op: 'scroll', dir: rest || 'down' };
+        if (v === 'grab') return { op: 'grab', then: rest || '정리해 주세요' };
+        if (v === 'wait') return { op: 'wait', ms: +rest || 1000 };
+        if (v === 'share') return { op: 'share', text: rest === 'files' ? 'files' : 'text' };
+        return { op: v };
+});
 let _data;
 const load = async () => _data ||= await api('load');
 const txLine = t => [t.id, fmt(t.date), t.who, t.merchant, t.type + ' ' + won(t.amount), t.category, t.account, t.memo || '', t.priv ? '개인' : ''].join(' | ');
@@ -132,6 +148,13 @@ const C = {
       await api('say', a.join(' '), '', { type: 'cards', items: cards.slice(0, 10) });
       return console.log(`보냈어요 (카드 ${Math.min(cards.length, 10)}개)`);
     }
+    const nv = opt(a, 'nav');   // --nav 출근|퇴근 : 알림과 채팅에 「길안내 시작」 버튼 (누르면 폰이 바로 길안내)
+    if (nv) {
+      const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), plan = (cfg.nav || {})[nv] || NAV[nv];
+      if (!plan) return console.log('모르는 길안내: ' + nv + ' (nav list)');
+      await api('say', a.join(' '), '', { type: 'nav', name: nv, steps: parsePlan(plan) });
+      return console.log(`보냈어요 (「길안내 시작」 버튼: ${nv})`);
+    }
     const link = links[0] || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
     const gr = opt(a, 'grab-room');
     if (gr) {   // 폰이 카톡을 열어 그 방 대화·사진을 가져와 보내 줌 → wait로 받기
@@ -159,18 +182,7 @@ const C = {
       const shareText = noDot(opt(a, 'share-text')), shareFiles = opt(a, 'share-files');
       const send = a.includes('--send'), shot = a.includes('--shot'); const plan = a.filter(x => x !== '--shot' && x !== '--send').join(' ');
       if (send) act.send = true; if (shareText) act.shareText = shareText; if (shareFiles) act.shareFiles = shareFiles.split(',').map(x => x.trim()).filter(Boolean);
-      act.steps = plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
-        const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
-        if (v === 'open') return { op: 'open', app: rest };
-        if (v === 'tap?') return { op: 'tap', text: rest, opt: true };   // 있으면 누르고, 없으면 그냥 넘어감 (확인 창 등)
-        if (v === 'tap') { const m = rest.match(/^(\d+)\s*,\s*(\d+)$/); if (m) return { op: 'tap', x: +m[1], y: +m[2] }; const k = rest.match(/^#(\d+)$/); return k ? { op: 'tap', n: +k[1] } : { op: 'tap', text: rest }; }
-        if (v === 'find' || v === 'type') return { op: v, text: rest };
-        if (v === 'scroll') return { op: 'scroll', dir: rest || 'down' };
-        if (v === 'grab') return { op: 'grab', then: rest || '정리해 주세요' };
-        if (v === 'wait') return { op: 'wait', ms: +rest || 1000 };
-        if (v === 'share') return { op: 'share', text: rest === 'files' ? 'files' : 'text' };
-        return { op: v };
-      });
+      act.steps = parsePlan(plan);
       if (shot) act.shot = true;
       await api('say', '', '', act); await Promise.race([api1('status', ['폰 조작 중']).catch(() => {}), new Promise(r => setTimeout(r, 3000))]); console.log(`폰에 ${act.steps.length}단계를 시켰어요 — 끝나거나 막히면 「[폰 화면]」이 와요 (wait)`); process.exit(0);
     }
@@ -179,6 +191,13 @@ const C = {
     if (a.includes('--shot')) act.shot = true;
     await api('say', '', '', act); console.log(`폰에 시켰어요 (${op}) — wait로 바뀐 화면 받기`);
   },
+  // nav [list | set 출근|퇴근 "단계; 단계"] : 알림 「길안내 시작」 버튼이 실행할 단계 (say --nav 출근 으로 붙임)
+  async nav(a) {
+    const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.nav ||= {};
+    if (a[0] === 'set' && a[1] && a[2]) { cfg.nav[a[1]] = a.slice(2).join(' '); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); return console.log('저장: ' + a[1]); }
+    for (const k of new Set([...Object.keys(NAV), ...Object.keys(cfg.nav)])) console.log(k + ': ' + (cfg.nav[k] || NAV[k]));
+  },
+
   // weather [set <이름> <위도> <경도>] : 집·회사 오늘·내일 날씨 (met.no, 키 없음). 좌표는 이 컴퓨터에만 저장, 약 1km 단위로 뭉갬 (주소는 밖으로 안 보냄)
   async weather(a) {
     const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.places ||= [];
@@ -289,7 +308,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = who || (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | nav [list | set 출근|퇴근 "단계; …"] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--nav 출근|퇴근] [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

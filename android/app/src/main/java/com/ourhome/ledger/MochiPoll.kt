@@ -53,7 +53,7 @@ object MochiPoll {
             val id = "chat:$at"
             if (t.isNotBlank() && act?.optString("type") != "phone" && id !in prefs.seenAlerts) {
                 prefs.seenAlerts = (prefs.seenAlerts + id).takeLast(300)
-                AlertWorker.show(app, id, "모찌", t, "", "chat")
+                if (act?.optString("type") == "nav") ChatNotify.show(app, id, t, act.optJSONArray("steps")) else AlertWorker.show(app, id, "모찌", t, "", "chat")
                 Pet.replied()
             }
         }

@@ -64,7 +64,7 @@ object ChatNotify {
         } catch (_: Exception) {}
     }
 
-    fun show(ctx: Context, id: String, text: String) {
+    fun show(ctx: Context, id: String, text: String, nav: JSONArray? = null) {
         channel(ctx)
         val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val list = try { JSONArray(sp.getString("unread", "[]")) } catch (_: Exception) { JSONArray() }
@@ -95,6 +95,12 @@ object ChatNotify {
             shortcut(ctx, icon, bot)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) b.setShortcutId(SHORTCUT)
         } else b.setStyle(Notification.BigTextStyle().bigText(text))
+        // 출퇴근 알림: 「길안내」 버튼 → 누르면 폰이 바로 네이버지도 길안내까지 (세션 왕복 없음)
+        if (nav != null && nav.length() > 0) {
+            val ni = Intent(ctx, NavActivity::class.java).putExtra("steps", nav.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val pi = PendingIntent.getActivity(ctx, NID + 7, ni, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            b.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_notify), "🧭 길안내 시작", pi).build())
+        }
         try { ctx.getSystemService(NotificationManager::class.java).notify(NID, b.build()) } catch (_: SecurityException) {}
     }
 
