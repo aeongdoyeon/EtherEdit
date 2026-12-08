@@ -322,6 +322,7 @@ function doPost(e) {
   if (key && (key === cfgK.partnerKey || key === cfgK.meKey) && !body.phoneUsage && !body.appEvents) {
     body.who = key === cfgK.partnerKey ? cfgK.partner : cfgK.me; body.source = body.source || '아이폰'; body.pkg = ''; key = cfgK.hookKey;
   }
+  if (body.apkUp) return json_(apkUpload_(body.apkUp));   // 새 앱 올리기 (도연님 허용 2026-12-08, 비공개 토큰은 저장소에 없음)
   if (key !== cfgK.hookKey) return json_({ ok: false, error: 'bad key' });
   if (body.phoneUsage) return json_(savePhoneUsage_(body));
   if (body.appEvents) return json_(saveAppEvents_(body));
@@ -369,7 +370,7 @@ function appRpc_(b) {
   var fns = { apiLoad: apiLoad, apiVersion: apiVersion, apiRaw: apiRaw, apiUpdate: apiUpdate, apiAdd: apiAdd, apiDelete: apiDelete,
     apiSetBudget: apiSetBudget, apiSetSettings: apiSetSettings, apiSetCard: apiSetCard, apiSetFixed: apiSetFixed, apiSetBalance: apiSetBalance,
     apiSetPrivate: apiSetPrivate, apiScanNow: apiScanNow, apiUnlock: apiUnlock, apiSetRecurStop: apiSetRecurStop,
-    apiPhotoSet: apiPhotoSet, apiPhotoGet: apiPhotoGet, apiUsage: apiUsage, apiAssist: apiAssist };
+    apiPhotoSet: apiPhotoSet, apiPhotoGet: apiPhotoGet, apiUsage: apiUsage, apiAssist: apiAssist, apiAppVer: apiAppVer, apiAppPart: apiAppPart };
   var f = fns[b.rpc];
   if (!f) return { ok: false, error: 'unknown function' };
   try { return { ok: true, result: f.apply(null, [b.k].concat(b.args || [])) }; }
@@ -1730,4 +1731,27 @@ function monthlyReport() {
     '\n\n카테고리별\n' + lines.join('\n') + '\n\n대시보드: ' + ScriptApp.getService().getUrl() + '?k=' + c.viewKey;
   var to = [c.myEmail, c.partnerEmail].filter(Boolean).join(',');
   MailApp.sendEmail(to, '[우리집 가계부] ' + ym + ' 결산', body);
+}
+
+/* ───────────── 앱 업데이트 (도연님 허용 2026-12-08): 새 APK를 숨김 시트에 두고, 앱이 알림 → 도연님이 설치 확인 ───────────── */
+var SHEET_APK = '앱업데이트', APK_CELL = 45000;
+/** 새 앱 올리기: { t, ver, name, note, i, n, data(base64 조각) }. 토큰은 clasp 프로젝트의 Upload.gs에만 있음 */
+function apkUpload_(u) {
+  if (typeof APK_UP_TOKEN === 'undefined' || !u || u.t !== APK_UP_TOKEN) return { ok: false, error: 'bad key' };
+  var ss = ss_(), sh = ss.getSheetByName(SHEET_APK);
+  if (!sh) { sh = ss.insertSheet(SHEET_APK); sh.hideSheet(); }
+  var i = Number(u.i), n = Number(u.n), data = String(u.data || ''), cells = [];
+  if (i === 0) { sh.clear(); props_().deleteProperty('APK_VER'); }
+  for (var p = 0; p < data.length; p += APK_CELL) cells.push(data.slice(p, p + APK_CELL));
+  if (sh.getMaxColumns() < cells.length + 1) sh.insertColumnsAfter(sh.getMaxColumns(), cells.length + 1 - sh.getMaxColumns());
+  sh.getRange(i + 1, 1, 1, cells.length + 1).setValues([[String(u.ver)].concat(cells)]);
+  if (i === n - 1) props_().setProperty('APK_VER', JSON.stringify({ ver: Number(u.ver), name: String(u.name || ''), n: n, size: Number(u.size || 0), sha: String(u.sha || ''), note: String(u.note || '').slice(0, 300), at: Date.now() }));
+  return { ok: true, i: i };
+}
+/** 앱: 서버에 있는 최신 버전 { ver, name, n, size, sha, note } (없으면 null) */
+function apiAppVer() { var v = props_().getProperty('APK_VER'); return v ? JSON.parse(v) : null; }
+/** 앱: i번째 조각(base64) */
+function apiAppPart(k, i) {
+  var sh = ss_().getSheetByName(SHEET_APK); if (!sh) return '';
+  return sh.getRange(Number(i) + 1, 2, 1, Math.max(1, sh.getLastColumn() - 1)).getValues()[0].join('');
 }

@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 새 버전 설치 창 띄우기 (설치는 매번 주인이 확인) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
@@ -74,6 +76,14 @@
 
         <!-- 비서와 음성 대화: 위젯 마이크 · 앱 아이콘 길게 · 「디지털 어시스턴트 앱」으로 지정 시 홈 버튼 길게/모서리 쓸기 -->
         <!-- 어디서든 비서와 채팅 (화면 구석 고양이를 누르면) -->
+        <!-- 새 버전 받기 → 안드로이드 설치 확인 창 -->
+        <activity
+            android:name=".UpdateActivity"
+            android:exported="false"
+            android:label="업데이트"
+            android:theme="@style/SheetTheme"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".update" />
         <!-- 출퇴근 알림의 「길안내 시작」 버튼 (화면 없이 바로 끝남) -->
         <activity
             android:name=".NavActivity"
