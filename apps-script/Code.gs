@@ -1310,7 +1310,9 @@ function wipePhone_(since, who) {
   return out;
 }
 function saveAppEvents_(body) {
-  if (props_().getProperty('PHONE_PAUSE')) return { ok: true, saved: 0, paused: true, apps: [] };
+  if (props_().getProperty('PHONE_PAUSE')) return { ok: true, saved: 0, paused: true };
+  // 시크릿 모드를 걸러 주는 앱(v2, 앱 1.0.159~)이 보낸 것만 저장 (도연님 요청 2026-12-08)
+  if (!(Number(body.v) >= 2)) return { ok: true, saved: 0, old: true };
   var c = getConfig_(), who = (body.who === c.partner || body.who === '남편' || body.who === 'partner') ? c.partner : c.me;
   var ss = ss_(), sh = ss.getSheetByName(SHEET_ACT);
   if (!sh) { sh = ss.insertSheet(SHEET_ACT); sh.getRange(1, 1, 1, 6).setValues([['일시', '누구', '앱', '행동', '내용', '그때 화면']]); sh.hideSheet(); }

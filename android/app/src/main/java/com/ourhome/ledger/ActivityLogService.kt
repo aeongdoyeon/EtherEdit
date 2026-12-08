@@ -35,6 +35,43 @@ class ActivityLogService : AccessibilityService() {
     private var grab: ScreenGrab? = null
     private var grabbing = false
 
+    // 시크릿(비밀) 모드: 그 브라우저에서 한 건 아무것도 안 남김 (도연님 요청 2026-12-08)
+    // 판단: ① 화면에 「시크릿, 비밀 모드, Incognito, InPrivate」 표시 ② 캡처가 막힌 화면(시크릿 탭은 캡처 금지)
+    // 모르면 안 남김. 한 번 시크릿으로 보이면 일반 화면이 확인될 때까지 계속 시크릿
+    private val secret = HashMap<String, Boolean>()      // 패키지 → 지금 시크릿인지 (없으면 아직 모름)
+    private val checkedAt = HashMap<String, Long>()
+    private fun isBrowser(pkg: String) = pkg in BROWSERS || Regex("browser|chrome|firefox|whale|opera|brave|edge|emmx|duckduckgo|vivaldi|sbrowser|kiwi", RegexOption.IGNORE_CASE).containsMatchIn(pkg)
+    /** 지금 이 앱에서 기록해도 되는지. 브라우저가 아니면 항상 됨 */
+    private fun mayLog(pkg: String): Boolean {
+        if (!isBrowser(pkg)) return true
+        checkSecret(pkg)
+        return secret[pkg] == false
+    }
+    private fun checkSecret(pkg: String) {
+        val now = System.currentTimeMillis()
+        if (now - (checkedAt[pkg] ?: 0L) < 1500) return
+        checkedAt[pkg] = now
+        if (markerOnScreen()) { secret[pkg] = true; return }
+        if (android.os.Build.VERSION.SDK_INT < 30) { secret[pkg] = secret[pkg] ?: true; return }   // 캡처로 확인 못 하는 폰: 표시가 없어도 앞서 시크릿이었으면 그대로
+        try {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(r: ScreenshotResult) { try { r.hardwareBuffer.close() } catch (_: Exception) {}; secret[pkg] = false }
+                override fun onFailure(code: Int) { if (code == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) secret[pkg] = true }   // 너무 잦음 등은 앞 판단 유지
+            })
+        } catch (_: Exception) {}
+    }
+    private fun markerOnScreen(): Boolean {
+        var hit = false
+        fun walk(n: AccessibilityNodeInfo?, depth: Int, budget: IntArray) {
+            if (n == null || hit || depth > 25 || budget[0]-- <= 0) return
+            val t = listOf(n.text, n.contentDescription, n.viewIdResourceName).joinToString(" ") { it?.toString().orEmpty() }
+            if (SECRET_MARK.containsMatchIn(t)) { hit = true; return }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1, budget)
+        }
+        try { walk(rootInActiveWindow, 0, intArrayOf(400)) } catch (_: Exception) {}
+        return hit
+    }
+
     override fun onDestroy() { if (live === this) live = null; MochiPoll.stop(); Pet.detach(this); super.onDestroy() }
 
     override fun onServiceConnected() {
@@ -63,15 +100,18 @@ class ActivityLogService : AccessibilityService() {
         // 다 친 검색어: 4초 동안 안 바뀌었거나 다른 동작이 생기면 확정
         if (query.isNotEmpty() && (now - queryAt > 4000 || e.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) flushQuery()
 
+        if (isBrowser(pkg)) checkSecret(pkg)
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
                 if (e.isPassword || e.source?.isPassword == true) return
+                if (isBrowser(pkg) && secret[pkg] == true) { query = ""; return }
                 val t = e.text.joinToString(" ").trim()
                 if (t.length >= 2) { query = AppLog.mask(t).take(80); queryAt = now; queryPkg = pkg }
             }
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val label = (e.text.joinToString(" ").ifBlank { e.contentDescription?.toString().orEmpty() }).trim()
                 if (label.isEmpty() || label.length > 40 || BORING.matches(label)) return
+                if (!mayLog(pkg)) return
                 if (KEY.containsMatchIn(label)) AppLog.add(this, pkg, "누름", AppLog.mask(label), screenTexts())
                 else if (label.length >= 2) AppLog.add(this, pkg, "선택", AppLog.mask(label), "")
             }
@@ -80,7 +120,7 @@ class ActivityLogService : AccessibilityService() {
     }
 
     private fun flushQuery() {
-        if (query.length >= 2) AppLog.add(this, queryPkg, if (queryPkg in AppLog.MESSENGERS) "입력" else "검색", query, "")
+        if (query.length >= 2 && mayLog(queryPkg)) AppLog.add(this, queryPkg, if (queryPkg in AppLog.MESSENGERS) "입력" else "검색", query, "")
         query = ""
     }
 
@@ -229,6 +269,9 @@ class ActivityLogService : AccessibilityService() {
             return true
         }
         private val KEY = Regex("길찾기|안내\\s*시작|출발|도착|경유|경로|대중교통|자동차|도보|자전거|택시|저장|공유|전화|예약|주차")
+        private val BROWSERS = setOf("com.android.chrome", "com.sec.android.app.sbrowser", "com.naver.whale", "com.nhn.android.search", "net.daum.android.daum",
+            "org.mozilla.firefox", "com.microsoft.emmx", "com.brave.browser", "com.opera.browser", "com.duckduckgo.mobile.android", "com.google.android.googlequicksearchbox")
+        private val SECRET_MARK = Regex("시크릿|비밀\\s*모드|비밀 탭|incognito|inprivate|private\\s*(mode|tab|browsing)|secret\\s*mode", RegexOption.IGNORE_CASE)
         private val BORING = Regex("확인|취소|닫기|뒤로|뒤로 가기|더보기|이전|다음|홈|메뉴|검색|X|OK|Back|Close|Navigate up|탐색|위로 이동")
 
         fun enabled(ctx: Context): Boolean {
@@ -307,7 +350,7 @@ class AppLogWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params)
         val arr = AppLog.take(applicationContext)
         if (arr.length() == 0) return Result.success()
         return try {
-            val res = Sender.post(prefs.url, JSONObject().put("key", prefs.key).put("who", prefs.who).put("appEvents", arr))
+            val res = Sender.post(prefs.url, JSONObject().put("key", prefs.key).put("who", prefs.who).put("appEvents", arr).put("v", 2))   // v2: 시크릿 모드 안 남김
             if (res.optBoolean("ok")) {
                 res.optJSONArray("apps")?.let { a -> AppLog.setApps(applicationContext, (0 until a.length()).map { a.getString(it) }) }
                 Result.success()
