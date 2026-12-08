@@ -260,6 +260,10 @@ function jsonApi_(prm) {
     case 'activity': return { ok: true, activity: readActivity_(Number(prm.n) || 100) };
     case 'activityapps': props_().setProperty('ACTIVITY_APPS', JSON.stringify(JSON.parse(prm.list))); return { ok: true };
     case 'phone': return { ok: true, phone: phoneSummary_(Number(prm.days) || 14) };
+    case 'phonepause': {   // 폰 사용기록 수집 멈춤/다시(on=1|0), since(yyyy-MM-dd)가 있으면 그날 0시부터 그 사람 기록 지움
+      if (prm.on === '1') props_().setProperty('PHONE_PAUSE', '1'); else if (prm.on === '0') props_().deleteProperty('PHONE_PAUSE');
+      return { ok: true, paused: !!props_().getProperty('PHONE_PAUSE'), wiped: prm.since ? wipePhone_(prm.since, getConfig_().me) : null };
+    }
     case 'usage': return { ok: true, usage: usageSummary_(Number(prm.days) || 30) };
     case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
@@ -1255,6 +1259,7 @@ function apiPhotoGet(key, id) {
  * 날짜·앱별: 사용 시간(분), 연 횟수, 시간대별 연 횟수(0~23시). 숨긴 시트 「폰사용」, 본인만 봄 */
 var SHEET_PHONE = '폰사용';
 function savePhoneUsage_(body) {
+  if (props_().getProperty('PHONE_PAUSE')) return { ok: true, saved: 0, paused: true };   // 도연님이 잠깐 멈춤
   var c = getConfig_(), who = (body.who === c.partner || body.who === '남편' || body.who === 'partner') ? c.partner : c.me;
   var ss = ss_(), sh = ss.getSheetByName(SHEET_PHONE);
   if (!sh) { sh = ss.insertSheet(SHEET_PHONE); sh.getRange(1, 1, 1, 7).setValues([['날짜', '누구', '패키지', '앱', '사용분', '연횟수', '시간대']]); sh.hideSheet(); }
@@ -1290,7 +1295,22 @@ var PKG_NAMES = { 'com.instagram.android': '인스타그램', 'com.anthropic.cla
 
 /** 앱 안 활동 (네이버 지도 검색어·길안내 시작 등). 숨긴 시트 「앱활동」 */
 var SHEET_ACT = '앱활동';
+function wipePhone_(since, who) {
+  var from = new Date(since + 'T00:00:00+09:00').getTime(), out = {};
+  [[SHEET_PHONE, 7], [SHEET_ACT, 6]].forEach(function (x) {
+    var sh = ss_().getSheetByName(x[0]); if (!sh || sh.getLastRow() < 2) { out[x[0]] = 0; return; }
+    var rows = sh.getRange(2, 1, sh.getLastRow() - 1, x[1]).getValues();
+    var keep = rows.filter(function (r) {
+      var t = r[0] instanceof Date ? r[0].getTime() : new Date(String(r[0]) + (x[0] === SHEET_PHONE ? 'T00:00:00+09:00' : '')).getTime();
+      return !(r[1] === who && t >= from);
+    });
+    out[x[0]] = rows.length - keep.length;
+    if (out[x[0]]) { sh.getRange(2, 1, rows.length, x[1]).clearContent(); if (keep.length) sh.getRange(2, 1, keep.length, x[1]).setValues(keep); }
+  });
+  return out;
+}
 function saveAppEvents_(body) {
+  if (props_().getProperty('PHONE_PAUSE')) return { ok: true, saved: 0, paused: true, apps: [] };
   var c = getConfig_(), who = (body.who === c.partner || body.who === '남편' || body.who === 'partner') ? c.partner : c.me;
   var ss = ss_(), sh = ss.getSheetByName(SHEET_ACT);
   if (!sh) { sh = ss.insertSheet(SHEET_ACT); sh.getRange(1, 1, 1, 6).setValues([['일시', '누구', '앱', '행동', '내용', '그때 화면']]); sh.hideSheet(); }
