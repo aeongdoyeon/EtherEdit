@@ -147,6 +147,7 @@ class DashboardActivity : Activity() {
         WakeService.send(this, "resume")   // 재부팅 뒤엔 앱을 한 번 열면 다시 듣기 시작
         visible = true
         Pet.ensure(this)
+        Thread { try { UpdateActivity.check(applicationContext) } catch (_: Exception) {} }.start()   // 새 버전 있으면 알림
         // 사용 정보 접근을 막 허용하고 돌아왔으면 바로 한 번 모으고 예약
         if (UsageWorker.granted(this)) {
             UsageWorker.schedule(this)
@@ -364,6 +365,10 @@ class DashboardActivity : Activity() {
 
         @JavascriptInterface
         fun petSet(on: Boolean) = runOnUiThread { Pet.set(this@DashboardActivity, on) }
+
+        /** 설정의 「앱 업데이트 확인」 */
+        @JavascriptInterface
+        fun appUpdate() = runOnUiThread { startActivity(Intent(this@DashboardActivity, UpdateActivity::class.java)) }
 
         @JavascriptInterface
         fun openSettings() = runOnUiThread { startActivity(Intent(this@DashboardActivity, MainActivity::class.java)) }

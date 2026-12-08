@@ -91,14 +91,16 @@ class UpdateActivity : Activity() {
             return md.digest().joinToString("") { "%02x".format(it) }
         }
 
-        /** 6시간마다 한 번: 새 버전이 있으면 알림 (버전마다 한 번만). 백그라운드 스레드에서 부름 */
+        /** 한 시간에 한 번(앱을 열 때와 15분 점검 때): 새 버전이 있으면 알림 (버전마다 한 번만). 백그라운드 스레드에서 부름 */
         fun check(ctx: Context) {
             val sp = ctx.getSharedPreferences("update", Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
-            if (now - sp.getLong("checked", 0) < 6 * 3600_000L) return
-            sp.edit().putLong("checked", now).apply()
+            if (now - sp.getLong("checked", 0) < 3600_000L) return   // 한 시간에 한 번
             val p = Prefs(ctx); if (p.url.isEmpty() || p.key.isEmpty()) return
-            val v = try { Sender.post(p.url, JSONObject().put("rpc", "apiAppVer").put("h", p.key).put("k", p.viewKey).put("args", JSONArray())).optJSONObject("result") } catch (_: Exception) { null } ?: return
+            val r = try { Sender.post(p.url, JSONObject().put("rpc", "apiAppVer").put("h", p.key).put("k", p.viewKey).put("args", JSONArray())) } catch (_: Exception) { return }   // 실패면 다음에 다시
+            if (!r.optBoolean("ok")) return
+            sp.edit().putLong("checked", now).apply()
+            val v = r.optJSONObject("result") ?: return
             val ver = v.optLong("ver"); if (ver <= current(ctx) || sp.getLong("told", 0) >= ver) return
             sp.edit().putLong("told", ver).apply()
             AlertWorker.ensureChannel(ctx)
