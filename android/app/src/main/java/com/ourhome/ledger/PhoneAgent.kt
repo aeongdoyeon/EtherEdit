@@ -88,10 +88,12 @@ object PhoneAgent {
      * 빠르게: 비서가 여러 단계를 한 번에 보내면(op=run, steps=[...]) 폰이 혼자 쭉 진행하고,
      * 끝나거나 막혔을 때만 화면을 보고함 → 비서와 주고받는 횟수가 1~2번으로 줄어듦.
      */
+    @Volatile private var purpose = ""
     private fun run(s: ActivityLogService, a: JSONObject) {
         val steps = if (a.optString("op") == "run") a.optJSONArray("steps") ?: JSONArray() else JSONArray().put(a)
         allowSend = a.optBoolean("send")
         shareText = a.optString("shareText")
+        purpose = a.optString("why")   // 끝나고 화면을 보낼 때 비서가 무엇을 봐야 하는지 (예: 버스 도착 확인)
         shareFiles = a.optJSONArray("shareFiles")?.let { j -> (0 until j.length()).map { j.getString(it) } } ?: emptyList()
         s.unlockAll()
         val g = gen
@@ -110,7 +112,7 @@ object PhoneAgent {
 
     private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int, g: Int) {
         if (stopped() || g != gen) return
-        if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, "", shotFlag, false) }, 500); return }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
+        if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, if (purpose.isNotEmpty()) "($purpose) " else "", shotFlag, false) }, 500); return }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
         val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }

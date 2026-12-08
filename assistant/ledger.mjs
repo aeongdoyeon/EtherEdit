@@ -68,6 +68,10 @@ const NAV = {   // 알림 「길안내 시작」 기본 단계 (nav set 으로 �
   // 퇴근: 회사 → 강남07 버스 → 선릉역 → 지하철로 집 (지하철만 보기 하면 안 됨). 경로 목록에서 강남07이 든 경로를 고름
   퇴근: 'open com.nhn.android.nmap; tap? 경로 재탐색; tap? 괜찮아요; tap 길찾기; tap 집; tap? 강남07; tap? 바로 안내시작',
 };
+const CHECK = {   // 알림에 붙는 「확인」 버튼: 폰이 단계를 하고 화면 글을 why와 함께 비서에게 보냄 → 비서가 한 줄로 답
+  버스: { label: '🚌 147, 강남07 몇 분?', plan: 'open com.nhn.android.nmap; tap 이동; wait 1500; scroll down',
+    why: '버스 도착 확인: 역삼역6번출구 147, 선릉역7번출구 강남07이 몇 분 남았는지 보고, 역삼과 선릉 중 어디서 내리면 되는지 한 줄로 답해 주세요' },
+};
 const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
         const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
         if (v === 'open') return { op: 'open', app: rest };
@@ -154,7 +158,9 @@ const C = {
     if (nv) {
       const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), plan = (cfg.nav || {})[nv] || NAV[nv];
       if (!plan) return console.log('모르는 길안내: ' + nv + ' (nav list)');
-      await api('say', a.join(' '), '', { type: 'nav', name: nv, steps: parsePlan(plan) });
+      const more = []; let ck;
+      while ((ck = opt(a, 'check')) !== undefined) { const c = (cfg.checks || {})[ck] || CHECK[ck]; if (c) more.push({ label: c.label, steps: parsePlan(c.plan), why: c.why }); }
+      await api('say', a.join(' '), '', { type: 'nav', name: nv, steps: parsePlan(plan), more });
       return console.log(`보냈어요 (「길안내 시작」 버튼: ${nv})`);
     }
     const link = links[0] || '', ct = opt(a, 'cal-title'), cs = opt(a, 'cal-start'), ce = opt(a, 'cal-end'), cl = opt(a, 'cal-location');
@@ -310,7 +316,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = who || (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | nav [list | set 출근|퇴근 "단계; …"] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--nav 출근|퇴근] [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
+  help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | nav [list | set 출근|퇴근 "단계; …"] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--nav 출근|퇴근 [--check 버스]] [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

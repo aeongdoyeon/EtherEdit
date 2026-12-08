@@ -401,13 +401,13 @@ class ChatPopActivity : Activity() {
             val items = ArrayList<org.json.JSONObject>()
             if (act?.optString("type") == "cards") act.optJSONArray("items")?.let { a -> for (k in 0 until a.length()) items.add(a.getJSONObject(k)) }
             else if (m.optString("link").startsWith("http")) items.add(org.json.JSONObject().put("title", "열기").put("url", m.optString("link")))
-            val navSteps = if (act?.optString("type") == "nav") act.optJSONArray("steps") else null
-            val body: View = if (items.isEmpty() && navSteps == null) bub else LinearLayout(this).apply {
+            val navBtns = if (act?.optString("type") == "nav") ChatNotify.buttons(act) else emptyList()
+            val body: View = if (items.isEmpty() && navBtns.isEmpty()) bub else LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; addView(bub)
-                if (navSteps != null) addView(TextView(this@ChatPopActivity).apply {
-                    text = "🧭 길안내 시작"; textSize = 14f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(dp(16), dp(10), dp(16), dp(10))
+                for (bt in navBtns) addView(TextView(this@ChatPopActivity).apply {
+                    text = bt.optString("label"); textSize = 14f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(dp(16), dp(10), dp(16), dp(10))
                     background = GradientDrawable().apply { setColor(accent); cornerRadius = dp(20).toFloat() }
-                    setOnClickListener { startActivity(Intent(this@ChatPopActivity, NavActivity::class.java).putExtra("steps", navSteps.toString())) }
+                    setOnClickListener { startActivity(Intent(this@ChatPopActivity, NavActivity::class.java).putExtra("steps", bt.optJSONArray("steps").toString()).putExtra("why", bt.optString("why"))) }
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
                 if (items.isNotEmpty()) {
                 // 카드는 가로로 넘겨 보기 (사진 크게)

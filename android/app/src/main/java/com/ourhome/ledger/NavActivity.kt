@@ -11,7 +11,7 @@ class NavActivity : Activity() {
         super.onCreate(b)
         val steps = try { JSONArray(intent.getStringExtra("steps") ?: "[]") } catch (_: Exception) { JSONArray() }
         ChatNotify.read(this)
-        if (steps.length() > 0) PhoneAgent.handle(applicationContext, JSONObject().put("type", "phone").put("op", "run").put("steps", steps), "nav:" + System.currentTimeMillis())
+        if (steps.length() > 0) PhoneAgent.handle(applicationContext, JSONObject().put("type", "phone").put("op", "run").put("steps", steps).put("why", intent.getStringExtra("why") ?: ""), "nav:" + System.currentTimeMillis())
         finish()
     }
 }
