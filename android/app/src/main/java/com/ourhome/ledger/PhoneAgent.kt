@@ -89,11 +89,54 @@ object PhoneAgent {
      * 끝나거나 막혔을 때만 화면을 보고함 → 비서와 주고받는 횟수가 1~2번으로 줄어듦.
      */
     @Volatile private var purpose = ""
+    @Volatile private var local: JSONObject? = null
+
+    /** 앱이 앞에 뜰 때까지 짧게 기다림 (고정 1.5~2초 대신): pkg가 뜨거나, before에서 바뀌거나, 최대 max */
+    private fun waitApp(s: ActivityLogService, pkg: String?, before: String?, max: Long, g: Int, then: () -> Unit) {
+        val t0 = System.currentTimeMillis()
+        fun poll() {
+            if (g != gen) return
+            val cur = s.rootInActiveWindow?.packageName?.toString()
+            val ok = cur != null && ((pkg != null && cur == pkg) || (pkg == null && before != null && cur != before) || (pkg == null && before == null))
+            if (ok || System.currentTimeMillis() - t0 > max) then() else ui.postDelayed({ poll() }, 150)
+        }
+        ui.postDelayed({ poll() }, 200)
+    }
+
+    /**
+     * local = { find: ["147", "강남07"], at: ["역삼", "선릉"], title: "🚌" }:
+     * 화면 글에서 각 이름 바로 뒤의 「N분」(또는 「곧 도착」)을 찾아 바로 알림. 못 찾으면 false → 비서에게 화면을 보냄.
+     */
+    private fun localDone(s: ActivityLogService, lc: JSONObject): Boolean {
+        val lines = screen(s).lines().drop(1).map { it.substringAfter(". ").removeSuffix(" ▸").trim() }
+        val find = lc.optJSONArray("find") ?: return false; val at = lc.optJSONArray("at")
+        val got = ArrayList<Triple<String, Int, String>>()   // 이름, 분, 내릴 곳
+        for (k in 0 until find.length()) {
+            val name = find.getString(k); val idx = lines.indexOfFirst { it == name || it.endsWith(" $name") || it.startsWith("$name ") }
+            if (idx < 0) continue
+            for (j in idx + 1 until minOf(lines.size, idx + 5)) {
+                val l = lines[j]
+                val m = Regex("(\\d+)\\s*분").find(l)
+                if (l.contains("곧 도착") || l.contains("도착") && m == null) { got.add(Triple(name, 0, at?.optString(k) ?: "")); break }
+                if (m != null) { got.add(Triple(name, m.groupValues[1].toInt(), at?.optString(k) ?: "")); break }
+            }
+        }
+        if (got.isEmpty()) return false
+        val best = got.minByOrNull { it.second }!!
+        val text = lc.optString("title", "🚌") + " " + got.joinToString(", ") { "${it.first} ${if (it.second == 0) "곧 도착" else "${it.second}분"}" + if (it.third.isNotEmpty()) "(${it.third})" else "" } +
+            (if (got.size > 1 && best.third.isNotEmpty()) " → ${best.third}에서 내려!" else "")
+        hidePill(); s.relockAll()
+        ui.post { android.widget.Toast.makeText(s, text, android.widget.Toast.LENGTH_LONG).show() }
+        ChatNotify.show(s, "local:" + System.currentTimeMillis(), text)
+        Pet.poke("talk", 5000)
+        return true
+    }
     private fun run(s: ActivityLogService, a: JSONObject) {
         val steps = if (a.optString("op") == "run") a.optJSONArray("steps") ?: JSONArray() else JSONArray().put(a)
         allowSend = a.optBoolean("send")
         shareText = a.optString("shareText")
-        purpose = a.optString("why")   // 끝나고 화면을 보낼 때 비서가 무엇을 봐야 하는지 (예: 버스 도착 확인)
+        purpose = a.optString("why")
+        local = a.optJSONObject("local")   // 폰이 화면에서 바로 답을 찾음 (비서 왕복 없음) — 예: 버스 도착 몇 분   // 끝나고 화면을 보낼 때 비서가 무엇을 봐야 하는지 (예: 버스 도착 확인)
         shareFiles = a.optJSONArray("shareFiles")?.let { j -> (0 until j.length()).map { j.getString(it) } } ?: emptyList()
         s.unlockAll()
         val g = gen
@@ -112,7 +155,11 @@ object PhoneAgent {
 
     private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int, g: Int) {
         if (stopped() || g != gen) return
-        if (i >= steps.length()) { ui.postDelayed({ sendScreen(s, if (purpose.isNotEmpty()) "($purpose) " else "", shotFlag, false) }, 500); return }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
+        if (i >= steps.length()) {
+            val lc = local
+            if (lc != null) { ui.postDelayed({ if (!localDone(s, lc)) sendScreen(s, if (purpose.isNotEmpty()) "($purpose) " else "", shotFlag, false) }, 300); return }
+            ui.postDelayed({ sendScreen(s, if (purpose.isNotEmpty()) "($purpose) " else "", shotFlag, false) }, 400); return
+        }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
         val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }
@@ -135,34 +182,36 @@ object PhoneAgent {
                         } catch (e: Exception) { ui.post { fail("공유 준비 실패: ${e.message}") } }
                     }.start(); return
                 }
-                "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find; if (err.isEmpty()) next(900) else fail(err) }; return }
+                "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find; if (err.isEmpty()) next(600) else fail(err) }; return }
                 "open" -> {
                     val app = st.optString("app")
                     if (app.contains("://") || app.startsWith("intent:")) {   // 바로가기 주소 (nmap://…, https://…): 앱 안 원하는 화면을 한 번에
                         val vi = if (app.startsWith("intent:")) Intent.parseUri(app, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, android.net.Uri.parse(app))
+                        val before = s.rootInActiveWindow?.packageName?.toString()
                         try { s.startActivity(vi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { fail("바로가기를 못 열었어요: ${e.message}"); return }
-                        next(2200); return
+                        waitApp(s, null, before, 3500, g) { next(500) }; return
                     }
                     val li = s.packageManager.getLaunchIntentForPackage(app)
                     if (li == null) { fail("앱을 못 찾았어요: ${st.optString("app")}"); return }
-                    s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); next(1500); return
+                    s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitApp(s, app, null, 3000, g) { next(350) }; return
                 }
                 "tap" -> {
                     val r = tap(s, st)
-                    // 화면이 아직 안 떴을 수 있으니 잠깐씩 세 번 더 찾아봄
-                    if (r == NOT_FOUND && retry < 3) { ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, 600); return }
-                    if (r == NOT_FOUND && st.optBoolean("opt")) { next(300); return }   // 「tap?」: 창이 안 떴으면 그냥 다음
+                    // 화면이 아직 안 떴을 수 있으니 짧게 여러 번 더 찾아봄 (「tap?」은 잠깐만)
+                    val opt = st.optBoolean("opt")
+                    if (r == NOT_FOUND && retry < (if (opt) 2 else 7)) { ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, if (opt) 350 else 300); return }
+                    if (r == NOT_FOUND && opt) { next(100); return }   // 「tap?」: 창이 안 떴으면 그냥 다음
                     if (r.isNotEmpty()) { fail(r); return }
-                    next(900); return
+                    next(500); return
                 }
                 "scroll" -> {
                     val list = biggestScrollable(s.rootInActiveWindow)
                     val act = if (st.optString("dir", "down") == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                     if (list == null || !list.performAction(act)) { fail("더 넘길 수 없어요"); return }
-                    next(600); return
+                    next(400); return
                 }
-                "back" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); next(700); return }
-                "home" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); next(700); return }
+                "back" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); next(450); return }
+                "home" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); next(450); return }
                 "type" -> {
                     val f = s.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findEditable(s.rootInActiveWindow)
                     if (f == null) { fail("글 넣을 칸이 없어요"); return }

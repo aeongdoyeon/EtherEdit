@@ -70,7 +70,8 @@ const NAV = {   // 알림 「길안내 시작」 기본 단계 (nav set 으로 �
 };
 const CHECK = {   // 알림에 붙는 「확인」 버튼: 폰이 단계를 하고 화면 글을 why와 함께 비서에게 보냄 → 비서가 한 줄로 답
   버스: { label: '🚌 147, 강남07 몇 분?', plan: 'open com.nhn.android.nmap; tap 이동; wait 1500; scroll down',
-    why: '버스 도착 확인: 역삼역6번출구 147, 선릉역7번출구 강남07이 몇 분 남았는지 보고, 역삼과 선릉 중 어디서 내리면 되는지 한 줄로 답해 주세요' },
+    why: '버스 도착 확인: 역삼역6번출구 147, 선릉역7번출구 강남07이 몇 분 남았는지 보고, 역삼과 선릉 중 어디서 내리면 되는지 한 줄로 답해 주세요',
+    local: { find: ['147', '강남07'], at: ['역삼', '선릉'], title: '🚌' } },   // 폰이 화면에서 바로 읽어 알림 (못 읽으면 비서에게)
 };
 const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
         const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
@@ -159,7 +160,7 @@ const C = {
       const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), plan = (cfg.nav || {})[nv] || NAV[nv];
       if (!plan) return console.log('모르는 길안내: ' + nv + ' (nav list)');
       const more = []; let ck;
-      while ((ck = opt(a, 'check')) !== undefined) { const c = (cfg.checks || {})[ck] || CHECK[ck]; if (c) more.push({ label: c.label, steps: parsePlan(c.plan), why: c.why }); }
+      while ((ck = opt(a, 'check')) !== undefined) { const c = (cfg.checks || {})[ck] || CHECK[ck]; if (c) more.push({ label: c.label, steps: parsePlan(c.plan), why: c.why, local: c.local }); }
       await api('say', a.join(' '), '', { type: 'nav', name: nv, steps: parsePlan(plan), more });
       return console.log(`보냈어요 (「길안내 시작」 버튼: ${nv})`);
     }
@@ -187,6 +188,8 @@ const C = {
     if (!a.length || /^\d+$/.test(a[0])) return C.apps(a);   // phone 7 = 예전 사용 시간 명령
     const op = a.shift(); const act = { type: 'phone', op };
     if (op === 'run') {   // phone run "open com.kakao.talk; tap 채팅; find 잘앤제니뜨; grab 령기오빠한테 보내 줘" — 폰이 혼자 쭉 진행
+      const ckn = opt(a, 'check');   // phone run --check 버스 : 그 확인 단계를 하고 폰이 바로 답 (단계를 안 쓰면 미리 정한 단계)
+      if (ckn) { const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), c = (cfg.checks || {})[ckn] || CHECK[ckn]; if (c) { act.why = c.why; if (c.local) act.local = c.local; if (!a.filter(x => !/^--/.test(x)).length) a.push(c.plan); } }
       const shareText = noDot(opt(a, 'share-text')), shareFiles = opt(a, 'share-files');
       const send = a.includes('--send'), shot = a.includes('--shot'); const plan = a.filter(x => x !== '--shot' && x !== '--send').join(' ');
       if (send) act.send = true; if (shareText) act.shareText = shareText; if (shareFiles) act.shareFiles = shareFiles.split(',').map(x => x.trim()).filter(Boolean);

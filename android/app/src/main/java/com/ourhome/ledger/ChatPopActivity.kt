@@ -407,7 +407,7 @@ class ChatPopActivity : Activity() {
                 for (bt in navBtns) addView(TextView(this@ChatPopActivity).apply {
                     text = bt.optString("label"); textSize = 14f; setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(dp(16), dp(10), dp(16), dp(10))
                     background = GradientDrawable().apply { setColor(accent); cornerRadius = dp(20).toFloat() }
-                    setOnClickListener { startActivity(Intent(this@ChatPopActivity, NavActivity::class.java).putExtra("steps", bt.optJSONArray("steps").toString()).putExtra("why", bt.optString("why"))) }
+                    setOnClickListener { startActivity(Intent(this@ChatPopActivity, NavActivity::class.java).putExtra("steps", bt.optJSONArray("steps").toString()).putExtra("why", bt.optString("why")).putExtra("local", bt.optJSONObject("local")?.toString() ?: "")) }
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
                 if (items.isNotEmpty()) {
                 // 카드는 가로로 넘겨 보기 (사진 크게)

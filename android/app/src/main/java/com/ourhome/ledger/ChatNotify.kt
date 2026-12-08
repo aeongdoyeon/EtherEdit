@@ -97,7 +97,7 @@ object ChatNotify {
         } else b.setStyle(Notification.BigTextStyle().bigText(text))
         // 출퇴근 알림: 「길안내 시작」 등 버튼 → 누르면 폰이 바로 그 단계를 실행 (세션 왕복 없음)
         if (nav != null) for ((k, bt) in buttons(nav).withIndex()) {
-            val ni = Intent(ctx, NavActivity::class.java).putExtra("steps", bt.optJSONArray("steps").toString()).putExtra("why", bt.optString("why")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val ni = Intent(ctx, NavActivity::class.java).putExtra("steps", bt.optJSONArray("steps").toString()).putExtra("why", bt.optString("why")).putExtra("local", bt.optJSONObject("local")?.toString() ?: "").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val pi = PendingIntent.getActivity(ctx, NID + 7 + k, ni, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             b.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_notify), bt.optString("label"), pi).build())
         }
