@@ -272,6 +272,21 @@ const C = {
     }
     console.log('routine list | add <id> --when .. --title .. --what .. | on|off <id> | del <id>');
   },
+  // fixed list | fixed add --name 이름 --amount 16650 --day 21 [--account 하나은행] [--category 보험/금융] [--match DB손해] | fixed del <이름>
+  // 앱 「고정지출」의 직접 등록과 같은 목록. 같은 이름으로 add 하면 고쳐 씀. 이미 「추정」으로 잡힌 건 넣지 마세요 (카드로 나가는 건 카드값과 이중 계산)
+  async fixed(a) {
+    const sub = a.shift() || 'list';
+    const show = l => console.log(l.map(f => `${f.name} | ${f.amount.toLocaleString()}원 | 매달 ${f.day}일 | ${f.account || '-'} | ${f.category} | 찾는 말 ${f.match || f.name}`).join('\n') || '직접 등록한 고정지출 없음');
+    if (sub === 'list') return show(await api('fixed'));
+    if (sub === 'del') { const n = await api('fixed_del', a.join(' ')); return console.log('지웠어요, 남은 직접 등록 ' + n + '개'); }
+    if (sub === 'add' || sub === 'set') {
+      const o = { name: opt(a, 'name'), amount: Number(String(opt(a, 'amount') || '').replace(/[,원]/g, '')), day: Number(opt(a, 'day')) || 1,
+        account: opt(a, 'account') || '', category: opt(a, 'category') || '주거/공과금', match: opt(a, 'match') || '' };
+      if (!o.name || !(o.amount > 0)) return console.log('--name 과 --amount 가 필요해요');
+      return show(await api('fixed_add', o));
+    }
+    console.log('fixed list | add --name .. --amount .. --day .. --account .. --category .. --match .. | del <이름>');
+  },
   async status(a) { await api('status', a.join(' ')); console.log(a.length ? '상태: ' + a.join(' ') : '상태 지움'); },   // status "카드값 찾아보는 중" — 채팅창에 모찌가 뭐 하는지 보임
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
   async box(a) {       // box [검색어] : 보관함 (도연님·비서가 함께 쓰는 파일·링크·메모)

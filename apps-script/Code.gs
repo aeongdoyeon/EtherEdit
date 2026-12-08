@@ -1528,6 +1528,19 @@ function assistCmd_(b) {
       case 'routine': return { ok: true, result: putRoutine_(a[0]) };
       case 'routine_del': { var rd = routines_().filter(function (x) { return x.id !== String(a[0]); }); props_().setProperty('ASSIST_ROUTINES', JSON.stringify(rd)); return { ok: true, result: rd.length }; }
       case 'sub': return { ok: true, result: editSub_(a[0], a[1] || {}) };
+      case 'fixed': return { ok: true, result: JSON.parse(props_().getProperty('FIXED_MANUAL') || '[]') };
+      case 'fixed_add': {   // 같은 이름이 있으면 고쳐 씀 (중복 없게)
+        var fx = a[0] || {}, fl = JSON.parse(props_().getProperty('FIXED_MANUAL') || '[]');
+        if (!fx.name || !(Number(fx.amount) > 0)) return { ok: false, error: 'name, amount 필요' };
+        fl = fl.filter(function (f) { return f.name !== String(fx.name); }).concat([fx]);
+        apiSetFixed(k, fl); return { ok: true, result: JSON.parse(props_().getProperty('FIXED_MANUAL')) };
+      }
+      case 'fixed_del': {
+        var fl2 = JSON.parse(props_().getProperty('FIXED_MANUAL') || '[]'), n0 = fl2.length;
+        fl2 = fl2.filter(function (f) { return f.name !== String(a[0]); });
+        if (fl2.length === n0) return { ok: false, error: '그 이름 없음' };
+        apiSetFixed(k, fl2); return { ok: true, result: fl2.length };
+      }
       case 'say': {
         assistSheet_().appendRow([new Date(), noDot_(String(a[0] || '')).slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
         var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING'); pp.deleteProperty('ASSIST_STATUS');
