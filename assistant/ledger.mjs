@@ -65,7 +65,8 @@ const opt = (a, k) => { const i = a.indexOf('--' + k); return i >= 0 ? a.splice(
 const NAV = {   // 알림 「길안내 시작」 기본 단계 (nav set 으로 바꿈)
   // 도연님 출근 경로: 소사역 1호선 → 신도림 2호선 환승 → 역삼역 하차, 도보 (선릉역 + 강남07 버스 경로는 싫어함) → 도착을 역삼역으로, 「지하철」만 보기
   출근: 'open nmap://route/public?dlat=37.5006&dlng=127.0364&dname=역삼역&appname=com.ourhome.ledger; tap? 경로 재탐색; tap? 괜찮아요; tap? 지하철',
-  퇴근: 'open com.nhn.android.nmap; tap? 경로 재탐색; tap? 괜찮아요; tap 길찾기; tap 집',
+  // 퇴근: 회사 → 강남07 버스 → 선릉역 → 지하철로 집 (지하철만 보기 하면 안 됨). 경로 목록에서 강남07이 든 경로를 고름
+  퇴근: 'open com.nhn.android.nmap; tap? 경로 재탐색; tap? 괜찮아요; tap 길찾기; tap 집; tap? 강남07; tap? 바로 안내시작',
 };
 const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
         const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
