@@ -721,6 +721,10 @@ function addTransaction_(t, meta) {
         return { ok: false, reason: '중복(다른 경로로 이미 등록)' };
       }
     }
+    // 같은 문자가 1초 간격으로 두 경로(문자 수신, 메시지 앱 알림)로 오면 시트가 방금 쓴 줄을 아직 못 읽을 때가 있음 → 최근 등록을 따로 적어 두고 한 번 더 봄
+    var recent = JSON.parse(props_().getProperty('RECENT_TX') || '[]').filter(function (x) { return Date.now() - x.reg < 30 * 60000; });
+    if (meta.source !== '직접입력' && recent.some(function (x) { return (meta.sourceId && x.sid === meta.sourceId) || sameTx_(me0, x); }))
+      return { ok: false, reason: '중복(다른 경로로 이미 등록)' };
 
     var category = t.category;
     if (!category && t.type === '취소') {
@@ -750,6 +754,7 @@ function addTransaction_(t, meta) {
     row[COL['상대']] = t.counterparty || '';
     row[COL['수정됨']] = t.category ? 'Y' : '';
     sh.appendRow(row);
+    if (meta.source !== '직접입력') { me0.sid = meta.sourceId || ''; recent.push(me0); props_().setProperty('RECENT_TX', JSON.stringify(recent.slice(-40))); }
     // 법인카드는 회사 돈이라 처음 들어올 때 그 사람 전용(🔒)으로 자동 지정
     if (/법인/.test(String(row[COL['결제수단']])) && !privateOwner_(row[COL['결제수단']], c)) {
       var pm0 = JSON.parse(props_().getProperty('PRIVATE_ACCOUNTS') || '{}');
