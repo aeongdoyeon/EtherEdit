@@ -287,6 +287,8 @@ const C = {
     }
     console.log('fixed list | add --name .. --amount .. --day .. --account .. --category .. --match .. | del <이름>');
   },
+  // undup <지울 id> <남길 id> : 같은 결제가 두 번 저장된 것만 지움 (금액, 시각, 결제수단, 잔액, 가게가 똑같아야 함). 도연님이 지우라고 한 것만.
+  async undup(a) { if (a.length < 2) return console.log('undup <지울 id> <남길 id>'); await api('undup', a[0], a[1]); console.log('지웠어요: ' + a[0] + ' (남김 ' + a[1] + ')'); },
   async status(a) { await api('status', a.join(' ')); console.log(a.length ? '상태: ' + a.join(' ') : '상태 지움'); },   // status "카드값 찾아보는 중" — 채팅창에 모찌가 뭐 하는지 보임
   async inbox() { const m = await api('inbox'); console.log(m.map(line).join('\n') || '없음'); },
   async box(a) {       // box [검색어] : 보관함 (도연님·비서가 함께 쓰는 파일·링크·메모)
@@ -334,7 +336,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = who || (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  async help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | fixed list|add|del | nav [list | set 출근|퇴근 "단계; …"] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--nav 출근|퇴근 [--check 버스]] [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
+  async help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | fixed list|add|del | undup <지울id> <남길id> | nav [list | set 출근|퇴근 "단계; …"] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--nav 출근|퇴근 [--check 버스]] [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

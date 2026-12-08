@@ -1546,6 +1546,17 @@ function assistCmd_(b) {
         if (fl2.length === n0) return { ok: false, error: '그 이름 없음' };
         apiSetFixed(k, fl2); return { ok: true, result: fl2.length };
       }
+      case 'undup': {   // 중복 하나 지우기: 남길 줄(a[1])과 금액, 날짜, 결제수단, 잔액이 똑같을 때만 (일반 삭제는 없음)
+        var shU = ss_().getSheetByName(SHEET_TX), rd1 = shU.getRange(findRow_(shU, String(a[0])), 1, 1, TX_HEADERS.length).getValues()[0],
+          rk1 = shU.getRange(findRow_(shU, String(a[1])), 1, 1, TX_HEADERS.length).getValues()[0];
+        if (String(a[0]) === String(a[1])) return { ok: false, error: '같은 id' };
+        var same = ['구분', '금액', '누구', '결제수단', '잔액'].every(function (h) { return String(rd1[COL[h]]) === String(rk1[COL[h]]); }) &&
+          Math.abs(new Date(rd1[COL['일시']]) - new Date(rk1[COL['일시']])) <= 60000 && merchKey_(rd1[COL['가맹점']]) === merchKey_(rk1[COL['가맹점']]);
+        if (!same) return { ok: false, error: '두 줄이 똑같지 않아서 안 지움' };
+        apiDelete(k, String(a[0]));
+        appendLog_([new Date(), '비서', '중복 지움', JSON.stringify(rd1.map(String)).slice(0, 1500), '지움 ' + a[0] + ' (남김 ' + a[1] + ')', '']); flushLog_();
+        return { ok: true, result: a[0] };
+      }
       case 'say': {
         assistSheet_().appendRow([new Date(), noDot_(String(a[0] || '')).slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
         var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING'); pp.deleteProperty('ASSIST_STATUS');
