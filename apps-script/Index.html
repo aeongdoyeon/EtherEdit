@@ -614,7 +614,7 @@ async function load(silent) {
       PERSON_KEY = null; VIEW_KEY = '<?= viewKey ?>'; S.data = await call('apiLoad');
     }
     S.byId = {};
-    S.data.txs.forEach(function (t) { t.d = new Date(t.date); t.k = kindOf(t); S.byId[String(t.id)] = t; });
+    S.data.txs.forEach(function (t) { t.d = new Date(t.date); t.k = kindOf(t); t.inst = instOf(t); S.byId[String(t.id)] = t; });
     S.version = S.data.version;
     if (!S.ym) S.ym = curCycle();
     S.recurring = detectRecurring();
@@ -703,6 +703,13 @@ function kindOf(t) {
   if (t.category === '저축/투자' || t.category === '저축인출') return 'saving';
   if (t.type === '수입') return 'income';
   return 'spend';
+}
+/** 할부 개월 수 (원문 「03개월」, 「할부 3개월」, 「(3개월)」). 일시불이거나 모르면 0 */
+function instOf(t) {
+  if (t.type !== '지출' || !isCardAcct(t.account)) return 0;
+  if (/일시불/.test(String(t.raw || ''))) return 0;
+  var m = /(?:할부\s*\(?\s*|\(|\s)0?(\d{1,2})\s*개월(?!\s*무이자\s*(?:이벤트|혜택))/.exec(String(t.raw || ''));
+  var n = m ? +m[1] : 0; return n >= 2 && n <= 36 ? n : 0;
 }
 function signed(t) { return t.type === '취소' ? -t.amount : t.amount; }
 function whoOk(t) { return S.who === '전체' || t.who === S.who; }
@@ -1044,8 +1051,18 @@ function cardBills() {
     var cfg = (S.data.cards || {})[n] || {};
     var notices = (S.data.notices || []).filter(function (x) { return x.kind === '카드대금' && short(x.name) && n.indexOf(short(x.name)) === 0; });
     var payDay = cfg.payDay || (notices.length ? new Date(notices[0].dueDate).getDate() : 0);
-    var usage = function (y, m) {   // y년 m월(0부터) 사용분
-      return S.data.txs.filter(function (t) { return t.account === n && t.k === 'credit' && t.d.getFullYear() === y && t.d.getMonth() === m; });
+    var usage = function (y, m) {   // y년 m월(0부터) 사용분. 할부는 그달 낼 몫만 (3개월이면 1/3씩)
+      var out2 = [];
+      S.data.txs.forEach(function (t) {
+        if (t.account !== n || t.k !== 'credit') return;
+        var k = (y * 12 + m) - (t.d.getFullYear() * 12 + t.d.getMonth());
+        if (!t.inst) { if (k === 0) out2.push(t); return; }
+        if (k < 0 || k >= t.inst) return;
+        var part = Math.floor(t.amount / t.inst), p = Object.create(t);
+        p.amount = k === t.inst - 1 ? t.amount - part * (t.inst - 1) : part; p.instNo = k + 1;
+        out2.push(p);
+      });
+      return out2;
     };
     if (!payDay) {
       var used0 = S.data.txs.filter(function (t) { return t.account === n && t.k === 'credit'; });
@@ -1097,7 +1114,7 @@ function renderHome() {
   var ym = S.ym, now = new Date(), cur = curCycle() === ym, dayN = cur ? dayIdx(now, ym) : cycleDays(ym);
   var m = summarize(ym), prevSame = summarize(prevYm(ym), dayN);
   var budgetTotal = S.who === '전체' ? (S.data.budgets['전체'] || 0) : 0;
-  var h = secSummary(ym, m, cur) + secGoal(ym) + secFixedMini(ym) + secUpcoming(14, 3) + secBudget(ym, m, cur, dayN, budgetTotal) + secPrivate(m);
+  var h = secSummary(ym, m, cur) + secGoal(ym) + secFixedMini(ym) + secUpcoming(14, 3) + secBudget(ym, m, cur, dayN, budgetTotal) + secPrivate(m) + secTax();
   h += '<section class="card"><h2>꼭 알아둘 것</h2>' + insights(ym, m, prevSame, dayN, cur, budgetTotal) + '</section>';
   if (!budgetTotal && S.who === '전체') h += '<div class="note" style="text-align:center;margin-top:12px"><a href="#" data-go="settings">한 달 생활비 예산 정하기</a></div>';
   return h;
@@ -1137,6 +1154,58 @@ function secUpcoming(days, limit) {
 }
 
 /** 홈: 이번 달 고정지출 한눈에 (나감/남음 + 남은 항목 몇 개) */
+/* ───── 연말정산 (카드 소득공제) 대략 계산: 10월~1월 홈에 보임 ───── */
+var TAX_NOT = /보험\/금융|주거\/공과금|통신|세금|내부이동|카드대금|저축\/투자|저축인출/;
+var TRANSIT = /버스|지하철|교통|코레일|철도|티머니|캐시비|SRT|KTX|레일/i;
+function taxYearUse(year) {
+  var name = S.data.viewerName || S.data.me, r = { credit: 0, check: 0, transit: 0 };
+  S.data.txs.forEach(function (t) {
+    if (t.d.getFullYear() !== year || t.who !== name || (t.type !== '지출' && t.type !== '취소')) return;
+    if (TAX_NOT.test(t.category) || isExcludedAcct(t.account) || !isCardAcct(t.account)) return;
+    var v = signed(t);
+    if (t.category === '교통' && TRANSIT.test(t.merchant + ' ' + t.account)) r.transit += v;
+    else if (isCreditAcct(t.account)) r.credit += v; else r.check += v;
+  });
+  return r;
+}
+function taxGross(year) {
+  var g = 0; try { g = Number(localStorage.getItem('ledger.gross')) || 0; } catch (e) {}
+  if (g) return { v: g, guess: false };
+  var name = S.data.viewerName || S.data.me, sal = 0, months = {};
+  S.data.txs.forEach(function (t) { if (t.d.getFullYear() === year && t.who === name && t.category === '월급' && t.type === '수입') { sal += t.amount; months[t.d.getMonth()] = 1; } });
+  var n = Object.keys(months).length; if (!n) return { v: 0, guess: true };
+  return { v: Math.round(sal / n * 12 * 1.15 / 10000) * 10000, guess: true };   // 실수령 → 세전 대략 (1.15배)
+}
+function taxCalc(u, gross) {
+  var T = gross * 0.25, rem = T, out = {};
+  var take = function (v) { var x = Math.max(0, v - rem); rem = Math.max(0, rem - v); return x; };
+  var c1 = take(u.credit), c2 = take(u.check), c3 = take(u.transit);
+  out.T = T; out.used = u.credit + u.check + u.transit; out.left = Math.max(0, T - out.used);
+  out.ded = Math.min(Math.round(c1 * 0.15 + c2 * 0.3 + c3 * 0.4), gross <= 70000000 ? 3000000 : 2500000);
+  return out;
+}
+function secTax() {
+  if (S.data.viewer === 'shared') return '';
+  var now = new Date(), mo = now.getMonth();
+  if (!(mo >= 9 || mo === 0)) return '';
+  var year = mo === 0 ? now.getFullYear() - 1 : now.getFullYear(), u = taxYearUse(year), g = taxGross(year);
+  if (!u.credit && !u.check && !u.transit) return '';
+  var h = '<section class="card"><h2>🧾 ' + year + ' 연말정산 카드 공제 <small>대략</small>' +
+    '<a href="#" id="taxGross" style="margin-left:auto;font-size:13px;font-weight:500;color:var(--text-3)">총급여 ' + (g.v ? manW(g.v) + (g.guess ? ' 추정' : '') : '넣기') + ' ›</a></h2>' +
+    '<div class="meta-row"><span>신용카드</span><span>' + won(u.credit) + '</span></div>' +
+    '<div class="meta-row"><span>체크카드, 페이</span><span>' + won(u.check) + '</span></div>' +
+    (u.transit ? '<div class="meta-row"><span>대중교통</span><span>' + won(u.transit) + '</span></div>' : '');
+  if (g.v) {
+    var c = taxCalc(u, g.v);
+    h += '<div class="meter' + (c.left ? '' : ' ok') + '" style="margin-top:8px"><i style="width:' + Math.min(100, c.used / (c.T || 1) * 100) + '%"></i></div>' +
+      '<div class="meta-row"><span>공제 문턱(총급여 25%) ' + manW(c.T) + '</span><span>' + (c.left ? manW(c.left) + ' 남음' : '<span class="status ok">넘음</span>') + '</span></div>' +
+      '<div class="sub" style="margin-top:6px">' + (c.left ? '문턱 전이라 아직 공제가 없어요. 문턱까지는 혜택 많은 신용카드를 써도 돼요.' :
+        '지금까지 소득공제 약 ' + manW(c.ded) + '. 남은 기간엔 체크카드(30%)가 신용카드(15%)보다 공제가 2배예요.') + '</div>';
+  }
+  h += '<div class="sub" style="margin-top:4px;color:var(--text-3)">보험료, 공과금, 통신비, 법인카드는 뺐어요. 현금영수증, 전통시장은 안 들어가 있어요.</div></section>';
+  return h;
+}
+
 function secFixedMini(ym) {
   var w0 = S.who; S.who = '전체';   // 고정지출은 집 전체 기준 (나 보기에서도 보이게)
   var outs; try { outs = planFor(ym).filter(function (p) { return p.type !== '수입'; }); } finally { S.who = w0; }
@@ -1341,6 +1410,17 @@ function pushAlerts() {
         return true;
       });
     }
+    // 4-2) 카테고리 예산 80% · 100% (식비, 카페 등 따로 정한 것)
+    var mc = summarize(ym, 0, true);
+    Object.keys(S.data.budgets || {}).forEach(function (c) {
+      var bud = S.data.budgets[c]; if (c === '전체' || /^카드:/.test(c) || !(bud > 0)) return;
+      var v = mc.byCat[c] || 0, pc = v / bud;
+      [[1, ' 예산을 넘었어요', '예산보다 ' + won(v - bud) + ' 더 썼어요.'], [0.8, ' 예산 80% 썼어요', '남은 예산 ' + won(bud - v)]].some(function (x) {
+        if (pc < x[0]) return false;
+        out.push({ id: 'catbud:' + ym + ':' + c + ':' + (x[0] * 100), title: c + x[1], body: '이번 달 ' + c + ' ' + won(v) + ' / 예산 ' + won(bud) + ', ' + x[2] });
+        return true;
+      });
+    });
     // 5) 법인카드: 남은 돈 3만원 아래 · 12월엔 소멸 예정 금액
     (S.data.accounts || []).filter(function (a) { return a.kind === 'corp'; }).forEach(function (a) {
       var bal = acctBalance(a); if (!bal) return;
@@ -1676,6 +1756,7 @@ function txRow(t, mode, grouped, dateLabel, ctxAcct) {
   var tag = { move: '통장끼리 이동', cardbill: '카드값', excluded: '가계 제외', private: '나만' }[t.k];
   var meta = [hhmm(t.d), t.category === '미분류' ? '<span style="color:var(--accent)">분류하기</span>' : esc(t.category)];
   if (tag && !(t.k === 'move' && t.category === '내부이동') && !(t.k === 'cardbill' && t.category === '카드대금')) meta.push(tag);
+  if (t.inst) meta.push(t.instNo ? '할부 ' + t.instNo + '/' + t.inst + '회차' : t.inst + '개월 할부');
   if (!grouped) meta.push(esc(alias(t.account) || t.source));
   if (sender) meta.push(esc(sender));
   if (t.photo) meta.push(ic('camera', 13));
@@ -2116,7 +2197,7 @@ function permsHtml() {
 function openPerms() { openSheet('<div id="permBox">' + permsHtml() + '</div>'); }
 window.__perms = function () { var b = $('permBox'); if (b) b.innerHTML = permsHtml(); };
 function openSettings() {
-  openSheet('<h3>설정</h3>' + (window.LedgerApp && window.LedgerApp.appUpdate ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.appUpdate()">앱 업데이트 확인</button>' : '') + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.perms ? permEntry() : window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자, 알림 수집 설정</button>' : '') +
+  openSheet('<h3>설정</h3>' + (window.LedgerApp && window.LedgerApp.appUpdate ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.appUpdate()">앱 업데이트 확인</button>' : '') + (S.data.execUrl ? '<button class="btn" style="width:100%;margin-top:10px" id="exportCsv">엑셀로 받기 (CSV)</button>' : '') + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.perms ? permEntry() : window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자, 알림 수집 설정</button>' : '') +
     (canChat() ? '<button class="btn" style="width:100%;margin-top:10px" id="copyTok">비서(Claude) 연결 토큰 복사</button>' : '') +
     '<div class="field"><label>우리 가족 이름 (쉼표로 구분) — 이 이름으로 보낸, 받은 돈은 「통장끼리 이동」으로 처리</label><input id="sNames" value="' + esc((S.data.ownNames || []).join(', ')) + '" placeholder="예: 김도연, 홍길동"></div>' +
     '<div class="grid2"><div class="field"><label>나 이름</label><input id="sMe" value="' + esc(S.data.me) + '"></div><div class="field"><label>배우자 이름</label><input id="sPartner" value="' + esc(S.data.partner) + '"></div></div>' +
@@ -2141,6 +2222,18 @@ function openSettings() {
 
 /* ───── 이벤트 ───── */
 document.addEventListener('click', async function (e) {
+  if (e.target.closest('#taxGross')) {
+    e.preventDefault();
+    var gv = prompt('올해 총급여 (세전 연봉, 원). 비우면 월급으로 추정해요', '');
+    if (gv === null) return;
+    try { localStorage.setItem('ledger.gross', String(Number(String(gv).replace(/[^\d]/g, '')) || '')); } catch (x) {}
+    render(); return;
+  }
+  if (e.target.closest('#exportCsv')) {
+    var eu = S.data.execUrl + '?export=csv&k=' + encodeURIComponent(VIEW_KEY);
+    if (window.LedgerApp && window.LedgerApp.openUrl) LedgerApp.openUrl(eu); else window.open(eu, '_blank');
+    return;
+  }
   var cd = e.target.closest('[data-cardday]');
   if (cd) {
     var dv = prompt(cd.dataset.cardday + ' 결제일 (매달 며칠?)', '');

@@ -74,10 +74,12 @@ assert.strictEqual(categorize('쿠팡', '지출', [['쿠팡', '장보기']]), '�
 assert.strictEqual(categorize('CUBE 카페', '지출', []), '카페/간식'); pass++; // CU 오탐 방지
 
 // 삼성카드 카톡 결제 예정 안내 → 예정(출금일 12/14), 거래 아님
+const kb = parseNotice('카카오뱅크 김*연님 (3397) 카드로 이용하신 11월 후불교통 이용대금 71,450원이 12/10 출금될 예정입니다. - 11월 이용대금 : 71,450원 - 출금일 : 12/10', new Date(2026, 11, 8));
+assert.strictEqual(kb.name, '카카오뱅크 후불교통'); assert.strictEqual(kb.amount, 71450); assert.strictEqual(kb.dueDate.getDate(), 10); pass++;
 const sn = parseNotice('[카카오톡] 삼성카드\n[삼성카드]12/13결제금액 974,909원 (12/14출금,12/04기준) http://q.samsungcard.com/x', new Date(2026, 11, 7));
 assert.strictEqual(sn.kind, '카드대금'); assert.strictEqual(sn.name, '삼성카드'); assert.strictEqual(sn.amount, 974909);
 assert.strictEqual(sn.dueDate.getMonth(), 11); assert.strictEqual(sn.dueDate.getDate(), 14); pass++;
 
-const total = cases.length + 10;
+const total = cases.length + 11;
 console.log(`${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);

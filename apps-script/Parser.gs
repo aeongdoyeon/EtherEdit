@@ -464,6 +464,13 @@ function parseNotice(text, ref) {
     if (due3.getTime() < ref.getTime() - 60 * 86400000) due3.setFullYear(due3.getFullYear() + 1);
     return { kind: '카드대금', name: m[1].replace(/^\[|\]$/g, ''), amount: toNumber_(m[4]), dueDate: due3 };
   }
+  // 카카오뱅크: "(3397) 카드로 이용하신 11월 후불교통 이용대금 71,450원이 12/10 출금될 예정입니다"
+  if ((m = /(\d{1,2})월\s*(후불\s*교통|교통)?\s*이용\s*대금\s*:?\s*([\d,]+)\s*원이?\s*(\d{1,2})[\/.월]\s*(\d{1,2})일?\s*(?:에\s*)?출금\s*될?\s*예정/.exec(t))) {
+    var bank = (/(카카오뱅크|토스뱅크|케이뱅크|\S*카드)/.exec(t) || [])[1] || '카드';
+    var due4 = new Date(ref.getFullYear(), +m[4] - 1, +m[5]);
+    if (due4.getTime() < ref.getTime() - 60 * 86400000) due4.setFullYear(due4.getFullYear() + 1);
+    return { kind: '카드대금', name: bank + (m[2] ? ' 후불교통' : ''), amount: toNumber_(m[3]), dueDate: due4 };
+  }
   if ((m = /(오늘|내일)\s*(.+?)에서\s*([\d,]+)\s*원[을를]?\s*출금할\s*예정/.exec(t))) {
     var d2 = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + (m[1] === '내일' ? 1 : 0));
     return { kind: '자동납부', name: m[2].trim(), amount: toNumber_(m[3]), dueDate: d2 };

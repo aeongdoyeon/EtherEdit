@@ -166,6 +166,11 @@ function doGet(e) {
   }
   ensurePersonalKeys_();
   var c = getConfig_();
+  if (prm.export === 'csv') {
+    if (!viewerOf_(prm.k)) return json_({ ok: false, error: 'bad key' });
+    return ContentService.createTextOutput(exportCsv_(prm.k)).setMimeType(ContentService.MimeType.CSV)
+      .downloadAsFile('우리집가계부-' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd') + '.csv');
+  }
   // 안드로이드 앱: 화면(HTML)을 받아 폰에 저장해 두고 씀 → 화면을 고쳐도 앱 재설치 없이 다음 실행 때 자동 반영
   if (prm.app === 'ui') {
     if (!(c.hookKey && prm.h === c.hookKey) && !viewerOf_(prm.k)) return json_({ ok: false, error: 'bad key' });
@@ -260,6 +265,11 @@ function jsonApi_(prm) {
     case 'activity': return { ok: true, activity: readActivity_(Number(prm.n) || 100) };
     case 'activityapps': props_().setProperty('ACTIVITY_APPS', JSON.stringify(JSON.parse(prm.list))); return { ok: true };
     case 'phone': return { ok: true, phone: phoneSummary_(Number(prm.days) || 14) };
+    case 'triggers': {   // 시간 트리거 목록, ensure=monthlyReport 면 없을 때 만듦
+      var tr = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
+      if (prm.ensure === 'monthlyReport' && tr.indexOf('monthlyReport') < 0) { ScriptApp.newTrigger('monthlyReport').timeBased().onMonthDay(1).atHour(9).create(); tr.push('monthlyReport(새로)'); }
+      return { ok: true, triggers: tr };
+    }
     case 'phonepause': {   // 폰 사용기록 수집 멈춤/다시(on=1|0), since(yyyy-MM-dd)가 있으면 그날 0시부터 그 사람 기록 지움
       if (prm.on === '1') props_().setProperty('PHONE_PAUSE', '1'); else if (prm.on === '0') props_().deleteProperty('PHONE_PAUSE');
       return { ok: true, paused: !!props_().getProperty('PHONE_PAUSE'), wiped: prm.since ? wipePhone_(prm.since, getConfig_().me) : null };
@@ -1126,6 +1136,7 @@ function apiLoad(key) {
     viewer: viewer.role, viewerName: viewer.name,
     // 크롬에서 앱을 여는 intent 링크 (ledgersync://setup?...)
     iosLink: 'https://aeongdoyeon.github.io/EtherEdit/#u=' + encodeURIComponent(ScriptApp.getService().getUrl()) + '&k=' + c.viewKey,
+    execUrl: viewer.role === 'shared' ? '' : ScriptApp.getService().getUrl(),
     appLink: viewer.role === 'shared' ? '' : 'intent://setup?url=' + encodeURIComponent(ScriptApp.getService().getUrl()) +
       '&key=' + c.hookKey + '&who=' + encodeURIComponent(viewer.role === 'partner' ? '남편' : '나') +
       '#Intent;scheme=ledgersync;package=com.ourhome.ledger;end',
@@ -1757,22 +1768,29 @@ function apiScanNow(key) {
 
 /* ───────────── 월간 리포트 메일 ───────────── */
 
-function monthlyReport() {
-  var c = getConfig_();
-  var data = apiLoad(c.viewKey);
-  var now = new Date();
-  var start = new Date(now.getFullYear(), now.getMonth() - 1, 1), end = new Date(now.getFullYear(), now.getMonth(), 1);
-  var byCat = {}, spend = 0, income = 0, saving = 0, byWho = {};
+/** 한 달(달력 기준) 합계: 수입, 지출, 저축, 카테고리별, 사람별 */
+function monthSums_(data, start, end) {
+  var r = { byCat: {}, spend: 0, income: 0, saving: 0, byWho: {} };
   data.txs.forEach(function (t) {
     var d = new Date(t.date);
     if (d < start || d >= end || EXCLUDED_CATS[t.category]) return;
     var ex = data.excludedAccounts ? data.excludedAccounts.indexOf(t.account) >= 0 : /법인/.test(t.account);
     if (ex) return;
-    if (t.type === '수입') { income += t.amount; return; }
+    if (t.type === '수입') { r.income += t.amount; return; }
     var v = t.type === '취소' ? -t.amount : t.amount;
-    if (t.category === '저축/투자') { saving += v; return; }
-    spend += v; byCat[t.category] = (byCat[t.category] || 0) + v; byWho[t.who] = (byWho[t.who] || 0) + v;
+    if (t.category === '저축/투자') { r.saving += v; return; }
+    r.spend += v; r.byCat[t.category] = (r.byCat[t.category] || 0) + v; r.byWho[t.who] = (r.byWho[t.who] || 0) + v;
   });
+  return r;
+}
+
+function monthlyReport() {
+  var c = getConfig_();
+  var data = apiLoad(c.viewKey);
+  var now = new Date();
+  var start = new Date(now.getFullYear(), now.getMonth() - 1, 1), end = new Date(now.getFullYear(), now.getMonth(), 1);
+  var m = monthSums_(data, start, end), p = monthSums_(data, new Date(now.getFullYear(), now.getMonth() - 2, 1), start);
+  var byCat = m.byCat, spend = m.spend, income = m.income, saving = m.saving, byWho = m.byWho;
   var fmt = function (n) { return Math.round(n).toLocaleString('ko-KR') + '원'; };
   var lines = Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; })
     .map(function (k) { return '- ' + k + ': ' + fmt(byCat[k]); });
@@ -1781,7 +1799,34 @@ function monthlyReport() {
     '\n\n사람별\n' + Object.keys(byWho).map(function (k) { return '- ' + k + ': ' + fmt(byWho[k]); }).join('\n') +
     '\n\n카테고리별\n' + lines.join('\n') + '\n\n대시보드: ' + ScriptApp.getService().getUrl() + '?k=' + c.viewKey;
   var to = [c.myEmail, c.partnerEmail].filter(Boolean).join(',');
-  MailApp.sendEmail(to, '[우리집 가계부] ' + ym + ' 결산', body);
+  if (to) MailApp.sendEmail(to, '[우리집 가계부] ' + ym + ' 결산', body);
+  // 모찌 대화창에도 결산 (지난달과 비교, 많이 늘어난 것)
+  try {
+    if (props_().getProperty('ASSIST_TOKEN')) {
+      var diff = Object.keys(byCat).map(function (k) { return [k, byCat[k] - (p.byCat[k] || 0)]; }).filter(function (x) { return x[1] >= 30000; })
+        .sort(function (a, b) { return b[1] - a[1]; }).slice(0, 3);
+      var dsp = spend - p.spend;
+      var txt = '📊 ' + (start.getMonth() + 1) + '월 결산\n' +
+        '- 지출 ' + fmt(spend) + (p.spend ? ' (지난달보다 ' + fmt(Math.abs(dsp)) + (dsp >= 0 ? ' 더 씀)' : ' 덜 씀)') : '') + '\n' +
+        '- 수입 ' + fmt(income) + ', 저축 ' + fmt(saving) + ', 남은 돈 ' + fmt(income - spend - saving) + '\n' +
+        '- 많이 쓴 곳: ' + Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; }).slice(0, 3).map(function (k) { return k + ' ' + fmt(byCat[k]); }).join(', ') +
+        (diff.length ? '\n- 지난달보다 늘어난 것: ' + diff.map(function (x) { return x[0] + ' +' + fmt(x[1]); }).join(', ') : '');
+      assistSheet_().appendRow([new Date(), txt, '', 'a', '']);
+      props_().setProperty('ASSIST_LAST', String(Date.now()));
+    }
+  } catch (e1) { console.error(e1); }
+  // 매달 시트 사본을 드라이브에 백업 (사본은 공유되지 않음)
+  try { ss_().copy('우리집 가계부 백업 ' + Utilities.formatDate(start, 'Asia/Seoul', 'yyyy-MM')); } catch (e2) { console.error(e2); }
+}
+
+/** 엑셀(CSV) 내보내기: 그 사람이 앱에서 볼 수 있는 거래만 */
+function exportCsv_(k) {
+  var d = apiLoad(k);
+  var q = function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  var rows = [['일시', '구분', '금액', '가게', '카테고리', '누구', '결제수단', '메모']].concat(d.txs.slice().sort(function (a, b) { return new Date(b.date) - new Date(a.date); }).map(function (t) {
+    return [Utilities.formatDate(new Date(t.date), 'Asia/Seoul', 'yyyy-MM-dd HH:mm'), t.type, t.amount, t.merchant, t.category, t.who, t.account, t.memo];
+  }));
+  return '\uFEFF' + rows.map(function (r) { return r.map(q).join(','); }).join('\r\n');
 }
 
 /* ───────────── 앱 업데이트 (도연님 허용 2026-12-08): 새 APK를 숨김 시트에 두고, 앱이 알림 → 도연님이 설치 확인 ───────────── */
