@@ -59,6 +59,9 @@ class VoiceActivity : Activity() {
     private lateinit var orb: View
     private var pulse: ObjectAnimator? = null
     private var silent = 0
+    // 주변 말소리(회의, 대화)가 계속 잡혀도 끝없이 이어지지 않게: 한 번 부르면 최대 3분, 6번 말까지
+    private val began = System.currentTimeMillis()
+    private var turns = 0
     private var closed = false
     private var thread: Thread? = null
 
@@ -198,6 +201,8 @@ class VoiceActivity : Activity() {
                 // 깬 직후 들린 게 소음·헛소리면 아무 말 없이 사라짐 (UI도 안 커짐)
                 if (quiet && (t.isEmpty() || junk(t, conf) || notCalled(t))) { closed = true; finish(); return }
                 if (t.isEmpty()) { listen(); return }
+                if (turns > 0 && junk(t, conf)) { listen(); return }   // 이어 듣는 중 들린 소음, 혼잣말은 안 보냄
+                if (++turns > 6 || System.currentTimeMillis() - began > 180_000) { end("대화가 길어져서 여기서 마칠게요. 필요하면 다시 불러 주세요."); return }
                 expand()
                 silent = 0; heard.alpha = 1f; heard.text = t; lastMove = System.currentTimeMillis()
                 // 잘못 알아들었을 수 있으니 다른 후보도 같이 보냄 → 비서가 뜻으로 판단

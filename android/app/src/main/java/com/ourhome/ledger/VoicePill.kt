@@ -30,11 +30,12 @@ object VoicePill {
     private var speaking = false
     private var watcher: Thread? = null
     private var lastMove = 0L
+    private var turns = 0
     private var svc: ActivityLogService? = null
 
     fun start(s: ActivityLogService) = ui.post {
         if (active) return@post
-        active = true; svc = s; lastMove = System.currentTimeMillis()
+        active = true; svc = s; lastMove = System.currentTimeMillis(); turns = 0
         WakeService.send(s, "pause")
         PhoneAgent.showStatus(s, "모찌가 폰을 다루는 중, 말씀하시면 들어요")
         tts = TextToSpeech(s) { st -> ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) { tts?.language = Locale.KOREAN; tts?.setSpeechRate(1.08f) } }
@@ -62,7 +63,7 @@ object VoicePill {
     private fun listen() {
         if (!active || speaking) return
         val s = svc ?: return
-        if (System.currentTimeMillis() - lastMove > 180_000) { stop(); return }   // 3분 넘게 아무 일 없으면 듣기 끝
+        if (System.currentTimeMillis() - lastMove > 90_000) { stop(); return }   // 모찌가 90초 동안 아무 말, 조작 없으면 듣기 끝
         val i = Speech.intent(s)
         try { sr?.cancel(); sr?.startListening(i) } catch (_: Exception) {}
     }
@@ -87,7 +88,8 @@ object VoicePill {
             val t = all.firstOrNull()
             val s = svc
             if (t.isNullOrEmpty() || s == null) { listen(); return }
-            lastMove = System.currentTimeMillis()
+            // 말소리만으로는 듣기 시간을 늘리지 않음 (회의 중 주변 말이 계속 잡혀 끝나지 않던 문제). 6번 넘게 들리면 끝
+            if (++turns > 6) { stop(); return }
             if (VoiceActivity.bye(t)) {   // 「됐어·그만」: 조작도 멈춤
                 PhoneAgent.stopAll(s, "주인이 음성으로 「$t」라고 해서 폰 조작을 멈췄어요.")
                 say("네, 멈췄습니다."); ui.postDelayed({ stop() }, 1800); return
