@@ -464,6 +464,13 @@ function parseNotice(text, ref) {
     if (due3.getTime() < ref.getTime() - 60 * 86400000) due3.setFullYear(due3.getFullYear() + 1);
     return { kind: '카드대금', name: m[1].replace(/^\[|\]$/g, ''), amount: toNumber_(m[4]), dueDate: due3 };
   }
+  // 삼성카드 앱(모니모) 명세서: "[삼성카드] 12월 명세서가 도착했어요 ■ 결제일 12월 13일 (12월14일 출금) ■ 결제금액 974,909원"
+  if ((m = /결제일\s*(\d{1,2})월\s*(\d{1,2})일\s*(?:\(\s*(\d{1,2})월\s*(\d{1,2})일\s*출금\s*\))?[\s\S]{0,20}?결제\s*금액\s*:?\s*([\d,]+)\s*원/.exec(t)) && /명세서|결제\s*금액\s*안내|카드/.test(t)) {
+    var card5 = (/\[?(\S*카드)\]?/.exec(t) || [])[1] || '카드';
+    var due5 = new Date(ref.getFullYear(), (m[3] ? +m[3] : +m[1]) - 1, m[4] ? +m[4] : +m[2]);
+    if (due5.getTime() < ref.getTime() - 60 * 86400000) due5.setFullYear(due5.getFullYear() + 1);
+    return { kind: '카드대금', name: card5.replace(/^\[|\]$/g, ''), amount: toNumber_(m[5]), dueDate: due5 };
+  }
   // 카카오뱅크: "(3397) 카드로 이용하신 11월 후불교통 이용대금 71,450원이 12/10 출금될 예정입니다"
   if ((m = /(\d{1,2})월\s*(후불\s*교통|교통)?\s*이용\s*대금\s*:?\s*([\d,]+)\s*원이?\s*(\d{1,2})[\/.월]\s*(\d{1,2})일?\s*(?:에\s*)?출금\s*될?\s*예정/.exec(t))) {
     var bank = (/(카카오뱅크|토스뱅크|케이뱅크|\S*카드)/.exec(t) || [])[1] || '카드';
