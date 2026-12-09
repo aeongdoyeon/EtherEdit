@@ -194,6 +194,11 @@ function parseKnownFormats_(t) {
     return { type: /결제가?\s*취소|취소\s*(완료|되었|됐)/.test(t.split('*')[0]) ? '취소' : '지출', amount: toNumber_(m[1]),
       merchant: shop ? shop[1].trim() : '', account: via ? via[1].trim() : '카카오페이' };
   }
+  // 하나카드 자동납부: "[하나카드] 자동납부 요금 정상승인 안내\n[LG U+ 통신요금 자동] 자동납부 요금 정상승인 안내 85,000원"
+  if ((m = /\[([^\]\n]+?)\]\s*자동\s*납부\s*요금\s*(정상\s*승인|승인\s*취소|취소)[^\n]*?([\d,]+)\s*원/.exec(t)) && !/카드$/.test(m[1].trim())) {
+    var card6 = (/\[(\S*카드)\]/.exec(t) || [])[1] || '';
+    return { type: /취소/.test(m[2]) ? '취소' : '지출', amount: toNumber_(m[3]), merchant: m[1].replace(/\s*자동$/, '').trim(), account: card6 };
+  }
   // 하나카드: "(결제) 2,000원\n바나프레소강남세브란스점 / 체크(일시불,1*8*) / 11.25 10:34"
   if ((m = /\((결제|승인|취소)\)\s*([\d,]+)\s*원\s*\n\s*([^\n/]+?)\s*\/\s*(체크|신용)?[^\n]*/.exec(t))) {
     return { type: m[1] === '취소' ? '취소' : '지출', amount: toNumber_(m[2]), merchant: m[3], account: '하나카드' + (m[4] === '체크' ? '(체크)' : '') };
@@ -384,7 +389,7 @@ var DEFAULT_CATEGORY_RULES = {
   '교통': ['택시', '카카오T', '카카오모빌리티', '티머니', '교통', '지하철', '버스', '코레일', 'KTX', 'SRT', '고속버스', '타다', '쏘카', '그린카'],
   '자동차': ['주유', '주유소', 'SK에너지', 'GS칼텍스', 'S-OIL', '에쓰오일', '현대오일뱅크', '충전소', '하이패스', '주차', '파킹', '세차', '자동차보험'],
   '주거/공과금': ['관리비', '전기', '한전', '가스', '도시가스', '수도', '월세', '임대료'],
-  '통신': ['SKT', 'SK텔레콤', 'KT', 'LG유플러스', 'LGU+', '알뜰폰', '통신'],
+  '통신': ['SKT', 'SK텔레콤', 'KT', 'LG유플러스', 'LGU+', 'LG U+', '알뜰폰', '통신'],
   '구독': ['구독료', '구독', '정기결제', '멤버십', '넷플릭스', 'NETFLIX', '유튜브', 'YouTube', '디즈니', '왓챠', '티빙', '웨이브', '멜론', '지니', '스포티파이', 'Spotify', 'Apple', '애플', 'Google', '구글', 'Claude', 'Anthropic', 'OpenAI', 'ChatGPT', '쿠팡와우', '네이버플러스',
     'HIGGSFIELD', 'MESHY', 'GAMMA', 'TRIPO', 'MIDJOURNEY', 'RUNWAY', 'SUNO', 'CURSOR', 'PERPLEXITY', 'NOTION', 'FIGMA', 'CANVA', 'ADOBE',
     'GITHUB', 'ELEVENLABS', 'KLING', 'GOOGLE ONE', 'MS365', 'MICROSOFT', '왓챠', '밀리의서재', '리디'],

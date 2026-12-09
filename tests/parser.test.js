@@ -78,10 +78,12 @@ const kb = parseNotice('카카오뱅크 김*연님 (3397) 카드로 이용하신
 assert.strictEqual(kb.name, '카카오뱅크 후불교통'); assert.strictEqual(kb.amount, 71450); assert.strictEqual(kb.dueDate.getDate(), 10); pass++;
 const mn = parseNotice('[삼성카드] 12월 명세서가 도착했어요.\n김*연 회원님, 결제금액 안내 드립니다.\n\n■ 결제일\n12월 13일 (12월14일 출금)\n\n■ 결제금액\n974,909원\n\n□ 꼭 확인하세요 \nㆍ결제금액 변경 안내 이후 선결제, 환불 등에 따라 실제 출금액이 달라질 수 있습니다.', new Date(2026, 11, 7));
 assert.strictEqual(mn.name, '삼성카드'); assert.strictEqual(mn.amount, 974909); assert.strictEqual(mn.dueDate.getDate(), 14); pass++;
+const an = parseMessage('[하나카드] 자동납부 요금 정상승인 안내\n[LG U+ 통신요금 자동] 자동납부 요금 정상승인 안내 85,000원', { now });
+assert.strictEqual(an.merchant, 'LG U+ 통신요금'); assert.strictEqual(an.amount, 85000); assert.strictEqual(an.account, '하나카드'); pass++;
 const sn = parseNotice('[카카오톡] 삼성카드\n[삼성카드]12/13결제금액 974,909원 (12/14출금,12/04기준) http://q.samsungcard.com/x', new Date(2026, 11, 7));
 assert.strictEqual(sn.kind, '카드대금'); assert.strictEqual(sn.name, '삼성카드'); assert.strictEqual(sn.amount, 974909);
 assert.strictEqual(sn.dueDate.getMonth(), 11); assert.strictEqual(sn.dueDate.getDate(), 14); pass++;
 
-const total = cases.length + 12;
+const total = cases.length + 13;
 console.log(`${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);
