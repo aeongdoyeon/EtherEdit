@@ -2540,7 +2540,7 @@ function wakeHtml(st) {
   return '<button class="wakerow" id="wakeTog">' + ic('mic', 22) + '<div><b>「모찌야」 하고 부르기</b><small>' +
     (dl ? '음성 인식 받는 중' + (pct ? ' ' + pct + '%' : '') + ' (처음 한 번, 약 87MB)' : /^err/.test(st) ? '못 받았어요: ' + esc(st.slice(4)) + ', 다시 눌러 주세요' :
       st === 'on:noshow' ? '켜짐, 하지만 지금은 알림으로만 떠요. 아래를 허용해 주세요' :
-      on ? '켜짐, 폰 안에서만 듣고 밖으로 보내지 않아요' : '앱을 안 열어도 「비서야」로 대화 시작') + '</small></div><i class="tog' + (on && !/^err/.test(st) ? ' on' : '') + '"></i></button>' +
+      on ? '켜짐, 폰 안에서만 듣고 밖으로 보내지 않아요' : '앱을 안 열어도 「모찌야」로 대화 시작. 다른 앱이 녹음할 땐 마이크를 비켜 줘요') + '</small></div><i class="tog' + (on && !/^err/.test(st) ? ' on' : '') + '"></i></button>' +
     (st === 'on:noshow' ? '<button class="wakerow" data-perm="overlay">' + ic('spark', 22) + '<div><b>다른 앱 위에 바로 뜨게 하기</b><small>「다른 앱 위에 표시」를 허용하면 어떤 화면에서든 바로 대화창이 떠요</small></div></button>' : '');
 }
 window.__shared = function (r) { if (/^err/.test(r)) toast('못 열었어요: ' + r.slice(4)); };

@@ -42,10 +42,27 @@ class WakeService : Service(), RecognitionListener {
             }
         }
     }
+    /** 다른 앱(회의 녹음, 통화 녹음, 음성 메모 등)이 녹음을 시작하면 마이크를 비켜 주고, 끝나면 다시 들음 */
+    private var yielded = false
+    private val recCb = object : android.media.AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<android.media.AudioRecordingConfiguration>?) {
+            val n = configs?.size ?: 0
+            h.post {
+                if (speech != null && n >= 2) { yielded = true; pause() }          // 내 것 + 다른 앱 → 비켜 줌
+                else if (speech == null && !talking && n >= 1) yielded = true     // 쉬는 중에 다른 앱이 녹음 중
+                else if (yielded && speech == null && n == 0) { yielded = false; if (!talking) h.postDelayed({ if (!talking) resume() }, 1500) }
+            }
+        }
+    }
     override fun onCreate() {
         super.onCreate()
         registerReceiver(screen, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
+        try { getSystemService(android.media.AudioManager::class.java).registerAudioRecordingCallback(recCb, h) } catch (_: Exception) {}
     }
+    /** 지금 다른 앱이 녹음 중인지 (듣기 시작 전에 확인) */
+    private fun othersRecording(): Boolean = try {
+        getSystemService(android.media.AudioManager::class.java).activeRecordingConfigurations.size > (if (speech != null) 1 else 0)
+    } catch (_: Exception) { false }
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         if (!on(this)) { stopSelf(); return START_NOT_STICKY }
@@ -67,6 +84,7 @@ class WakeService : Service(), RecognitionListener {
     private fun resume() {
         if (speech != null || talking) return
         if (!getSystemService(android.os.PowerManager::class.java).isInteractive) return   // 화면 꺼짐: 켜질 때 다시
+        if (othersRecording()) { yielded = true; return }   // 다른 앱이 녹음 중: 끝나면 다시
         Thread {
             try {
                 if (model == null) model = Model(modelDir(this).path)
@@ -135,8 +153,9 @@ class WakeService : Service(), RecognitionListener {
     override fun onFinalResult(h: String?) = heard(h)
     override fun onError(e: Exception?) { pause(); h.postDelayed({ resume() }, 3000) }
     override fun onTimeout() { pause(); resume() }
+    // onError 뒤 3초 재시도도 다른 앱이 녹음 중이면 resume()에서 멈춤
 
-    override fun onDestroy() { try { unregisterReceiver(screen) } catch (_: Exception) {}; pause(); try { model?.close() } catch (_: Exception) {}; super.onDestroy() }
+    override fun onDestroy() { try { unregisterReceiver(screen) } catch (_: Exception) {}; try { getSystemService(android.media.AudioManager::class.java).unregisterAudioRecordingCallback(recCb) } catch (_: Exception) {}; pause(); try { model?.close() } catch (_: Exception) {}; super.onDestroy() }
 
     companion object {
         private const val CH = "wake"
