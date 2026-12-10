@@ -809,21 +809,24 @@ function detectRecurring() {
 /** 해당 월의 고정 항목 상태: 나감 ✓ / 예정 / 지남 */
 function planFor(ym) {
   var y = Math.floor(ym / 100), m = ym % 100, st = cstart(), today = new Date(); today.setHours(0, 0, 0, 0);
-  var kwN = {};   // 같은 키워드를 쓰는 수동 고정지출 (예: 삼성화재 운전자보험, 삼성화재 자동차보험)
-  S.recurring.forEach(function (r) { if (r.manual) { var k = String(r.match || r.name).toLowerCase(); (kwN[k] = kwN[k] || []).push(r); } });
+  var mans = S.recurring.filter(function (r) { return r.manual; }).map(function (r) { return { r: r, k: String(r.match || r.name).toLowerCase() }; });
   return S.recurring.filter(function (r) { return (S.who === '전체' || r.who === S.who) && !(r.until && ym > r.until); }).map(function (r) {
     var kw = r.manual ? String(r.match || r.name).toLowerCase() : '';
-    var sibs = kw ? kwN[kw] || [] : [];
-    function mine(t) {   // 같은 키워드가 여럿이면 금액이 가장 가까운 항목의 거래로 봐요
-      if (sibs.length < 2) return true;
-      var best = sibs.reduce(function (b, o) { return Math.abs(o.amount - t.amount) < Math.abs(b.amount - t.amount) ? o : b; });
-      return best === r;
+    function mine(t, txt) {   // 키워드가 걸리는 수동 고정지출이 여럿이면: 더 긴(구체적인) 키워드, 그다음 금액이 가까운 항목의 거래로 봐요
+      var c = mans.filter(function (m) { return txt.indexOf(m.k) >= 0; });
+      if (c.length < 2) return true;
+      var L = Math.max.apply(null, c.map(function (m) { return m.k.length; }));
+      c = c.filter(function (m) { return m.k.length === L; });
+      var best = c.reduce(function (b, o) { return Math.abs(o.r.amount - t.amount) < Math.abs(b.r.amount - t.amount) ? o : b; });
+      return best.r === r;
     }
     var hit = S.data.txs.filter(function (t) {
       if (!inYm(t, ym) || t.d.getTime() > Date.now()) return false;   // 아직 오지 않은 날짜는 「나감」 아님
       if (t.category === '내부이동') return false;   // 「삼성카드 대금용 → 웨딩통장」 같은 통장 이동은 대금 납부가 아님
       if ((t.type === '수입' ? 'in:' : 'out:') + normKey(t.merchant) === r.key) return true;
-      return kw && t.type === '지출' && (t.merchant + ' ' + (t.counterparty || '') + ' ' + (t.memo || '')).toLowerCase().indexOf(kw) >= 0 && mine(t);
+      if (!kw || t.type !== '지출') return false;
+      var txt = (t.merchant + ' ' + (t.counterparty || '') + ' ' + (t.memo || '')).toLowerCase();
+      return txt.indexOf(kw) >= 0 && mine(t, txt);
     });
     var rg0 = cycleRange(ym), cand = [new Date(y, m - 2, r.day), new Date(y, m - 1, Math.min(r.day, daysIn(ym))), new Date(y, m, r.day)];
     var date = cand.filter(function (c) { return c >= rg0[0] && c < rg0[1]; })[0] || cand[1];
