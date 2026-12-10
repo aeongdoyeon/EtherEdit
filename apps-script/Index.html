@@ -797,7 +797,8 @@ function detectRecurring() {
   (S.data.fixedManual || []).forEach(function (f) {
     var key = 'out:' + normKey(f.match || f.name);
     var kw = String(f.match || f.name).toLowerCase();
-    var ex = out.filter(function (r) { return !r.manual && (r.key === key || String(r.name).toLowerCase().indexOf(kw) >= 0 || (r.category === f.category && r.amount === f.amount)); })[0];
+    var fw = f.who || S.data.me;   // 남편 항목이 내 자동 감지 항목(같은 금액, 같은 분류)을 덮어쓰지 않게, 같은 사람 것끼리만 합쳐요
+    var ex = out.filter(function (r) { return !r.manual && r.who === fw && (r.key === key || String(r.name).toLowerCase().indexOf(kw) >= 0 || (r.category === f.category && r.amount === f.amount)); })[0];
     var item = { key: key, name: f.name, category: f.category, type: '지출', who: f.who || S.data.me, account: f.account, day: f.day, amount: f.amount, confidence: '등록', manual: true, match: f.match };
     if (ex) Object.assign(ex, item); else out.push(item);
   });
@@ -832,7 +833,9 @@ function planFor(ym) {
     var date = cand.filter(function (c) { return c >= rg0[0] && c < rg0[1]; })[0] || cand[1];
     if (hit.length) date = hit[0].d;
     var amt = hit.length ? hit.reduce(function (s, t) { return s + t.amount; }, 0) : r.amount;
-    return Object.assign({}, r, { ym: ym, date: date, day: date.getDate(), amount: amt, paid: hit.length > 0, due: !hit.length && date >= today, late: !hit.length && date < today });
+    // 남편 고정지출은 문자 수집이 없으니, 그날이 지나면 그냥 나간 걸로 봐요
+    var auto = !hit.length && r.manual && r.who === S.data.partner && date <= new Date();
+    return Object.assign({}, r, { ym: ym, date: date, day: date.getDate(), amount: amt, paid: hit.length > 0 || auto, autoPaid: auto, due: !hit.length && !auto && date >= today, late: !hit.length && !auto && date < today });
   }).filter(function (p) { return !(p.until && p.ym === p.until && !p.paid); })   // 마지막 달인데 안 나간 건 이제 안 나감
   .sort(function (a, b) { return a.date - b.date; });
 }
@@ -1624,7 +1627,7 @@ function renderPlan() {
     h += '<div class="meter"><i style="width:' + (tot ? paid / tot * 100 : 0) + '%"></i></div><div class="meta-row"><span>나감 ' + manW(paid) + '</span><span>남음 ' + manW(tot - paid) + '</span></div><div style="margin-top:12px"></div>';
     var planRow2 = function (p) {
       var st = p.paid ? '<span class="pill ok">✓ 나감</span>' : p.late ? '<span class="pill">안 나감?</span>' : '<span class="pill soon">' + md(p.date) + ' 예정</span>';
-      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤, ' + esc(p.category) + ', ' + esc(alias(p.account) || '') + ', ' + (p.until ? '<a href="#" data-recstop="' + esc(p.key) + '" data-on="0">' + (p.until % 100) + '월까지, 되돌리기</a>' : '<a href="#" data-recstop="' + esc(p.key) + '" data-on="1">이번 달까지만</a>') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? ' 추정' : p.manual ? ' 등록' : '') + '</small></div></div>';
+      return '<div class="row"><div class="badge">' + (CAT_ICON[p.category] || '•') + '</div><div class="grow"><div class="t">' + esc(p.name) + '</div><div class="s">매달 ' + p.day + '일쯤, ' + esc(p.category) + ', ' + esc(alias(p.account) || '') + ', ' + (p.until ? '<a href="#" data-recstop="' + esc(p.key) + '" data-on="0">' + (p.until % 100) + '월까지, 되돌리기</a>' : '<a href="#" data-recstop="' + esc(p.key) + '" data-on="1">이번 달까지만</a>') + '</div></div><div class="v">' + manW(p.amount) + '<small>' + st + (p.confidence === '추정' ? ' 추정' : p.autoPaid ? ' 자동' : p.manual ? ' 등록' : '') + '</small></div></div>';
     };
     // 카테고리별로 묶고, 막대그래프(누르면 그 카테고리 항목 펼침)
     var byC = {};
