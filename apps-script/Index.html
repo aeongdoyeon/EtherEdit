@@ -798,7 +798,7 @@ function detectRecurring() {
     var key = 'out:' + normKey(f.match || f.name);
     var kw = String(f.match || f.name).toLowerCase();
     var ex = out.filter(function (r) { return !r.manual && (r.key === key || String(r.name).toLowerCase().indexOf(kw) >= 0 || (r.category === f.category && r.amount === f.amount)); })[0];
-    var item = { key: key, name: f.name, category: f.category, type: '지출', who: S.data.me, account: f.account, day: f.day, amount: f.amount, confidence: '등록', manual: true, match: f.match };
+    var item = { key: key, name: f.name, category: f.category, type: '지출', who: f.who || S.data.me, account: f.account, day: f.day, amount: f.amount, confidence: '등록', manual: true, match: f.match };
     if (ex) Object.assign(ex, item); else out.push(item);
   });
   var stop = S.data.recurStop || {};
@@ -2132,11 +2132,12 @@ function openFixedAdd() {
     '<div class="field"><label>매달 며칠</label><input id="fDay" type="number" min="1" max="31" inputmode="numeric"></div></div>' +
     '<div class="grid2"><div class="field"><label>종류</label><select id="fCat">' + cats.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select></div>' +
     '<div class="field"><label>나가는 곳 (카드, 통장)</label><input id="fAcct" placeholder="예: 삼성카드, 월급통장"></div></div>' +
-    '<div class="field"><label>문자에 찍히는 이름 (선택 — 예: SKT, 관리비)</label><input id="fMatch" placeholder="비우면 이름으로 찾아요"></div>' +
+    '<div class="field"><label>문자에 찍히는 이름 (선택, 예: SKT, 관리비)</label><input id="fMatch" placeholder="비우면 이름으로 찾아요"></div>' +
+    '<div class="field"><label>누구 돈</label><select id="fWho"><option>' + esc(S.data.me) + '</option><option>' + esc(S.data.partner) + '</option></select></div>' +
     '<div class="actions"><button class="btn" id="fCancel">취소</button><button class="btn primary" id="fSave">등록</button></div>');
   $('fCancel').onclick = closeSheet;
   $('fSave').onclick = async function () {
-    var f = { name: $('fName').value.trim(), amount: Number($('fAmt').value), day: Number($('fDay').value) || 1, category: $('fCat').value, account: $('fAcct').value.trim(), match: $('fMatch').value.trim() };
+    var f = { name: $('fName').value.trim(), amount: Number($('fAmt').value), day: Number($('fDay').value) || 1, category: $('fCat').value, account: $('fAcct').value.trim(), match: $('fMatch').value.trim(), who: $('fWho').value };
     if (!f.name || !f.amount) { toast('이름과 금액을 넣어주세요'); return; }
     closeSheet(); setSync('busy', '저장 중'); await call('apiSetFixed', (S.data.fixedManual || []).concat([f])); await load(true); toast(f.name + ' 등록했어요');
   };

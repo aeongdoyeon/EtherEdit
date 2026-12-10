@@ -1738,9 +1738,10 @@ function apiSetRecurStop(key, rkey, ym) {
 
 function apiSetFixed(key, list) {
   auth_(key);
+  var cF = getConfig_();
   var clean = (list || []).filter(function (f) { return f && f.name && Number(f.amount) > 0; }).map(function (f) {
     return { name: String(f.name).slice(0, 30), amount: Number(f.amount), day: Math.min(31, Math.max(1, Number(f.day) || 1)),
-      account: String(f.account || ''), category: String(f.category || '주거/공과금'), match: String(f.match || '') };
+      account: String(f.account || ''), category: String(f.category || '주거/공과금'), match: String(f.match || ''), who: /^(남편|partner|배우자)$/.test(String(f.who || '')) ? cF.partner : /^(나|me)$/.test(String(f.who || '')) ? cF.me : String(f.who || '') };
   });
   props_().setProperty('FIXED_MANUAL', JSON.stringify(clean));
   bump_();
