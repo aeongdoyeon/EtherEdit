@@ -37,8 +37,8 @@ class WakeService : Service(), RecognitionListener {
     private val screen = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { h.removeCallbacksAndMessages(null); pause() }
-                Intent.ACTION_SCREEN_ON -> { h.removeCallbacksAndMessages(null); h.postDelayed({ if (!talking) resume() }, 500) }
+                Intent.ACTION_SCREEN_OFF -> { h.removeCallbacksAndMessages(null); watching = false; pause() }
+                Intent.ACTION_SCREEN_ON -> { h.removeCallbacksAndMessages(null); watching = false; h.postDelayed({ if (!talking) resume() }, 500) }
             }
         }
     }
@@ -54,6 +54,42 @@ class WakeService : Service(), RecognitionListener {
             }
         }
     }
+    /** 녹음, 회의 앱이 앞에 떠 있는지 (그런 앱은 마이크가 이미 쓰이면 녹음을 아예 시작하지 않아서, 녹음 신호만으로는 못 비켜 줌) */
+    private val labelCache = HashMap<String, String>()
+    private var fgLast: String? = null
+    private var fgQ = 0L
+    private fun fgPkg(): String? = try {
+        val usm = getSystemService(android.app.usage.UsageStatsManager::class.java)
+        val now = System.currentTimeMillis()
+        val ev = usm.queryEvents(if (fgQ == 0L) now - 12 * 3600_000L else fgQ - 2000, now)   // 처음만 길게, 그다음은 새로 생긴 것만
+        fgQ = now
+        val e = android.app.usage.UsageEvents.Event()
+        while (ev.hasNextEvent()) { ev.getNextEvent(e); if (e.eventType == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED) fgLast = e.packageName }
+        fgLast
+    } catch (_: Exception) { null }
+    private fun meetingApp(): Boolean {
+        try {
+            val m = getSystemService(android.media.AudioManager::class.java).mode
+            if (m == android.media.AudioManager.MODE_IN_COMMUNICATION || m == android.media.AudioManager.MODE_IN_CALL) return true   // 통화, 영상회의 중
+        } catch (_: Exception) {}
+        val p = fgPkg() ?: return false
+        if (p == packageName) return false
+        val label = labelCache.getOrPut(p) { try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() } catch (_: Exception) { "" } }
+        return REC_APP.containsMatchIn(p) || REC_APP.containsMatchIn(label)
+    }
+    /** 듣는 동안 3초마다 앞의 앱 확인: 녹음, 회의 앱이면 마이크를 놓고, 그 앱에서 나오면 다시 들음 */
+    private var watching = false
+    private val watch = object : Runnable {
+        override fun run() {
+            if (!watching) return
+            val busy = meetingApp()
+            if (busy && speech != null) { yielded = true; pause() }
+            else if (!busy && speech == null && !talking && yielded && !othersRecording()) { yielded = false; resume() }
+            h.postDelayed(this, 3000)
+        }
+    }
+    private fun startWatch() { if (!watching) { watching = true; h.postDelayed(watch, 3000) } }
+
     override fun onCreate() {
         super.onCreate()
         registerReceiver(screen, android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) })
@@ -75,8 +111,8 @@ class WakeService : Service(), RecognitionListener {
             if (Build.VERSION.SDK_INT >= 30) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(NID, n)
         } catch (_: Exception) { stopSelf(); return START_NOT_STICKY }
         when (i?.action) {
-            "pause" -> { talking = true; h.removeCallbacksAndMessages(null); pause() }   // 대화 시작: 마이크 양보
-            else -> { talking = false; h.removeCallbacksAndMessages(null); h.postDelayed({ if (!talking) resume() }, 800) }
+            "pause" -> { talking = true; h.removeCallbacksAndMessages(null); watching = false; pause() }   // 대화 시작: 마이크 양보
+            else -> { talking = false; h.removeCallbacksAndMessages(null); watching = false; h.postDelayed({ if (!talking) resume() }, 800) }
         }
         return START_STICKY
     }
@@ -85,6 +121,8 @@ class WakeService : Service(), RecognitionListener {
         if (speech != null || talking) return
         if (!getSystemService(android.os.PowerManager::class.java).isInteractive) return   // 화면 꺼짐: 켜질 때 다시
         if (othersRecording()) { yielded = true; return }   // 다른 앱이 녹음 중: 끝나면 다시
+        startWatch()
+        if (meetingApp()) { yielded = true; return }   // 녹음, 회의 앱이 앞에: 나오면 다시
         Thread {
             try {
                 if (model == null) model = Model(modelDir(this).path)
@@ -160,6 +198,8 @@ class WakeService : Service(), RecognitionListener {
     companion object {
         private const val CH = "wake"
         private const val NID = 7101
+        /** 녹음, 회의 앱 (패키지 이름이나 앱 이름으로) */
+        private val REC_APP = Regex("(?i)voicenote|recorder|record|clova|clovanote|daglo|zoom|teams|tachyon|apps\\.meet|webex|otter|whale\\.meeting|녹음|레코더|클로바|다글로|회의|미팅|줌")
         private val WAKE_START = Regex("^(비서 ?야|헤이 ?비서|모찌 ?야)( |$)")
         // 「비서 야」 외에 흔한 말을 함께 넣어서 다른 말을 비서로 잘못 듣지 않게 함
         private const val GRAMMAR = "[\"비서 야\", \"헤이 비서\", \"모찌 야\", \"모찌\", \"비서\", \"[unk]\", " +
