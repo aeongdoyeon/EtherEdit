@@ -234,7 +234,7 @@ class WakeService : Service(), RecognitionListener {
         /** 켜기/끄기. 켤 때 모델이 없으면 받음(약 87MB, 한 번만). 결과: on | off | downloading | err:.. */
         fun set(ctx: Context, enable: Boolean, progress: (String) -> Unit): String {
             ctx.getSharedPreferences("wake", MODE_PRIVATE).edit().putBoolean("on", enable).apply()
-            if (!enable) { ctx.stopService(Intent(ctx, WakeService::class.java)); return "off" }
+            if (!enable) { ctx.stopService(Intent(ctx, WakeService::class.java)); listening = false; VoicePill.stop(false); VoiceActivity.closeNow(); return "off" }
             if (ready(ctx)) { send(ctx, "resume"); return "on" }
             Thread {
                 try {

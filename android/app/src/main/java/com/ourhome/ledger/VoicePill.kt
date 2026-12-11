@@ -31,11 +31,13 @@ object VoicePill {
     private var watcher: Thread? = null
     private var lastMove = 0L
     private var turns = 0
+    private var t0 = 0L
+    private var micErr = 0
     private var svc: ActivityLogService? = null
 
     fun start(s: ActivityLogService) = ui.post {
         if (active) return@post
-        active = true; svc = s; lastMove = System.currentTimeMillis(); turns = 0
+        active = true; svc = s; lastMove = System.currentTimeMillis(); t0 = lastMove; turns = 0; micErr = 0
         WakeService.send(s, "pause")
         PhoneAgent.showStatus(s, "모찌가 폰을 다루는 중, 말씀하시면 들어요")
         tts = TextToSpeech(s) { st -> ttsReady = st == TextToSpeech.SUCCESS; if (ttsReady) { tts?.language = Locale.KOREAN; tts?.setSpeechRate(1.08f) } }
@@ -63,7 +65,8 @@ object VoicePill {
     private fun listen() {
         if (!active || speaking) return
         val s = svc ?: return
-        if (System.currentTimeMillis() - lastMove > 90_000) { stop(); return }   // 모찌가 90초 동안 아무 말, 조작 없으면 듣기 끝
+        if (System.currentTimeMillis() - lastMove > 90_000) { stop(); return }
+        if (System.currentTimeMillis() - t0 > 300_000) { stop(); return }   // 무슨 일이 있어도 5분이면 듣기 끝   // 모찌가 90초 동안 아무 말, 조작 없으면 듣기 끝
         val i = Speech.intent(s)
         try { sr?.cancel(); sr?.startListening(i) } catch (_: Exception) {}
     }
@@ -80,6 +83,8 @@ object VoicePill {
         }
         override fun onError(e: Int) {
             if (!active) return
+            // 마이크를 다른 앱(녹음, 회의)이 쓰고 있으면 계속 다시 잡으려 하지 말고 끝
+            if (e == SpeechRecognizer.ERROR_AUDIO || e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) { if (++micErr >= 3) { stop(false); return } } else micErr = 0
             if (Speech.engineError(e)) { Speech.avoidGoogle = true; try { sr?.destroy() } catch (_: Exception) {}; val l = this; sr = svc?.let { Speech.create(it).apply { setRecognitionListener(l) } } }
             ui.postDelayed({ listen() }, if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_AUDIO) 800 else 150)
         }
@@ -87,6 +92,7 @@ object VoicePill {
             val all = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
             val t = all.firstOrNull()
             val s = svc
+            micErr = 0
             if (t.isNullOrEmpty() || s == null) { listen(); return }
             // 말소리만으로는 듣기 시간을 늘리지 않음 (회의 중 주변 말이 계속 잡혀 끝나지 않던 문제). 6번 넘게 들리면 끝
             if (++turns > 6) { stop(); return }

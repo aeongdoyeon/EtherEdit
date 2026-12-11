@@ -35,6 +35,9 @@ import java.util.Locale
 class VoiceActivity : Activity() {
     companion object {
         @Volatile var open = false
+        /** 지금 떠 있는 대화창 (스위치를 끄면 바로 닫으려고) */
+        @Volatile var cur: java.lang.ref.WeakReference<VoiceActivity>? = null
+        fun closeNow() { cur?.get()?.let { a -> a.runOnUiThread { a.closed = true; try { a.sr?.cancel() } catch (_: Exception) {}; a.finish() } } }
         /** 「됐어·그만·빠이」 같은 끝내는 말 */
         fun bye(t: String): Boolean {
             val x = t.replace(" ", "").replace(Regex("[.!?~]"), "")
@@ -50,7 +53,7 @@ class VoiceActivity : Activity() {
     }
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
-    private var sr: SpeechRecognizer? = null
+    var sr: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private lateinit var status: TextView
@@ -62,7 +65,7 @@ class VoiceActivity : Activity() {
     // 주변 말소리(회의, 대화)가 계속 잡혀도 끝없이 이어지지 않게: 한 번 부르면 최대 3분, 6번 말까지
     private val began = System.currentTimeMillis()
     private var turns = 0
-    private var closed = false
+    var closed = false
     private var thread: Thread? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -332,6 +335,13 @@ class VoiceActivity : Activity() {
         closed = true; sr?.cancel(); thread?.interrupt()
         if (msg == null) { finish(); return }
         heard.text = ""; speak(msg, "bye")
+    }
+
+    override fun onStart() { super.onStart(); cur = java.lang.ref.WeakReference(this) }
+    /** 대화창이 화면에서 사라지면(다른 앱으로 가거나 화면을 끄면) 듣기를 멈추고 닫음: 뒤에서 마이크를 잡고 있지 않게 */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !handOff) { closed = true; try { sr?.cancel() } catch (_: Exception) {}; finish() }
     }
 
     override fun onDestroy() {
