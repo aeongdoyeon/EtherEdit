@@ -1588,9 +1588,12 @@ function assistCmd_(b) {
         if (String(a[0]) === String(a[1])) return { ok: false, error: '같은 id' };
         var same = ['구분', '금액', '누구', '결제수단', '잔액'].every(function (h) { return String(rd1[COL[h]]) === String(rk1[COL[h]]); }) &&
           Math.abs(new Date(rd1[COL['일시']]) - new Date(rk1[COL['일시']])) <= 60000 && merchKey_(rd1[COL['가맹점']]) === merchKey_(rk1[COL['가맹점']]);
-        if (!same) return { ok: false, error: '두 줄이 똑같지 않아서 안 지움' };
+        // force (도연님 허용 2026-12-14): 도연님이 지우라고 한 비슷한 중복. 금액이 같고 3일 안일 때만
+        var force = a[2] === 'force' && Number(rd1[COL['금액']]) === Number(rk1[COL['금액']]) &&
+          Math.abs(new Date(rd1[COL['일시']]) - new Date(rk1[COL['일시']])) <= 3 * 86400000;
+        if (!same && !force) return { ok: false, error: a[2] === 'force' ? '금액이 다르거나 3일 넘게 떨어져 있어서 안 지움' : '두 줄이 똑같지 않아서 안 지움 (도연님이 지우라고 했으면 --force)' };
         apiDelete(k, String(a[0]));
-        appendLog_([new Date(), '비서', '중복 지움', JSON.stringify(rd1.map(String)).slice(0, 1500), '지움 ' + a[0] + ' (남김 ' + a[1] + ')', '']); flushLog_();
+        appendLog_([new Date(), '비서', force && !same ? '중복 지움(force)' : '중복 지움', JSON.stringify(rd1.map(String)).slice(0, 1500), '지움 ' + a[0] + ' (남김 ' + a[1] + ')', '']); flushLog_();
         return { ok: true, result: a[0] };
       }
       case 'say': {
