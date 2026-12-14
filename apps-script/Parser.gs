@@ -180,9 +180,13 @@ function parseKnownFormats_(t) {
     var inc = m[2] === '입금';
     return { type: inc ? '수입' : '지출', amount: toNumber_(m[1]), merchant: inc ? m[3] : m[4], account: /토스뱅크/.test(t) ? '토스뱅크' : '', bank: true };
   }
+  // 토스: "토스뱅크 모임통장에서 삼성카드로 974,909원이 출금됐어요." (요금납부)
+  if ((m = /([^\n.]*?)\s*(?:통장|계좌)에서\s*([^\n]+?)(?:으로|로)\s*([\d,]+)\s*원이?\s*(출금|이체|송금)/.exec(t))) {
+    return { type: '지출', amount: toNumber_(m[3]), merchant: m[2].trim(), account: tossAcct_(t, m[1]), bank: true };
+  }
   // 토스: "내 토스뱅크 통장에서 22,840원이 출금됐어요. DB손06611"
   if ((m = /([^\n.]*?)\s*(?:통장|계좌)에서\s*([\d,]+)\s*원이?\s*(출금|이체|송금)\S*\s*\.?\s*([^\n]*)/.exec(t))) {
-    return { type: '지출', amount: toNumber_(m[2]), merchant: m[4] || m[1], account: /토스뱅크/.test(m[1]) ? '토스뱅크' : m[1].replace(/^내\s*/, ''), bank: true };
+    return { type: '지출', amount: toNumber_(m[2]), merchant: m[4] || m[1], account: tossAcct_(t, m[1]), bank: true };
   }
   // 토스: "저축은행 계좌에 300,000원 입금됐어요."
   if ((m = /([^\n.]*?)\s*(?:통장|계좌)(?:으)?로?에?\s*([\d,]+)\s*원이?\s*입금/.exec(t))) {
@@ -452,6 +456,14 @@ function categorize(merchant, type, learnedRules) {
  * "12월 01일 결제예정금액은 100,400원", "오늘 메리츠화재 외 2곳에서 107,338원 출금할 예정" 같은 예고 알림
  * @return {null|{kind:'카드대금'|'자동납부', name, amount, dueDate}}
  */
+/** 토스 출금 알림의 통장 이름: 「김*연님, 웨딩통장 모임통장」, 「토스뱅크 모임통장」 → 토스뱅크 모임통장 (같은 돈의 두 알림이 같은 통장으로 보이게) */
+function tossAcct_(t, a) {
+  a = String(a || '').replace(/^[^\n,]*님,\s*/, '').replace(/^내\s*/, '').trim();
+  if (/모임/.test(a) && /토스/.test(t)) return '토스뱅크 모임통장';
+  if (/토스뱅크/.test(a) || (!a && /토스뱅크/.test(t))) return '토스뱅크';
+  return a;
+}
+
 function parseNotice(text, ref) {
   var t = String(text || '').replace(/\s+/g, ' ');
   ref = ref || new Date();

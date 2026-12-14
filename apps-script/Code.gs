@@ -801,6 +801,9 @@ function sameTx_(a, b) {
   if (a.amount !== b.amount || a.type !== b.type || a.who !== b.who) return false;
   var near = Math.abs(a.date - b.date) <= DUP_WINDOW_MS ||
     ((a.timeless || b.timeless) && a.src !== '메일' && b.src !== '메일' && a.reg && b.reg && Math.abs(a.reg - b.reg) <= DUP_WINDOW_MS);
+  // 체크카드 승인과 연결 통장 출금처럼, 결제수단은 다르고 가게 이름이 똑같으면 30분까지 같은 돈으로 봄
+  var fullA = String(a.merchant || '').replace(/\s/g, ''), fullB = String(b.merchant || '').replace(/\s/g, '');
+  if (!near && a.account !== b.account && fullA.length >= 3 && fullA === fullB && Math.abs(a.date - b.date) <= 30 * 60000) near = true;
   if (!near) return false;
   var bankA = isBankAccount_(a.account), bankB = isBankAccount_(b.account);
   if (a.type !== '수입' && bankA !== bankB) return true;          // 통장 출금 ↔ 카드·페이 알림
