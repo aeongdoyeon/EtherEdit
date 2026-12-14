@@ -32,6 +32,12 @@ object PhoneAgent {
     private val BLOCK = Regex("^(전송|보내기|send|결제|결제하기|구매|구매하기|송금|이체|삭제|삭제하기|나가기|채팅방 나가기|차단|신고|탈퇴|확인 후 송금)$", RegexOption.IGNORE_CASE)
     /** 주인이 「직접 보내도 돼」라고 한 경우(send=true): 보내기·전송은 눌러도 됨. 돈·삭제·나가기·차단은 여전히 절대 안 됨 */
     private val BLOCK_ALWAYS = Regex("^(결제|결제하기|구매|구매하기|송금|이체|삭제|삭제하기|나가기|채팅방 나가기|차단|신고|탈퇴|확인 후 송금)$", RegexOption.IGNORE_CASE)
+    /** 방해 창 닫는 버튼: 이것만 누름 (「취소」, 「확인」은 하던 일을 망칠 수 있어 안 누름) */
+    private val DISMISS = Regex("^(닫기|닫기 버튼|창 닫기|팝업 닫기|close|나중에|나중에 하기|나중에 할게요|다음에|다음에 하기|다음에 할게요|괜찮아요|괜찮습니다|아니요|아니오|아니요, 괜찮아요|건너뛰기|skip|오늘 하루 보지 않기|오늘 그만 보기|다시 보지 않기|다시 보지 않음|일주일간 보지 않기|not now|no thanks)$", RegexOption.IGNORE_CASE)
+    /** 방해 창 문구가 안 보여도 눌러도 되는 버튼 (거절이 분명한 것) */
+    private val STRONG_DISMISS = Regex("^(닫기|닫기 버튼|창 닫기|팝업 닫기|나중에|나중에 하기|다음에 하기|괜찮아요|오늘 하루 보지 않기|오늘 그만 보기|다시 보지 않기|일주일간 보지 않기|not now|no thanks)$", RegexOption.IGNORE_CASE)
+    /** 방해 창 문구 */
+    private val POPUP = Regex("의견 ?보내기|마음에 드셨나요|평가해|별점|리뷰를? 남겨|업데이트|새 버전|광고|이벤트|혜택|즐겨찾기에? 추가할까요|추가하시겠어요|알림을? 받으시겠|권한을? 허용|만족하셨나요|설문")
     @Volatile private var allowSend = false
     @Volatile private var shareText = ""
     @Volatile private var shareFiles = listOf<String>()
@@ -162,7 +168,7 @@ object PhoneAgent {
         }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
-        val next = { d: Long -> ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }
+        val next = { d: Long -> dismissed = 0; ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }
         val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", shotFlag, true) }, 300) }
         try {
             when (op) {
@@ -182,7 +188,10 @@ object PhoneAgent {
                         } catch (e: Exception) { ui.post { fail("공유 준비 실패: ${e.message}") } }
                     }.start(); return
                 }
-                "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find; if (err.isEmpty()) next(600) else fail(err) }; return }
+                "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find
+                    if (err.isEmpty()) next(600)
+                    else if (dismissed < 3 && dismissPopup(s)) { dismissed++; ui.postDelayed({ exec(s, steps, i, shotFlag, 0, g) }, 600) }
+                    else fail(err) }; return }
                 "open" -> {
                     val app = st.optString("app")
                     if (app.contains("://") || app.startsWith("intent:")) {   // 바로가기 주소 (nmap://…, https://…): 앱 안 원하는 화면을 한 번에
@@ -199,8 +208,13 @@ object PhoneAgent {
                     val r = tap(s, st)
                     // 화면이 아직 안 떴을 수 있으니 짧게 여러 번 더 찾아봄 (「tap?」은 잠깐만)
                     val opt = st.optBoolean("opt")
-                    if (r == NOT_FOUND && retry < (if (opt) 2 else 7)) { ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, if (opt) 350 else 300); return }
+                    if (r == NOT_FOUND && retry < (if (opt) 2 else 7)) {
+                        // 찾는 게 안 보이고 의견, 광고, 업데이트 같은 방해 창이 떠 있으면 먼저 닫고 같은 단계를 다시 (비서에게 묻는 왕복을 줄임)
+                        if (!opt && retry >= 2 && dismissed < 3 && dismissPopup(s)) { dismissed++; ui.postDelayed({ exec(s, steps, i, shotFlag, 0, g) }, 600); return }
+                        ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, if (opt) 350 else 300); return
+                    }
                     if (r == NOT_FOUND && opt) { next(100); return }   // 「tap?」: 창이 안 떴으면 그냥 다음
+                    if (r == NOT_FOUND && dismissed < 3 && dismissPopup(s)) { dismissed++; ui.postDelayed({ exec(s, steps, i, shotFlag, 0, g) }, 600); return }
                     if (r.isNotEmpty()) { fail(r); return }
                     next(500); return
                 }
@@ -222,6 +236,37 @@ object PhoneAgent {
                 else -> { fail("모르는 동작: $op"); return }
             }
         } catch (e: Exception) { fail("실패: ${e.message}") }
+    }
+
+    /** 한 단계에서 방해 창을 닫은 횟수 (무한 반복 막기) */
+    private var dismissed = 0
+    /**
+     * 흔한 방해 창(의견 보내기, 평가, 광고, 업데이트, 즐겨찾기 추가할까요 등)을 닫음. 닫았으면 true.
+     * 「닫기, 나중에, 괜찮아요, 아니요」 같은 거절 버튼만 누르고, 보내기, 결제, 삭제, 확인 같은 건 절대 안 누름.
+     * 그런 버튼이 없어도 방해 창 문구가 보이면 뒤로 가기 한 번.
+     */
+    private fun dismissPopup(s: ActivityLogService): Boolean {
+        val root = s.rootInActiveWindow ?: return false
+        var btn: AccessibilityNodeInfo? = null; var sign = false
+        fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40) return
+            if (n.isVisibleToUser) {
+                val v = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
+                if (btn == null && v.isNotEmpty() && DISMISS.matches(v) && !BLOCK_ALWAYS.matches(v)) btn = n
+                if (!sign && v.isNotEmpty() && POPUP.containsMatchIn(v)) sign = true
+            }
+            for (k in 0 until n.childCount) walk(n.getChild(k), d + 1) }
+        walk(root, 0)
+        val b = btn
+        if (b != null && (sign || STRONG_DISMISS.matches((b.text ?: b.contentDescription).toString().trim()))) {
+            var c: AccessibilityNodeInfo? = b; var d = 0
+            while (c != null && !c.isClickable && d < 6) { c = c.parent; d++ }
+            if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
+            val r = Rect(); b.getBoundsInScreen(r)
+            val p = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
+            return s.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+        }
+        if (sign) return s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        return false
     }
 
     /** 글자가 보일 때까지 목록을 넘기며 찾아서 누름 (최대 12번 넘김) */
