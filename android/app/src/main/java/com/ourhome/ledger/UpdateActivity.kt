@@ -64,17 +64,30 @@ class UpdateActivity : Activity() {
             }
             val sha = v.optString("sha")
             if (sha.isNotEmpty() && sha256(f) != sha) { f.delete(); say("받은 파일이 깨졌어요. 다시 눌러 주세요"); return }
-            if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-                say("「이 출처 허용」을 켜고 돌아와서 다시 눌러 주세요 (처음 한 번만)")
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-                return
+            // 삼성폰은 이 앱이 직접 띄운 설치 창을 「악성 앱으로 의심」으로 막아요 (문자, 접근성 권한이 있는 앱이 설치를 요청하는 걸 막음).
+            // 그래서 받은 파일을 「다운로드」 폴더에 두고, 도연님이 내 파일 앱에서 눌러 설치하게 해요 (직접 받아 설치할 때와 같은 길).
+            val name = "우리집가계부-v$ver.apk"
+            if (Build.VERSION.SDK_INT >= 29) {
+                val cr = contentResolver
+                try { cr.delete(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?", arrayOf(name)) } catch (_: Exception) {}
+                val cv = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                }
+                val u = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: throw Exception("다운로드 폴더에 못 넣었어요")
+                cr.openOutputStream(u)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+            } else {
+                @Suppress("DEPRECATION") val d = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                f.copyTo(File(d, name), overwrite = true)
             }
-            say("설치 창에서 「업데이트」를 눌러 주세요")
-            val uri = FileProvider.getUriForFile(this, "$packageName.share", f)
-            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            f.delete()
+            say("다운로드 폴더에 「$name」을 넣었어요.\n내 파일 > 다운로드에서 그 파일을 눌러 「업데이트」 하세요.")
+            // 내 파일 앱(없으면 기본 다운로드 화면)을 열어 줌
+            val my = packageManager.getLaunchIntentForPackage("com.sec.android.app.myfiles") ?: Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+            try { startActivity(my.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
             getSystemService(NotificationManager::class.java).cancel(NID)
-            runOnUiThread { msg.postDelayed({ finish() }, 1500) }
+            return
         } catch (e: Exception) { say("업데이트 실패: ${e.message}") }
     }
 
@@ -107,8 +120,8 @@ class UpdateActivity : Activity() {
             val pi = PendingIntent.getActivity(ctx, NID, Intent(ctx, UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val note = v.optString("note")
             val n = Notification.Builder(ctx, AlertWorker.CHANNEL).setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("가계부 새 버전 v1.0.$ver").setContentText(if (note.isNotBlank()) note else "누르면 받아서 설치 창을 띄워요")
-                .setStyle(Notification.BigTextStyle().bigText((if (note.isNotBlank()) "$note\n" else "") + "누르면 받아서 설치 창을 띄워요"))
+                .setContentTitle("가계부 새 버전 v1.0.$ver").setContentText(if (note.isNotBlank()) note else "누르면 다운로드 폴더에 받아 둬요")
+                .setStyle(Notification.BigTextStyle().bigText((if (note.isNotBlank()) "$note\n" else "") + "누르면 다운로드 폴더에 받아 두고, 내 파일에서 눌러 설치해요"))
                 .setContentIntent(pi).setAutoCancel(true).build()
             try { ctx.getSystemService(NotificationManager::class.java).notify(NID, n) } catch (_: SecurityException) {}
         }
