@@ -808,7 +808,13 @@ function sameTx_(a, b) {
   var bankA = isBankAccount_(a.account), bankB = isBankAccount_(b.account);
   if (a.type !== '수입' && bankA !== bankB) return true;          // 통장 출금 ↔ 카드·페이 알림
   if (a.src !== b.src) return true;
-  return merchKey_(a.merchant) === merchKey_(b.merchant);
+  if (merchKey_(a.merchant) === merchKey_(b.merchant)) return true;
+  // 같은 입금이 토스(「저축은행 계좌에 입금」)와 은행 문자(「애큐온저축은행 … 최령기」)로 따로 올 때: 통장 이름이 겹치고, 한쪽 이름이 비었거나 한쪽이 다른 쪽을 품으면 같은 돈
+  var accA = String(a.account || '').replace(/\s/g, ''), accB = String(b.account || '').replace(/\s/g, '');
+  var accSame = accA && accB && (accA.indexOf(accB) >= 0 || accB.indexOf(accA) >= 0);
+  var mA = String(a.merchant || '').replace(/[\s()]/g, ''), mB = String(b.merchant || '').replace(/[\s()]/g, '');
+  var vague = function (x) { return !x || x.length < 2 || /^(입금|출금|결제|승인|금액)$/.test(x); };
+  return !!accSame && (vague(mA) || vague(mB) || mA.indexOf(mB) >= 0 || mB.indexOf(mA) >= 0);
 }
 function merchKey_(m) { return String(m || '').replace(/^\(?(주|주식회사|유|㈜)\)?\s*/, '').replace(/\s/g, '').slice(0, 2); }
 /** 같은 결제의 두 이름 중 더 많은 걸 알려주는 쪽 (예: 「카카오」 vs 「카카오구독료」 → 카카오구독료) */

@@ -188,6 +188,10 @@ function parseKnownFormats_(t) {
   if ((m = /([^\n.]*?)\s*(?:통장|계좌)에서\s*([\d,]+)\s*원이?\s*(출금|이체|송금)\S*\s*\.?\s*([^\n]*)/.exec(t))) {
     return { type: '지출', amount: toNumber_(m[2]), merchant: m[4] || m[1], account: tossAcct_(t, m[1]), bank: true };
   }
+  // 토스: "최령기님이 보낸 2,000,000원이 내 저축은행 계좌로 입금됐어요."
+  if ((m = /([^\n]+?)님이\s*보낸\s*([\d,]+)\s*원이?\s*(?:내\s*)?([^\n]*?)\s*(?:계좌|통장)(?:으)?로\s*입금/.exec(t))) {
+    return { type: '수입', amount: toNumber_(m[2]), merchant: m[1].trim(), account: m[3].trim(), bank: true };
+  }
   // 토스: "저축은행 계좌에 300,000원 입금됐어요."
   if ((m = /([^\n.]*?)\s*(?:통장|계좌)(?:으)?로?에?\s*([\d,]+)\s*원이?\s*입금/.exec(t))) {
     return { type: '수입', amount: toNumber_(m[2]), merchant: '(입금)', account: m[1].replace(/^내\s*/, '') || '', bank: true };
