@@ -54,6 +54,7 @@ for (const [text, exp] of cases) {
 // 무시해야 하는 문자
 assert.strictEqual(parseMessage('[Web발신] 인증번호 [123456]을 입력해주세요', { now }), null); pass++;
 assert.strictEqual(parseMessage('(광고) 이번 주 특가 9,900원! 무료수신거부 080', { now }), null); pass++;
+assert.strictEqual(parseMessage('[카카오톡] 삼성카드\n[삼성카드]김*연님 12월 결제금액 974,909원 12/14출금완료 \nhttp://q.samsungcard.com/25Oopha', { now }), null); pass++;
 
 // 메일
 const em = parseEmail('[신한카드] 승인 안내', '이용가맹점: 이마트 성수점\n승인금액: 87,650원\n승인일시: 2026.12.01 18:30', '신한카드', { now });
@@ -86,6 +87,6 @@ const sn = parseNotice('[카카오톡] 삼성카드\n[삼성카드]12/13결제�
 assert.strictEqual(sn.kind, '카드대금'); assert.strictEqual(sn.name, '삼성카드'); assert.strictEqual(sn.amount, 974909);
 assert.strictEqual(sn.dueDate.getMonth(), 11); assert.strictEqual(sn.dueDate.getDate(), 14); pass++;
 
-const total = cases.length + 13;
+const total = cases.length + 14;
 console.log(`${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);
