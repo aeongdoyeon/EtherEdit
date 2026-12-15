@@ -88,6 +88,8 @@ const sn = parseNotice('[카카오톡] 삼성카드\n[삼성카드]12/13결제�
 assert.strictEqual(sn.kind, '카드대금'); assert.strictEqual(sn.name, '삼성카드'); assert.strictEqual(sn.amount, 974909);
 assert.strictEqual(sn.dueDate.getMonth(), 11); assert.strictEqual(sn.dueDate.getDate(), 14); pass++;
 
-const total = cases.length + 14;
+{ const kb = parseNotice('[메시지] KB국민카드\n[Web발신] [KB국민카드]김*연님 12/22 결제금액 27,890원(연회비 20,000원 포함) (12/11기준)', now);
+  assert(kb && kb.kind === '카드대금' && kb.amount === 27890 && kb.name === 'KB국민카드' && kb.dueDate.getDate() === 22); pass++; }
+const total = cases.length + 15;
 console.log(`${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);

@@ -479,8 +479,9 @@ function parseNotice(text, ref) {
     if (due.getTime() < ref.getTime() - 60 * 86400000) due.setFullYear(due.getFullYear() + 1);
     return { kind: '카드대금', name: m[1].replace(/^\[|\]$/g, ''), amount: toNumber_(m[4]), dueDate: due };
   }
+  // 국민카드 문자: "[KB국민카드]김*연님 12/22 결제금액 27,890원(연회비 20,000원 포함) (12/11기준)"
   // 삼성카드 카톡: "[삼성카드]12/13결제금액 974,909원 (12/14출금,12/04기준)" → 출금일(괄호 안)을 예정일로
-  if ((m = /\[?(\S*카드)\]?\s*(\d{1,2})\/(\d{1,2})\s*결제\s*금액:?\s*([\d,]+)\s*원(?:\s*\(\s*(\d{1,2})\/(\d{1,2})\s*출금)?/.exec(t)) && /출금|기준|결제\s*예정/.test(t)) {
+  if ((m = /\[?(\S*카드)\]?\s*(?:\S+님\s*)?(\d{1,2})\/(\d{1,2})\s*결제\s*금액:?\s*([\d,]+)\s*원(?:\s*\(\s*(\d{1,2})\/(\d{1,2})\s*출금)?/.exec(t)) && /출금|기준|결제\s*예정/.test(t)) {
     var dm = m[5] ? +m[5] : +m[2], dd = m[6] ? +m[6] : +m[3];
     var due3 = new Date(ref.getFullYear(), dm - 1, dd);
     if (due3.getTime() < ref.getTime() - 60 * 86400000) due3.setFullYear(due3.getFullYear() + 1);
