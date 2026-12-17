@@ -249,6 +249,19 @@ function jsonApi_(prm) {
       });
       bump_(); return { ok: true, reverted: nn };
     }
+    case 'noticefix': {   // 거래로 잘못 들어간 결제 예정 안내, 카드사 출금완료 안내 줄 정리 (원문이 그런 안내인 줄만). dry=0일 때만 지움
+      var shn = ss_().getSheetByName(SHEET_TX), rn = shn.getRange(2, 1, shn.getLastRow() - 1, TX_HEADERS.length).getValues(), hits = [];
+      rn.forEach(function (r) {
+        var raw = String(r[COL['원문']] || ''); if (!raw || r[COL['출처']] === '직접입력') return;
+        var first = raw.split('\n\n[')[0];   // 합쳐진 원문은 첫 알림 기준
+        if (parseNotice(first, new Date(r[COL['등록시각']] || r[COL['일시']])) || /결제\s*(대금|금액)[^\n]{0,30}(출금|결제)\s*(되었|됐|완료)/.test(first))
+          hits.push({ id: r[COL['ID']], date: r[COL['일시']], amount: r[COL['금액']], merchant: r[COL['가맹점']], raw: first.slice(0, 120) });
+      });
+      if (prm.dry !== '0') return { ok: true, dry: true, hits: hits };
+      hits.forEach(function (h) { apiDelete(k, String(h.id)); appendLog_([new Date(), '정리', '안내 줄 지움', h.raw, '지움 ' + h.id + ' ' + h.amount, '']); });
+      flushLog_();
+      return { ok: true, removed: hits.map(function (h) { return h.id; }) };
+    }
     case 'renamefix': {   // 괄호가 빠졌던 가게 이름을 원문에서 다시 읽어 고침 (글자는 같고 괄호만 다른 경우만)
       var shf = ss_().getSheetByName(SHEET_TX), rf = shf.getRange(2, 1, shf.getLastRow() - 1, TX_HEADERS.length).getValues(), nf = 0;
       var bare = function (x) { return String(x).replace(/[\s()]/g, ''); };
@@ -813,7 +826,7 @@ function sameTx_(a, b) {
   var accA = String(a.account || '').replace(/\s/g, ''), accB = String(b.account || '').replace(/\s/g, '');
   var accSame = accA && accB && (accA.indexOf(accB) >= 0 || accB.indexOf(accA) >= 0);
   var mA = String(a.merchant || '').replace(/[\s()]/g, ''), mB = String(b.merchant || '').replace(/[\s()]/g, '');
-  var vague = function (x) { return !x || x.length < 2 || /^(입금|출금|결제|승인|금액)$/.test(x); };
+  var vague = function (x) { return !x || x.length < 2 || /^(입금|출금|결제|승인|금액|보낸사람모름)$/.test(x); };
   return !!accSame && (vague(mA) || vague(mB) || mA.indexOf(mB) >= 0 || mB.indexOf(mA) >= 0);
 }
 function merchKey_(m) { return String(m || '').replace(/^\(?(주|주식회사|유|㈜)\)?\s*/, '').replace(/\s/g, '').slice(0, 2); }
@@ -825,7 +838,7 @@ function betterName_(a, b) {
   if (nb.length > na.length && nb.indexOf(na) >= 0) return b;
   return a;
 }
-function badMerchant_(m) { return !m || /^(금액|\(알 수 없음\)|결제|승인|\(입금\))$/.test(String(m).trim()); }
+function badMerchant_(m) { return !m || /^(금액|\(알 수 없음\)|결제|승인|\(입금\)|보낸 사람 모름)$/.test(String(m).trim()); }
 
 /** 중복으로 온 알림의 좋은 정보(통장 잔액·정확한 시각·제대로 된 가게 이름)를 이미 있는 줄에 합침 */
 function mergeInto_(sh, rows, i, t) {

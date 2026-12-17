@@ -92,9 +92,10 @@ const txLine = t => [t.id, fmt(t.date), t.who, t.merchant, t.type + ' ' + won(t.
 const C = {
   async overview() {   // 브리핑용 한 번에 보기
     const d = await load(), now = new Date(), d0 = new Date(now); d0.setHours(0, 0, 0, 0);
-    const today = d.txs.filter(t => new Date(t.date) >= d0 && t.type === '지출' && !NOT_SPEND.has(t.category));
+    const d1 = new Date(d0.getTime() + 86400000);   // 미래 날짜 줄(결제 예정 등)은 오늘로 세지 않음
+    const today = d.txs.filter(t => new Date(t.date) >= d0 && new Date(t.date) < d1 && t.type === '지출' && !NOT_SPEND.has(t.category));
     const m0 = new Date(now.getFullYear(), now.getMonth(), 1);
-    const month = d.txs.filter(t => new Date(t.date) >= m0 && t.type === '지출' && !NOT_SPEND.has(t.category));
+    const month = d.txs.filter(t => new Date(t.date) >= m0 && new Date(t.date) < d1 && t.type === '지출' && !NOT_SPEND.has(t.category));
     const byCat = {}; month.forEach(t => byCat[t.category] = (byCat[t.category] || 0) + t.amount);
     console.log(`# ${d.me}님 · 지금 ${fmt(now)}`);
     console.log(`오늘 지출 ${won(today.reduce((s, t) => s + t.amount, 0))} (${today.length}건): ` + today.map(t => t.merchant + ' ' + won(t.amount)).join(', '));

@@ -194,7 +194,7 @@ function parseKnownFormats_(t) {
   }
   // 토스: "저축은행 계좌에 300,000원 입금됐어요."
   if ((m = /([^\n.]*?)\s*(?:통장|계좌)(?:으)?로?에?\s*([\d,]+)\s*원이?\s*입금/.exec(t))) {
-    return { type: '수입', amount: toNumber_(m[2]), merchant: '(입금)', account: m[1].replace(/^내\s*/, '') || '', bank: true };
+    return { type: '수입', amount: toNumber_(m[2]), merchant: '보낸 사람 모름', account: m[1].replace(/^내\s*/, '') || '', bank: true };
   }
   // 카카오페이 톡: "결제금액: 43,980원 / 결제수단: 하나카드 / 구매처: 카카오모빌리티"
   if ((m = /결제\s*금액\s*[:：]\s*([\d,]+)\s*원/.exec(t)) && /구매처\s*[:：]/.test(t)) {
