@@ -144,7 +144,7 @@ object PhoneAgent {
         purpose = a.optString("why")
         local = a.optJSONObject("local")   // 폰이 화면에서 바로 답을 찾음 (비서 왕복 없음) — 예: 버스 도착 몇 분   // 끝나고 화면을 보낼 때 비서가 무엇을 봐야 하는지 (예: 버스 도착 확인)
         shareFiles = a.optJSONArray("shareFiles")?.let { j -> (0 until j.length()).map { j.getString(it) } } ?: emptyList()
-        s.unlockAll()
+        s.unlockAll(); strayFixed = 0
         val g = gen
         exec(s, steps, 0, a.optBoolean("shot"), 0, g)
     }
@@ -168,7 +168,14 @@ object PhoneAgent {
         }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
-        val next = { d: Long -> dismissed = 0; ui.postDelayed({ exec(s, steps, i + 1, shotFlag, 0, g) }, d) }
+        val next = { d: Long -> dismissed = 0; ui.postDelayed({
+            if (g != gen) return@postDelayed
+            // 엉뚱한 화면(네이버지도 지하철 노선도 등)이 떴으면 뒤로 가고: 앱 열기 단계는 한 번 더, 누르기 단계는 그냥 다음으로
+            if (strayFixed < 2 && stray(s)) {
+                strayFixed++; s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                ui.postDelayed({ exec(s, steps, if (op == "open") i else i + 1, shotFlag, 0, g) }, 900)
+            } else exec(s, steps, i + 1, shotFlag, 0, g)
+        }, d) }
         val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", shotFlag, true) }, 300) }
         try {
             when (op) {
@@ -236,6 +243,15 @@ object PhoneAgent {
                 else -> { fail("모르는 동작: $op"); return }
             }
         } catch (e: Exception) { fail("실패: ${e.message}") }
+    }
+
+    /** 길안내 중 잘못 들어간 화면을 되돌린 횟수 (한 번 실행에 최대 2번) */
+    private var strayFixed = 0
+    /** 길안내 단계에서 나오면 안 되는 화면: 네이버지도 「지하철노선도」 (지하철 탭이 마지막 화면으로 남아 있을 때) */
+    private fun stray(s: ActivityLogService): Boolean {
+        val root = s.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != "com.nhn.android.nmap") return false
+        return findText(root, "지하철노선도") != null && findText(root, "전체 노선") != null
     }
 
     /** 한 단계에서 방해 창을 닫은 횟수 (무한 반복 막기) */
