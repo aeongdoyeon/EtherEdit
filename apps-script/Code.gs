@@ -1601,6 +1601,11 @@ function assistCmd_(b) {
         if (fl2.length === n0) return { ok: false, error: '그 이름 없음' };
         apiSetFixed(k, fl2); return { ok: true, result: fl2.length };
       }
+      case 'raw': {   // 거래 한 줄의 원문 알림 글 (읽기만)
+        var shR = ss_().getSheetByName(SHEET_TX), rr = findRow_(shR, String(a[0]));
+        if (rr < 2) return { ok: false, error: '거래를 찾을 수 없음' };
+        return { ok: true, result: String(shR.getRange(rr, COL['원문'] + 1).getValue() || '(원문 없음)') };
+      }
       case 'undup': {   // 중복 하나 지우기: 남길 줄(a[1])과 금액, 날짜, 결제수단, 잔액이 똑같을 때만 (일반 삭제는 없음)
         var shU = ss_().getSheetByName(SHEET_TX), rd1 = shU.getRange(findRow_(shU, String(a[0])), 1, 1, TX_HEADERS.length).getValues()[0],
           rk1 = shU.getRange(findRow_(shU, String(a[1])), 1, 1, TX_HEADERS.length).getValues()[0];

@@ -494,6 +494,11 @@ function parseNotice(text, ref) {
     if (due5.getTime() < ref.getTime() - 60 * 86400000) due5.setFullYear(due5.getFullYear() + 1);
     return { kind: '카드대금', name: card5.replace(/^\[|\]$/g, ''), amount: toNumber_(m[5]), dueDate: due5 };
   }
+  // 카카오페이 청구서: "청구서가 도착했어요. - 청구서명 : 2027년 01월 이용대금명세서 - 결제금액 : 282,664원 - 결제일 : 2027.01.04"
+  if ((m = /청구서가?\s*도착[\s\S]{0,120}?결제\s*금액\s*[:：]\s*([\d,]+)\s*원[\s\S]{0,40}?결제일\s*[:：]\s*(\d{4})[.\-\/]\s*(\d{1,2})[.\-\/]\s*(\d{1,2})/.exec(t))) {
+    var who7 = /카카오페이/.test(t) ? '카카오페이' : ((/\[?(\S*카드)\]?/.exec(t) || [])[1] || '청구서');
+    return { kind: '카드대금', name: who7, amount: toNumber_(m[1]), dueDate: new Date(+m[2], +m[3] - 1, +m[4]) };
+  }
   // 카카오뱅크: "(3397) 카드로 이용하신 11월 후불교통 이용대금 71,450원이 12/10 출금될 예정입니다"
   if ((m = /(\d{1,2})월\s*(후불\s*교통|교통)?\s*이용\s*대금\s*:?\s*([\d,]+)\s*원이?\s*(\d{1,2})[\/.월]\s*(\d{1,2})일?\s*(?:에\s*)?출금\s*될?\s*예정/.exec(t))) {
     var bank = (/(카카오뱅크|토스뱅크|케이뱅크|\S*카드)/.exec(t) || [])[1] || '카드';

@@ -90,6 +90,8 @@ assert.strictEqual(sn.dueDate.getMonth(), 11); assert.strictEqual(sn.dueDate.get
 
 { const kb = parseNotice('[메시지] KB국민카드\n[Web발신] [KB국민카드]김*연님 12/22 결제금액 27,890원(연회비 20,000원 포함) (12/11기준)', now);
   assert(kb && kb.kind === '카드대금' && kb.amount === 27890 && kb.name === 'KB국민카드' && kb.dueDate.getDate() === 22); pass++; }
-const total = cases.length + 15;
+{ const kp = parseNotice('[카카오톡] 카카오페이\n청구서가 도착했어요.\n\n- 청구서명 : 2027년 01월 이용대금명세서\n- 결제금액 : 282,664원\n- 결제일 : 2027.01.04', now);
+  assert(kp && kp.amount === 282664 && kp.name === '카카오페이' && kp.dueDate.getFullYear() === 2027 && kp.dueDate.getDate() === 4); pass++; }
+const total = cases.length + 16;
 console.log(`${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);
