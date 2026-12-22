@@ -827,7 +827,10 @@ function sameTx_(a, b) {
   var accSame = accA && accB && (accA.indexOf(accB) >= 0 || accB.indexOf(accA) >= 0);
   var mA = String(a.merchant || '').replace(/[\s()]/g, ''), mB = String(b.merchant || '').replace(/[\s()]/g, '');
   var vague = function (x) { return !x || x.length < 2 || /^(입금|출금|결제|승인|금액|보낸사람모름)$/.test(x); };
-  return !!accSame && (vague(mA) || vague(mB) || mA.indexOf(mB) >= 0 || mB.indexOf(mA) >= 0);
+  if (accSame && (vague(mA) || vague(mB) || mA.indexOf(mB) >= 0 || mB.indexOf(mA) >= 0)) return true;
+  // 토스 「하나 계좌에 85,716원 입금됐어요」(보낸 사람 없음, 통장 「하나」) ↔ 하나은행 문자(통장 「·07507」처럼 번호만): 한쪽이 보낸 사람을 모르고 다른 쪽 통장이 번호뿐이면 같은 돈
+  var numOnly = function (x) { return /^[·*\-\d]+$/.test(x) && /\d{3,}/.test(x); };
+  return (vague(mA) && numOnly(accB)) || (vague(mB) && numOnly(accA));
 }
 function merchKey_(m) { return String(m || '').replace(/^\(?(주|주식회사|유|㈜)\)?\s*/, '').replace(/\s/g, '').slice(0, 2); }
 /** 같은 결제의 두 이름 중 더 많은 걸 알려주는 쪽 (예: 「카카오」 vs 「카카오구독료」 → 카카오구독료) */
