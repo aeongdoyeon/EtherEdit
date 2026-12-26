@@ -197,7 +197,7 @@ function parseKnownFormats_(t) {
     return { type: '수입', amount: toNumber_(m[2]), merchant: '보낸 사람 모름', account: m[1].replace(/^내\s*/, '') || '', bank: true };
   }
   // 카카오페이 톡: "결제금액: 43,980원 / 결제수단: 하나카드 / 구매처: 카카오모빌리티"
-  if ((m = /결제\s*금액\s*[:：]\s*([\d,]+)\s*원/.exec(t)) && /구매처\s*[:：]/.test(t)) {
+  if ((m = /(?:결제|주문)\s*금액\s*[:：]\s*([\d,]+)\s*원/.exec(t)) && /구매처\s*[:：]/.test(t)) {   // 「주문금액 : 41,310원」도
     var shop = /구매처\s*[:：]\s*([^\n]+)/.exec(t), via = /결제\s*수단\s*[:：]\s*([^\n]+)/.exec(t);
     return { type: /결제가?\s*취소|취소\s*(완료|되었|됐)/.test(t.split('*')[0]) ? '취소' : '지출', amount: toNumber_(m[1]),
       merchant: shop ? shop[1].trim() : '', account: via ? via[1].trim() : '카카오페이' };
