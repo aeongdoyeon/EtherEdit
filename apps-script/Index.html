@@ -2823,6 +2823,8 @@ function phoneLine(m) {
   var op = { open: '앱 열기', tap: '누르기', scroll: '넘기기', back: '뒤로', home: '홈', type: '입력', grab: '대화 가져오기', screen: '화면 보기' }[a.op] || a.op;
   return '비서가 폰 조작, ' + op + (a.note ? ', ' + a.note : a.text ? ', ' + a.text : '');
 }
+/** 말을 걸었는데 모찌가 아직 못 들음 (대기가 꺼져 있음) */
+function asleep() { var m = (Chat.msgs || []).slice(-1)[0]; return !!(waiting() && Chat.heard && !/^\[폰 화면\]/.test(m.t || '') && Date.now() - m.at > 45000 && Chat.heard.at < m.at); }
 function waiting() { var m = Chat.msgs || []; return m.length && m[m.length - 1].r === 'u'; }
 function quickReplies() {
   var h = new Date().getHours(), last = (Chat.msgs || []).slice(-1)[0];
@@ -2834,7 +2836,7 @@ function renderChat() {
   if (Chat.msgs == null && !Chat.loading) chatFetch();
   var live = claudeLive(), msgs = Chat.msgs || [];
   var head = '<div class="chead">' + AV() + '<div class="csp"><div class="cnm">모찌</div><div class="cst"><i' + (live ? '' : ' class="off"') + '></i>' +
-    (waiting() ? '답장 쓰는 중…' : live ? '보통 1분 안에 답해요' : '연결 전') + '</div></div>' + '<button class="icon-btn" id="chatBox2" aria-label="보관함">' + ic('folder', 22) + '</button>' + (window.LedgerApp && LedgerApp.voice ? '<button class="icon-btn" id="chatVoice" aria-label="음성 대화">' + ic('mic', 22) + '</button>' : '') + '<button class="icon-btn" id="chatMenu" aria-label="비서 메뉴">' + ic('dots', 22) + '</button></div>';
+    (asleep() ? '자는 중' : waiting() ? '답장 쓰는 중…' : live ? '보통 1분 안에 답해요' : '연결 전') + '</div></div>' + '<button class="icon-btn" id="chatBox2" aria-label="보관함">' + ic('folder', 22) + '</button>' + (window.LedgerApp && LedgerApp.voice ? '<button class="icon-btn" id="chatVoice" aria-label="음성 대화">' + ic('mic', 22) + '</button>' : '') + '<button class="icon-btn" id="chatMenu" aria-label="비서 메뉴">' + ic('dots', 22) + '</button></div>';
   var pr = S.data.assistPair;
   var notice = pr ? '<div class="cnotice"><b>Claude 비서가 연결하려고 해요</b><br>연결 코드 <code>' + esc(pr.short) + '</code>, ' + hhmm(new Date(pr.at)) + ' 요청<button class="btn" id="pairOk" style="background:var(--accent);color:#fff">연결 허용</button></div>' :
     !live && !msgs.length ? '<div class="cnotice"><b>비서는 지금 쓰는 Claude 구독으로 움직여요.</b><br>연결 요청이 오면 여기에 「연결 허용」 버튼이 떠요. 한 번만 누르면 돼요.</div>' : '';
@@ -2844,7 +2846,7 @@ function renderChat() {
     [['가계부 기록', '「현금 2만원 시장」', '현금 2만원 시장 장본 거 기록해줘'], ['일정 넣기', '「토요일 3시 미용실」', '토요일 3시 미용실 캘린더에 넣어줘'], ['오늘 브리핑', '일정, 나갈 돈, 할 일', '오늘 뭐 챙겨야 해?'], ['소비 분석', '어디에 많이 썼는지', '이번 달 어디에 제일 많이 썼어?']]
       .map(function (c) { return '<button data-ask="' + esc(c[2]) + '"><b>' + c[0] + '</b><span>' + esc(c[1]) + '</span></button>'; }).join('') + '</div></div>';
   else body = chatListHtml(msgs);
-  var typing = waiting() ? '<div class="crow ai first last"><div class="cavs">' + AV(true) + '</div><div class="ccol"><div class="cbub typing"><i></i><i></i><i></i></div>' +
+  var typing = asleep() ? '<div class="crow ai first last"><div class="cavs">' + AV(true) + '</div><div class="ccol"><div class="cbub">모찌가 자고 있어서 아직 못 들었어요. 말은 저장돼 있으니 깨어나면 답해요.' + (Chat.heard.url ? '<br><button class="btn small primary" style="margin-top:8px" data-open="' + esc(Chat.heard.url) + '">클로드 앱에서 깨우기</button>' : '') + '</div></div></div>' : waiting() ? '<div class="crow ai first last"><div class="cavs">' + AV(true) + '</div><div class="ccol"><div class="cbub typing"><i></i><i></i><i></i></div>' +
     (Date.now() - msgs[msgs.length - 1].at > 3 * 60000 ? '<div class="typing-note">비서가 잠깐 쉬는 중이에요. 답이 오면 알림으로 알려 드려요</div>' : '') + '</div></div>' : '';
   return head + notice + '<div class="chat" id="chatBox">' + body + typing + '</div>' +
     '<button class="cnew" id="chatNew">새 메시지 ↓</button>' +
@@ -2965,7 +2967,7 @@ async function chatFetch() {
   Chat.loading = true;
   // 지난 대화를 먼저 바로 보여 주고(이 폰에만 저장), 새 대화는 뒤에서 받아 바꿈 → 「불러오는 중」 안 보이게
   if (Chat.msgs == null) { var cm = lsGet('chat.cache', null); if (cm && cm.length) { Chat.msgs = cm; chatDraw(); } }
-  try { var m = await call('apiAssist', 'msgs', 80); var changed = JSON.stringify(m) !== JSON.stringify(Chat.msgs); Chat.msgs = m || []; runActs(Chat.msgs); if (changed) { chatDraw(); lsSet('chat.cache', Chat.msgs.slice(-80)); } } catch (e) { if (Chat.msgs == null) { Chat.msgs = []; chatDraw(); } }
+  try { var m = await call('apiAssist', 'msgs', 80); var changed = JSON.stringify(m) !== JSON.stringify(Chat.msgs); Chat.msgs = m || []; runActs(Chat.msgs); var was = asleep(); if (waiting()) try { Chat.heard = await call('apiAssist', 'heard'); } catch (e) {} if (changed || was !== asleep()) { chatDraw(); lsSet('chat.cache', Chat.msgs.slice(-80)); } } catch (e) { if (Chat.msgs == null) { Chat.msgs = []; chatDraw(); } }
   Chat.loading = false;
   clearTimeout(Chat.timer);
   if (S.tab === 'chat' && !document.hidden) Chat.timer = setTimeout(chatFetch, waiting() ? 4000 : 30000);

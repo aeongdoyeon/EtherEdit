@@ -1414,6 +1414,7 @@ function apiAssist(key, kind, arg) {
       while (last <= since && Date.now() < end) { Utilities.sleep(400); last = Math.max(last, Number(ca.get('ASSIST_LAST') || 0)); }
       return { last: last, msgs: since && last > since ? readAssistMsgs_(8) : [] };
     }
+    case 'heard': return { at: Number(CacheService.getScriptCache().get('ASSIST_HEARD') || 0), url: pp.getProperty('ASSIST_SESSION') || '' };   // 모찌가 마지막으로 들은 때
     case 'routines': return routines_();
     case 'routine_on': {   // 주인이 루틴 켜기/끄기: { id, on }
       var rs = routines_(), r = rs.filter(function (x) { return x.id === String((arg || {}).id); })[0];
@@ -1646,7 +1647,9 @@ function assistCmd_(b) {
         if (stt) props_().setProperty('ASSIST_STATUS', JSON.stringify({ t: stt, at: Date.now() })); else props_().deleteProperty('ASSIST_STATUS');
         return { ok: true };
       }
+      case 'hello': props_().setProperty('ASSIST_SESSION', /^https:\/\/claude\.ai\/code\/session_\w+$/.test(a[0]) ? a[0] : ''); return { ok: true };   // 「깨우기」 단추가 열 곳
       case 'inbox': {   // 아직 답 안 한 도연님 말 (빠른 확인: 기다리는 말이 없으면 시트를 안 읽음)
+        CacheService.getScriptCache().put('ASSIST_HEARD', String(Date.now()), 21600);   // 모찌가 듣고 있다는 표시
         // inbox <since> <hold초>: 폰 결과가 올 때까지 잡고 있다가 바로 줌 (최대 20초)
         if (a[1]) { var ce = Date.now() + Math.min(Number(a[1]) || 0, 20) * 1000, cq = CacheService.getScriptCache();
           while (Number(cq.get('ASSIST_ASKED') || 0) <= (Number(a[0]) || 0) && Date.now() < ce) Utilities.sleep(400); }

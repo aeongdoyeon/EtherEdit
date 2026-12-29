@@ -347,6 +347,8 @@ const C = {
   },
   async wait(a) {      // wait [분=110] : 도연님이 앱 비서 탭에 말을 쓰면 출력하고 끝남 (10초마다 확인)
     const started = Date.now(), until = started + (+(a[0] || 110)) * 60000;
+    const sid = (/cse_(\w+)/.exec(process.env.CLAUDE_CODE_REMOTE_SDK_URL || '') || [])[1];
+    if (sid) api1('hello', ['https://claude.ai/code/session_' + sid]).catch(() => {});   // 앱의 「깨우기」 단추가 열 곳
     while (Date.now() < until) {
       try {
         // 이미 한 번 돌려준 말은 다시 안 줌 (답할 게 없는 「[폰 화면] 멈췄어요」 같은 것이 wait마다 되풀이되지 않게)
