@@ -290,7 +290,14 @@ function jsonApi_(prm) {
     case 'usage': return { ok: true, usage: usageSummary_(Number(prm.days) || 30) };
     case 'replay': return { ok: true, merged: replayMerge_(new Date(prm.since)) };
     case 'rules': props_().setProperty('SMART_RULES', JSON.stringify(JSON.parse(prm.list))); bump_(); return { ok: true };
-    case 'notice': upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
+    case 'noticeblank': {   // 이름도 제대로 된 날짜도 없는 빈 안내 줄만 치움. dry=0일 때만
+      var shb = ss_().getSheetByName(SHEET_NOTICE), nb = shb.getLastRow(), rb = nb > 1 ? shb.getRange(2, 1, nb - 1, NOTICE_HEADERS.length).getValues() : [], gone = [];
+      for (var bi = rb.length - 1; bi >= 0; bi--) if (!String(rb[bi][1]).trim() && !(new Date(rb[bi][3] || NaN).getFullYear() > 2000)) { gone.push(rb[bi].map(String)); if (prm.dry === '0') shb.deleteRow(bi + 2); }
+      if (prm.dry === '0') bump_(); return { ok: true, dry: prm.dry !== '0', total: rb.length, last: rb.length ? rb[rb.length - 1].map(String) : null, rows: gone };
+    }
+    case 'notice':
+      if (!prm.name || !(Number(prm.amount) > 0) || isNaN(new Date(prm.due || NaN).getTime())) return { ok: false, error: 'name, amount, due 필요' };
+      upsertNotice_({ kind: prm.kind || '카드대금', name: prm.name, amount: Number(prm.amount), dueDate: new Date(prm.due) }, new Date()); bump_(); return { ok: true };
     case 'card': return { ok: apiSetCard(k, prm.name, prm.payDay, prm.from) };
     case 'fixed': return { ok: apiSetFixed(k, JSON.parse(prm.list)) };
     case 'recurstop': return { ok: apiSetRecurStop(k, prm.key, prm.ym) };

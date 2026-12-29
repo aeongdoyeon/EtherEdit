@@ -138,7 +138,6 @@ class DashboardActivity : Activity() {
     }
 
     private var pausedAt = 0L
-    @Volatile private var fresh = false
     override fun onPause() { super.onPause(); visible = false; pausedAt = System.currentTimeMillis() }
 
     override fun onResume() {
@@ -160,7 +159,8 @@ class DashboardActivity : Activity() {
             val away = pausedAt > 0 && System.currentTimeMillis() - pausedAt > 30 * 60_000
             // 오래 쉬었다 왔으면, 저장해 둔 새 화면이 있을 때 그걸로 (한 번만 로딩)
             if (away && uiFile.exists()) { val h = uiFile.readText(); if (h != shownUi) show(h) }
-            fresh = false; io.execute { refreshUi() }
+            if (away) openedAt = System.currentTimeMillis()
+            io.execute { refreshUi() }
         }
     }
 
@@ -172,6 +172,15 @@ class DashboardActivity : Activity() {
         val pre = if (open != null) "<script>window.__openTab=" + JSONObject.quote(open) + "</script>" else ""
         web.loadDataWithBaseURL(BASE, pre + html, "text/html", "utf-8", null)
     }
+
+    private var openedAt = System.currentTimeMillis()
+    @Volatile private var touchedAt = 0L
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean { touchedAt = System.currentTimeMillis(); return super.dispatchTouchEvent(e) }
+
+    /** 지금 보이는 화면이 옛것이어도 뜨게, 앱이 직접 단추를 넣음 */
+    private fun newUiBar() = web.evaluateJavascript("(function(){if(document.getElementById('nuiBar'))return;var b=document.createElement('button');b.id='nuiBar';" +
+        "b.textContent='새 화면이 나왔어요. 눌러서 바꾸기';b.style.cssText='position:fixed;left:16px;right:16px;top:12px;z-index:99999;border:0;padding:14px;font:700 15px sans-serif;background:#221f2b;color:#fff;border-radius:4px';" +
+        "b.onclick=function(){b.textContent='바꾸는 중';LedgerApp.newUi()};document.body.appendChild(b)})()", null)
 
     /** 서버에서 최신 화면을 받아, 바뀌었으면 저장하고 다시 띄움 */
     private fun refreshUi() {
@@ -185,8 +194,9 @@ class DashboardActivity : Activity() {
             val html = o.getString("html")
             if (html == shownUi) return
             uiFile.writeText(html)
-            // 쓰는 중에 새 화면으로 갈아끼우면 로딩이 자꾸 떠서: 저장만 해 두고, 처음 열 때나 오래(30분+) 쉬었다 올 때 바꿈
-            if (shownUi == null || fresh) runOnUiThread { show(html) }
+            // 막 열어서 아직 안 만졌으면 바로 바꾸고, 쓰는 중이면 위에 「새 화면이 나왔어요」 단추를 띄움 (누르면 바뀜)
+            runOnUiThread { if (isFinishing) return@runOnUiThread
+                if (shownUi == null || touchedAt < openedAt && System.currentTimeMillis() - openedAt < 20_000) show(html) else newUiBar() }
         } catch (_: Exception) { /* 인터넷이 없으면 저장된 화면 그대로 */ }
     }
 
@@ -303,6 +313,12 @@ class DashboardActivity : Activity() {
                 description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } }) }
             return c
         }
+
+        @JavascriptInterface
+        fun newUi() = runOnUiThread { if (uiFile.exists()) show(uiFile.readText()) }
+        /** 새로고침 단추를 누르면 새 화면도 확인 */
+        @JavascriptInterface
+        fun checkUi() { io.execute { refreshUi() } }
 
         /** 맨 위 상태 줄과 맨 아래 줄 색을 화면에 맞춤 */
         @JavascriptInterface

@@ -2692,6 +2692,7 @@ window.addEventListener('scroll', function () { document.body.classList.toggle('
 if (window.matchMedia) try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { applyRoom(); if (S.data && S.tab === 'home') render(); }); } catch (e) {}
 $('settings').onclick = openSettings;
 $('scan').onclick = async function () {
+  if (window.LedgerApp && LedgerApp.checkUi) try { LedgerApp.checkUi(); } catch (e) {}
   setSync('busy', '메일 확인 중');
   try { var n = await call('apiScanNow'); await load(true); toast(n ? '메일에서 ' + n + '건 찾았어요' : '새 거래 메일이 없어요'); }
   catch (e) { setSync('err', '연결 오류'); }
