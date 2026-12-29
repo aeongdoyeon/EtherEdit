@@ -34,6 +34,7 @@ object LocalServer {
     private fun answer(ctx: Context, path: String, body: String): LocalHttp.Reply {
         if (path == "/setup") return LocalHttp.Reply(ctx.assets.open("mochi-setup.sh").bufferedReader().readText().replace("@TOKEN@", sp(ctx).getString("token", "")!!).replace("@PORT@", "$PORT"))
         if (path == "/apps") return LocalHttp.Reply(Apps.all(ctx).map { it.label }.sorted().joinToString("\n"))
+        if (path == "/ledger") return try { LocalHttp.Reply(Ledger.answer(data(ctx), body)) } catch (e: Exception) { LocalHttp.Reply("가계부를 못 읽었어요: ${e.message}", 502) }
         val s = ActivityLogService.live() ?: return LocalHttp.Reply("가계부 앱의 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 켜야 폰을 다룰 수 있어요.", 503)
         if (path == "/shot") {
             val l = CountDownLatch(1); var f: java.io.File? = null
@@ -46,6 +47,17 @@ object LocalServer {
         val l = CountDownLatch(1); var out = ""; val t0 = System.currentTimeMillis()
         PhoneAgent.runLocal(s, steps) { out = it; l.countDown() }
         return if (l.await(60, TimeUnit.SECONDS)) LocalHttp.Reply(out + "\n(${"%.1f".format((System.currentTimeMillis() - t0) / 1000.0)}초)") else LocalHttp.Reply("60초 안에 안 끝났어요. phone screen 으로 지금 화면을 보세요", 504)
+    }
+
+    /** 가계부 데이터 (보기만). 1분 안에 다시 물으면 받아 둔 것으로 바로 답함. 가계부 열쇠는 앱 안에만 있고 Termux로 안 나감 */
+    private var cache: JSONObject? = null
+    private var cacheAt = 0L
+    @Synchronized private fun data(ctx: Context): JSONObject {
+        cache?.let { if (System.currentTimeMillis() - cacheAt < 60_000) return it }
+        val p = Prefs(ctx); if (p.viewKey.isEmpty() || p.url.isEmpty()) throw IllegalStateException("가계부 앱을 한 번 열어 주세요")
+        val r = Sender.post(p.url, JSONObject().put("rpc", "apiLoad").put("h", p.key).put("k", p.viewKey).put("args", JSONArray()))
+        if (!r.optBoolean("ok")) throw IllegalStateException(r.optString("error", "서버 오류"))
+        return r.getJSONObject("result").also { cache = it; cacheAt = System.currentTimeMillis() }
     }
 
     private fun step(p: Plan.Step): JSONObject { val o = JSONObject().put("op", p.op.removeSuffix("?"))

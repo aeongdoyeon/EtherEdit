@@ -2246,7 +2246,7 @@ document.addEventListener('click', async function (e) {
   }
   if (e.target.closest('#localTog')) {   // 폰 안의 Claude(Termux)가 폰을 바로 다루는 통로
     if (LedgerApp.localState()) { LedgerApp.localSet(false); closeSheet(); toast('껐어요'); }
-    else { LedgerApp.localSet(true); openSheet('<h3>폰 안에서 모찌 돌리기</h3><p>설치 한 줄을 복사했어요. Termux를 열어 붙여 넣고 엔터를 누르세요. 끝나면 mochi 라고 치면 돼요.</p><div class="note">복사한 줄에는 이 폰을 다루는 열쇠가 들어 있어요. 다른 사람에게 보내지 마세요. 보내기, 결제, 송금, 삭제 버튼은 이 방법으로도 안 눌러요.</div>'); }
+    else { LedgerApp.localSet(true); openSheet('<h3>폰 안에서 모찌 돌리기</h3><p>설치 한 줄을 복사했어요. Termux를 열어 붙여 넣고 엔터를 누르세요. 끝나면 mochi 라고 치면 돼요.</p><div class="note">복사한 줄에는 이 폰을 다루고 가계부를 볼 수 있는 열쇠가 들어 있어요. 다른 사람에게 보내지 마세요. 보내기, 결제, 송금, 삭제 버튼은 이 방법으로도 안 눌러요.</div>'); }
     return;
   }
   if (e.target.closest('#exportCsv')) {
