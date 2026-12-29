@@ -192,11 +192,29 @@ const C = {
       const ckn = opt(a, 'check');   // phone run --check 버스 : 그 확인 단계를 하고 폰이 바로 답 (단계를 안 쓰면 미리 정한 단계)
       if (ckn) { const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), c = (cfg.checks || {})[ckn] || CHECK[ckn]; if (c) { act.why = c.why; if (c.local) act.local = c.local; if (!a.filter(x => !/^--/.test(x)).length) a.push(c.plan); } }
       const shareText = noDot(opt(a, 'share-text')), shareFiles = opt(a, 'share-files');
+      const ws = opt(a, 'wait'), waitSec = ws ? (+ws || 30) : 0;
       const send = a.includes('--send'), shot = a.includes('--shot'); const plan = a.filter(x => x !== '--shot' && x !== '--send').join(' ');
       if (send) act.send = true; if (shareText) act.shareText = shareText; if (shareFiles) act.shareFiles = shareFiles.split(',').map(x => x.trim()).filter(Boolean);
       act.steps = parsePlan(plan);
       if (shot) act.shot = true;
-      await api('say', '', '', act); await Promise.race([api1('status', ['폰 조작 중']).catch(() => {}), new Promise(r => setTimeout(r, 3000))]); console.log(`폰에 ${act.steps.length}단계를 시켰어요 — 끝나거나 막히면 「[폰 화면]」이 와요 (wait)`); process.exit(0);
+      const sentAt = Date.now();
+      await api('say', '', '', act);
+      try { const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.phoneAt = sentAt; fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); } catch (_) {}   // wait가 몇 분 동안 빠르게 확인하게
+      api1('status', ['폰 조작 중']).catch(() => {});   // 기다리지 않음
+      if (waitSec) {   // --wait N : 폰이 보낸 결과 화면(「[폰 화면]」)까지 이 명령에서 바로 받음
+        const until = sentAt + waitSec * 1000;
+        while (Date.now() < until) {
+          await new Promise(r => setTimeout(r, 1200));
+          try {
+            const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), seen = Math.max(+cfg.seenAt || 0, sentAt - 1);
+            const m = (await api('inbox')).filter(x => +x.at > seen && /^\[폰 화면\]/.test(x.t || ''));
+            if (m.length) { cfg.seenAt = Math.max(...m.map(x => +x.at)); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); console.log(`폰 결과 (${((Date.now() - sentAt) / 1000).toFixed(1)}초):\n` + m.map(line).join('\n')); process.exit(0); }
+          } catch (_) {}
+        }
+        console.log(`${waitSec}초 안에 폰 결과가 안 왔어요 — wait로 받으세요`); process.exit(0);
+      }
+      console.log(`폰에 ${act.steps.length}단계를 시켰어요 — 끝나거나 막히면 「[폰 화면]」이 와요 (wait, 또는 다음부터 --wait 30)`);
+      await new Promise(r => setTimeout(r, 300)); process.exit(0);
     }
     for (const k of ['app', 'text', 'dir', 'then', 'note']) { const v = opt(a, k); if (v != null) act[k] = v; }
     for (const k of ['n', 'x', 'y']) { const v = opt(a, k); if (v != null) act[k] = +v; }
@@ -329,10 +347,12 @@ const C = {
         const m = (await api('inbox')).filter(x => +x.at > seen);
         if (m.length) {
           cfg.seenAt = Math.max(...m.map(x => +x.at)); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
-          console.log('새 말:\n' + m.map(line).join('\n')); await Promise.race([api1('status', ['읽었다냥, 생각하는 중']).catch(() => {}), new Promise(r => setTimeout(r, 3000))]); process.exit(0); }
+          console.log('새 말:\n' + m.map(line).join('\n')); api1('status', ['읽었다냥, 생각하는 중']).catch(() => {}); await new Promise(r => setTimeout(r, 300)); process.exit(0); }
       } catch (e) { console.error('확인 실패: ' + e.message); }
       // 방금 답한 직후 10분은 2초마다(대화가 이어질 때 빠르게), 그 뒤엔 10초마다
-      await new Promise(r => setTimeout(r, Date.now() - started < 10 * 60000 ? 2000 : 10000));
+      // 폰 조작을 시킨 뒤 5분은 1.5초마다, 방금 답한 직후 10분은 2초마다, 그 뒤엔 10초마다
+      let phoneAt = 0; try { phoneAt = +JSON.parse(fs.readFileSync(CFG, 'utf8')).phoneAt || 0; } catch (_) {}
+      await new Promise(r => setTimeout(r, Date.now() - phoneAt < 5 * 60000 ? 1500 : Date.now() - started < 10 * 60000 ? 2000 : 10000));
     }
     console.log('시간 끝 (새 말 없음) — 다시 wait 하세요');
   },
@@ -346,7 +366,7 @@ const C = {
     const dt = opt(a, 'date'); if (dt) t.date = new Date(dt.replace(' ', 'T') + ':00+09:00').toISOString();
     t.who = who || (await load()).me; console.log(JSON.stringify(await api('add', t)));
   },
-  async help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | fixed list|add|del | raw <id> | undup <지울id> <남길id> [--force] | nav [list | run 출근|퇴근 [back] | set 출근|퇴근 "단계; …"] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--nav 출근|퇴근 [--check 버스]] [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
+  async help() { console.log('명령: overview | search <단어..> [--limit N --days N] | recent [N] | month [YYYY-MM] | calendar | apps [일] | activity [N] | usage [일] | memory | remember <사실> | forget <단어> | msgs [N] | history <단어> | box [검색어] | keep --title .. [--url ..] [--file id] [--memo ..] [--tags ..] | unkeep <id> | weather [set 이름 위도 경도] | sub <서비스> [--status 사용중|해지예정|해지됨 --amount N --next 날짜 --end 날짜 --note ..] | holiday [날짜] | routine list|add|on|off|del | fixed list|add|del | raw <id> | undup <지울id> <남길id> [--force] | nav [list | run 출근|퇴근 [back] | set 출근|퇴근 "단계; …"] | status <지금 하는 일> | inbox | wait [분] | file <id> | say <메시지> [--nav 출근|퇴근 [--check 버스]] [--link URL] [--card "이름|링크|사진URL|가격" (여러 번)] [--cal-title .. --cal-start .. --cal-end .. --cal-location ..] [--need screenshot|download|photo --n N] [--share-text 글 --share-files id1,id2 --share-to 받는사람] [--grab-room 방이름 --then 할일] | phone run "단계; 단계…" [--shot] [--wait 초] | phone open|screen|tap|scroll|back|home|type|grab [--app 패키지 --n 번호 --text 글 --dir up|down --then 할일 --note 설명] | update <id> [--memo ..] [--category ..] [--learn] | add --amount N --merchant 이름 [--category ..] [--date ..] [--memo ..] [--who 이름] [--account 카드]'); }
 };
 const [cmd = 'help', ...rest] = [cmd0, ...args0];
 process.env.TZ ||= 'Asia/Seoul';

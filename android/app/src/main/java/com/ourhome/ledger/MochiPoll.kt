@@ -8,10 +8,12 @@ import org.json.JSONObject
 /**
  * 모찌가 먼저 보낸 것(아침 루틴 알림, 폰 조작 지시 등)을 바로 받기.
  * 전에는 주인이 말을 건 뒤 9분 동안만(ReplyWorker) 확인하고, 그 밖엔 15분마다(AlertWorker)라 늦었음.
- * 접근성 서비스가 살아 있는 동안: 화면 켜져 있으면 12초, 꺼져 있으면 2분마다 「마지막 말한 시각」만 가볍게 확인.
+ * 접근성 서비스가 살아 있는 동안: 화면 켜져 있으면 5초(모찌가 방금 말했으면 2초), 꺼져 있으면 2분마다 「마지막 말한 시각」만 가볍게 확인.
  */
 object MochiPoll {
     @Volatile private var th: Thread? = null
+    /** 이 시각까지는 빠르게 확인 (모찌가 말을 걸었거나 폰 조작 지시가 온 뒤) */
+    @Volatile var hotUntil = 0L
 
     fun start(ctx: Context) {
         if (th?.isAlive == true) return
@@ -26,10 +28,12 @@ object MochiPoll {
                     if (k.isNotEmpty() && prefs.url.isNotEmpty()) {
                         val l = Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", k).put("args", JSONArray().put("last"))).optLong("result")
                         if (seen == 0L) seen = l   // 처음엔 지금까지 것은 건너뜀 (이미 본 것)
-                        else if (l > seen) { check(app, prefs, k, seen); seen = l }
+                        else if (l > seen) { check(app, prefs, k, seen); seen = l; hotUntil = System.currentTimeMillis() + 5 * 60_000 }
                     }
                 } catch (_: Exception) {}
-                try { Thread.sleep(if (pm.isInteractive) 12_000 else 120_000) } catch (_: InterruptedException) { break }
+                // 화면 켜짐: 모찌가 방금 말했거나 폰을 다루는 중(5분)이면 2초, 아니면 5초. 꺼짐: 2분 (「last」는 가벼운 확인 한 번)
+                val hot = System.currentTimeMillis() < hotUntil || PhoneAgent.busy()
+                try { Thread.sleep(if (!pm.isInteractive) 120_000 else if (hot) 2_000 else 5_000) } catch (_: InterruptedException) { break }
             }
         }.apply { isDaemon = true; start() }
     }

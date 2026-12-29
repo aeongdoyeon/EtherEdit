@@ -104,9 +104,9 @@ object PhoneAgent {
             if (g != gen) return
             val cur = s.rootInActiveWindow?.packageName?.toString()
             val ok = cur != null && ((pkg != null && cur == pkg) || (pkg == null && before != null && cur != before) || (pkg == null && before == null))
-            if (ok || System.currentTimeMillis() - t0 > max) then() else ui.postDelayed({ poll() }, 150)
+            if (ok || System.currentTimeMillis() - t0 > max) then() else ui.postDelayed({ poll() }, 100)
         }
-        ui.postDelayed({ poll() }, 200)
+        ui.postDelayed({ poll() }, 100)
     }
 
     /**
@@ -161,10 +161,11 @@ object PhoneAgent {
 
     private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int, g: Int) {
         if (stopped() || g != gen) return
+        lastStep = System.currentTimeMillis()
         if (i >= steps.length()) {
             val lc = local
             if (lc != null) { ui.postDelayed({ if (!localDone(s, lc)) sendScreen(s, if (purpose.isNotEmpty()) "($purpose) " else "", shotFlag, false) }, 300); return }
-            ui.postDelayed({ sendScreen(s, if (purpose.isNotEmpty()) "($purpose) " else "", shotFlag, false) }, 400); return
+            ui.postDelayed({ sendScreen(s, if (purpose.isNotEmpty()) "($purpose) " else "", shotFlag, false) }, 250); return
         }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
@@ -173,7 +174,7 @@ object PhoneAgent {
             // 엉뚱한 화면(네이버지도 지하철 노선도 등)이 떴으면 뒤로 가고: 앱 열기 단계는 한 번 더, 누르기 단계는 그냥 다음으로
             if (strayFixed < 2 && stray(s)) {
                 strayFixed++; s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                ui.postDelayed({ exec(s, steps, if (op == "open") i else i + 1, shotFlag, 0, g) }, 900)
+                ui.postDelayed({ exec(s, steps, if (op == "open") i else i + 1, shotFlag, 0, g) }, 700)
             } else exec(s, steps, i + 1, shotFlag, 0, g)
         }, d) }
         val fail = { why: String -> ui.postDelayed({ sendScreen(s, "(${i + 1}단계 「${label(st)}」에서 멈춤: $why — 이 화면을 보고 이어서 정해 주세요) ", shotFlag, true) }, 300) }
@@ -196,7 +197,7 @@ object PhoneAgent {
                     }.start(); return
                 }
                 "find" -> { find(s, st.optString("text"), 0) { err -> if (g != gen) return@find
-                    if (err.isEmpty()) next(600)
+                    if (err.isEmpty()) next(350)
                     else if (dismissed < 3 && dismissPopup(s)) { dismissed++; ui.postDelayed({ exec(s, steps, i, shotFlag, 0, g) }, 600) }
                     else fail(err) }; return }
                 "open" -> {
@@ -205,11 +206,11 @@ object PhoneAgent {
                         val vi = if (app.startsWith("intent:")) Intent.parseUri(app, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, android.net.Uri.parse(app))
                         val before = s.rootInActiveWindow?.packageName?.toString()
                         try { s.startActivity(vi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { fail("바로가기를 못 열었어요: ${e.message}"); return }
-                        waitApp(s, null, before, 3500, g) { next(500) }; return
+                        waitApp(s, null, before, 3500, g) { next(250) }; return
                     }
                     val li = s.packageManager.getLaunchIntentForPackage(app)
                     if (li == null) { fail("앱을 못 찾았어요: ${st.optString("app")}"); return }
-                    s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitApp(s, app, null, 3000, g) { next(350) }; return
+                    s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitApp(s, app, null, 3000, g) { next(200) }; return
                 }
                 "tap" -> {
                     val r = tap(s, st)
@@ -223,21 +224,21 @@ object PhoneAgent {
                     if (r == NOT_FOUND && opt) { next(100); return }   // 「tap?」: 창이 안 떴으면 그냥 다음
                     if (r == NOT_FOUND && dismissed < 3 && dismissPopup(s)) { dismissed++; ui.postDelayed({ exec(s, steps, i, shotFlag, 0, g) }, 600); return }
                     if (r.isNotEmpty()) { fail(r); return }
-                    next(500); return
+                    next(300); return
                 }
                 "scroll" -> {
                     val list = biggestScrollable(s.rootInActiveWindow)
                     val act = if (st.optString("dir", "down") == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                     if (list == null || !list.performAction(act)) { fail("더 넘길 수 없어요"); return }
-                    next(400); return
+                    next(300); return
                 }
-                "back" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); next(450); return }
-                "home" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); next(450); return }
+                "back" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); next(300); return }
+                "home" -> { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME); next(300); return }
                 "type" -> {
                     val f = s.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findEditable(s.rootInActiveWindow)
                     if (f == null) { fail("글 넣을 칸이 없어요"); return }
                     f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, st.optString("text")) })
-                    next(700); return
+                    next(400); return
                 }
                 "screen" -> { next(0); return }
                 else -> { fail("모르는 동작: $op"); return }
@@ -511,4 +512,7 @@ object PhoneAgent {
         try { l.context.getSystemService(WindowManager::class.java).removeView(l) } catch (_: Exception) {}
     }
     fun stopped() = System.currentTimeMillis() - stoppedAt < 120_000
+    /** 지금 폰 조작 중인지 (최근 2분 안에 단계를 실행함) */
+    @Volatile var lastStep = 0L
+    fun busy() = System.currentTimeMillis() - lastStep < 120_000
 }
