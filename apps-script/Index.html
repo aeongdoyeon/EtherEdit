@@ -2633,6 +2633,8 @@ async function chatFetch() {
 }
 async function chatSend(text) {
   text = String(text || '').trim(); if (!text) return;
+  // 「하나은행 열어 줘」처럼 앱만 여는 말은 폰이 바로 엶 (서버, 비서를 거치지 않음)
+  try { var qo = window.LedgerApp && window.LedgerApp.quickOpen && window.LedgerApp.quickOpen(text); if (qo) { Chat.draft = ''; chatDraw(); toast(qo + ' 열었어요'); return; } } catch (e) {}
   Chat.draft = ''; (Chat.msgs = Chat.msgs || []).push({ at: Date.now(), t: text, r: 'u' }); chatDraw();
   try { await call('apiAssist', 'ask', text); track('비서', text.slice(0, 40)); if (window.LedgerApp.waitReply) window.LedgerApp.waitReply(VIEW_KEY); }
   catch (e) { toast('못 보냈어요: ' + e.message); }

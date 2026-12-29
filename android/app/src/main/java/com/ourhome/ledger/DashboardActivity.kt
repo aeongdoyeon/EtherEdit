@@ -247,6 +247,10 @@ class DashboardActivity : Activity() {
         fun calendarAdd(title: String, start: Double, end: Double, allDay: Boolean, location: String, note: String): String =
             Native.calendarAdd(this@DashboardActivity, title, start.toLong(), end.toLong(), allDay, location, note)
         /** 비서에게 말을 보낸 뒤: 앱을 나가도 답이 오면 알림 */
+        /** 「○○ 열어 줘」만 있는 말이면 폰이 바로 엶. 연 앱 이름, 아니면 빈 글 */
+        @JavascriptInterface
+        fun quickOpen(t: String): String = Apps.quick(this@DashboardActivity, t).orEmpty()
+
         @JavascriptInterface
         fun chatRead() = ChatNotify.read(this@DashboardActivity)
 

@@ -111,6 +111,7 @@ class QuickAskActivity : Activity() {
         send.setOnClickListener {
             val t = input.text.toString().trim()
             if (t.isEmpty() && shots.isEmpty() && uris.isEmpty() && grabbed.isEmpty()) return@setOnClickListener
+            if (shots.isEmpty() && uris.isEmpty() && grabbed.isEmpty() && Apps.quick(this, t) != null) { finish(); return@setOnClickListener }   // 앱만 여는 말은 바로
             send.isEnabled = false; send.text = "보내는 중"
             val k = prefs.viewKey; val ctx = applicationContext
             Thread {

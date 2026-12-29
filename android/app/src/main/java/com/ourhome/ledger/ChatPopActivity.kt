@@ -150,6 +150,7 @@ class ChatPopActivity : Activity() {
 
     private fun sendNow() {
         val t = input.text.toString().trim(); if (t.isEmpty()) return
+        if (Apps.quick(this, t) != null) { input.setText(""); sp().edit().putString("draft", "").apply(); finish(); return }   // 앱만 여는 말은 바로
         input.setText(""); sp().edit().putString("draft", "").apply()
         msgs.add(JSONObject().put("r", "u").put("t", t).put("at", System.currentTimeMillis()).put("pending", true)); render(); toBottom(force = true)
         Thread {

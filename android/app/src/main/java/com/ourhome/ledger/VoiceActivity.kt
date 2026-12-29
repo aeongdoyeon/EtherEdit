@@ -256,6 +256,8 @@ class VoiceActivity : Activity() {
 
     /** 내 말 보내기 — 답은 watch()가 받아서 읽어 줌. 기다리는 동안에도 계속 들어서 끼어들 수 있음 */
     private fun ask(t: String) {
+        // 「하나은행 열어 줘」처럼 앱만 여는 말은 서버를 거치지 않고 폰이 바로 엶
+        if (Apps.quick(this, t) != null) { closed = true; sr?.cancel(); finish(); return }
         awaiting = true; lastMove = System.currentTimeMillis(); reply.text = ""
         Pet.thinking()
         state(if (working) "전해 드렸어요, 하던 일에 반영할게요" else "생각 중, 더 말씀하셔도 돼요", false)

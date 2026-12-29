@@ -208,9 +208,17 @@ object PhoneAgent {
                         try { s.startActivity(vi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { fail("바로가기를 못 열었어요: ${e.message}"); return }
                         waitApp(s, null, before, 3500, g) { next(250) }; return
                     }
-                    val li = s.packageManager.getLaunchIntentForPackage(app)
-                    if (li == null) { fail("앱을 못 찾았어요: ${st.optString("app")}"); return }
-                    s.startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitApp(s, app, null, 3000, g) { next(200) }; return
+                    // 패키지 이름이 아니면(「하나은행」) 깔린 앱 이름에서 찾음
+                    var pkg = app
+                    var li = s.packageManager.getLaunchIntentForPackage(app)
+                    if (li == null) {
+                        val hits = Apps.find(s, app)
+                        if (hits.size > 1) { fail("「$app」에 맞는 앱이 여러 개예요: ${hits.take(6).joinToString(", ") { it.label }}. 정확한 이름으로 open 하세요"); return }
+                        hits.firstOrNull()?.let { pkg = it.pkg; li = s.packageManager.getLaunchIntentForPackage(pkg) }
+                    }
+                    val go = li
+                    if (go == null) { fail("앱을 못 찾았어요: $app${Apps.near(s, app)}. 패키지 이름을 짐작하지 말고 앱 이름으로 open 하세요"); return }
+                    s.startActivity(go.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitApp(s, pkg, null, 3000, g) { next(200) }; return
                 }
                 "tap" -> {
                     val r = tap(s, st)
