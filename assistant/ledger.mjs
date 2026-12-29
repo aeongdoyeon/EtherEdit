@@ -81,6 +81,11 @@ const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map
         if (v === 'open') return { op: 'open', app: rest };
         if (v === 'tap?') return { op: 'tap', text: rest, opt: true };   // 있으면 누르고, 없으면 그냥 넘어감 (확인 창 등)
         if (v === 'tap') { const m = rest.match(/^(\d+)\s*,\s*(\d+)$/); if (m) return { op: 'tap', x: +m[1], y: +m[2] }; const k = rest.match(/^#(\d+)$/); return k ? { op: 'tap', n: +k[1] } : { op: 'tap', text: rest }; }
+        const spot = t => { const n = t.match(/^#(\d+)$/), c = t.match(/^(\d+)\s*,\s*(\d+)$/); return n ? { n: +n[1] } : c ? { x: +c[1], y: +c[2] } : { text: t }; };
+        if (v === 'hold') return { op: 'hold', ...spot(rest) };   // 꾹 누르기
+        if (v === 'swipe') return { op: 'swipe', dir: rest };   // left|right|up|down
+        if (v === 'drag') { const l = rest.split('>').map(z => z.trim()).filter(Boolean); if (l.length < 2) throw new Error('drag A > B');   // 들렀다 가기: drag A > 990,500@1.5 > 500,400
+          return { op: 'drag', pts: l.map(z => { const m = z.match(/^(.*\S)@(\d+(?:\.\d+)?)$/); return { ...spot(m ? m[1] : z), ...(m ? { hold: Math.round(+m[2] * 1000) } : {}) }; }) }; }
         if (v === 'find' || v === 'type') return { op: v, text: rest };
         if (v === 'scroll') return { op: 'scroll', dir: rest || 'down' };
         if (v === 'grab') return { op: 'grab', then: rest || '정리해 주세요' };

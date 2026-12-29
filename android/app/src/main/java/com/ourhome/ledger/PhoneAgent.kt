@@ -174,7 +174,7 @@ object PhoneAgent {
 
     private fun label(st: JSONObject): String = st.optString("note").ifEmpty {
         when (st.optString("op")) { "open" -> "앱 여는 중"; "tap" -> "「${st.optString("text")}」 누르는 중".replace("「」 ", ""); "find" -> "「${st.optString("text")}」 찾는 중"
-            "waitfor" -> "「${st.optString("text")}」 기다리는 중"; "note" -> "화면 적어 두는 중"; "scroll" -> "넘기는 중"; "back" -> "뒤로"; "type" -> "입력하는 중"; "grab" -> "대화 가져오는 중"; else -> "화면 보는 중" } }
+            "waitfor" -> "「${st.optString("text")}」 기다리는 중"; "note" -> "화면 적어 두는 중"; "hold" -> "「${st.optString("text")}」 꾹 누르는 중".replace("「」 ", ""); "swipe" -> "화면 미는 중"; "drag" -> "끌어 옮기는 중"; "scroll" -> "넘기는 중"; "back" -> "뒤로"; "type" -> "입력하는 중"; "grab" -> "대화 가져오는 중"; else -> "화면 보는 중" } }
 
     private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int, g: Int) {
         if (stopped() || g != gen) return
@@ -186,7 +186,7 @@ object PhoneAgent {
         }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
-        if (retry == 0 && op != "type" && movedKey != "$g:$i") Live.act(s, when (op) { "open" -> "📱"; "tap", "find" -> "👆"; "scroll" -> "📜"; "back", "backif", "home" -> "↩️"; "wait", "waitfor" -> "⏳"; "note", "screen" -> "👀"; else -> "✨" }, label(st).removeSuffix(" 중"))
+        if (retry == 0 && op != "type" && movedKey != "$g:$i") Live.act(s, when (op) { "open" -> "📱"; "tap", "find", "hold" -> "👆"; "drag" -> "✊"; "swipe" -> "👋"; "scroll" -> "📜"; "back", "backif", "home" -> "↩️"; "wait", "waitfor" -> "⏳"; "note", "screen" -> "👀"; else -> "✨" }, label(st).removeSuffix(" 중"))
         // 누르기 전에 마우스가 그 자리로 먼저 움직임
         if (op == "tap" && movedKey != "$g:$i") { val r = locate(s, st); if (r != null) { movedKey = "$g:$i"
             Live.move(s, r, st.optString("text").split('|')[0].take(16).ifEmpty { "여기" }) { exec(s, steps, i, shotFlag, retry, g) }; return } }
@@ -280,6 +280,31 @@ object PhoneAgent {
                         if (print(s) == was && was == before) poke(s, b)
                         next(250) }, 650); return }
                     next(300); return
+                }
+                // 꾹 누르기, 화면 밀기, 끌어다 놓기 (도연님 허락 2026-12-30). 금지 버튼 잠금은 누르기와 똑같이 지킴
+                "hold" -> {
+                    val r = locate(s, st); if (r == null) { if (retry < 6) ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, 300) else fail(NOT_FOUND); return }
+                    banned(s, r)?.let { fail(it); return }
+                    Live.move(s, r, "꾹 누르기") { if (g != gen || stopped()) return@move
+                        var n = if (st.has("x")) null else s.rootInActiveWindow?.let { at(it, r) }; var d = 0
+                        while (n != null && !n.isLongClickable && d < 5) { n = n.parent; d++ }
+                        if (n?.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) == true) next(550) else gesture(s, listOf(r.exactCenterX() to r.exactCenterY()), 750) { ok -> if (ok) next(450) else fail("꾹 못 눌렀어요") } }
+                    return
+                }
+                "swipe" -> {
+                    val dm = s.resources.displayMetrics; val w = dm.widthPixels.toFloat(); val h = dm.heightPixels.toFloat()
+                    val p = when (st.optString("dir")) { "left" -> listOf(w * .88f to h * .5f, w * .12f to h * .5f); "right" -> listOf(w * .12f to h * .5f, w * .88f to h * .5f)
+                        "down" -> listOf(w * .5f to h * .3f, w * .5f to h * .78f); else -> listOf(w * .5f to h * .78f, w * .5f to h * .3f) }
+                    Live.path(s, p[0].first, p[0].second, p[1].first, p[1].second, "밀기", 280)
+                    gesture(s, p, 260) { ok -> if (ok) next(500) else fail("못 밀었어요") }; return
+                }
+                "drag" -> {
+                    val pts = st.optJSONArray("pts") ?: JSONArray(); val a = if (pts.length() > 1) locate(s, pts.getJSONObject(0)) else null
+                    if (a == null) { if (retry < 6) ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, 300) else fail("끌 것을 못 찾았어요"); return }
+                    val b = locate(s, pts.getJSONObject(1)); if (b == null) { if (retry < 6) ui.postDelayed({ exec(s, steps, i, shotFlag, retry + 1, g) }, 300) else fail("놓을 곳을 못 찾았어요"); return }
+                    (banned(s, a) ?: trash(s, b))?.let { fail(it); return }
+                    Live.move(s, a, "잡기") { if (g == gen && !stopped()) drag(s, a, b, (1 until pts.length()).map { pts.getJSONObject(it) }) { why -> if (why.isEmpty()) next(700) else fail(why) } }
+                    return
                 }
                 "scroll" -> {
                     val list = biggestScrollable(s.rootInActiveWindow); Live.swipe(s, st.optString("dir", "down") == "up")
@@ -424,6 +449,42 @@ object PhoneAgent {
     private val SEND = Regex("^(\\d+\\s*)?(보내기|전송|send)$|^(\\d+\\s*)보내기$", RegexOption.IGNORE_CASE)
 
     /** 번호(지난 화면의 n번) 또는 글자로 누르기 */
+    private val TRASH = Regex("삭제|제거|휴지통|설치 ?해제|uninstall|remove|delete|trash", RegexOption.IGNORE_CASE)
+    /** 이 자리가 금지 버튼이면 그 까닭 */
+    private fun banned(s: ActivityLogService, r: Rect): String? { val root = s.rootInActiveWindow ?: return null
+        return labelsAt(root, r.centerX(), r.centerY()).firstOrNull { BLOCK_ALWAYS.matches(it) || SEND.matches(it) }?.let { "「$it」은 주인이 직접 눌러야 해서 안 눌렀어요" } }
+    /** 휴지통, 「삭제」 자리에는 놓지 않음 */
+    private fun trash(s: ActivityLogService, r: Rect): String? { val root = s.rootInActiveWindow ?: return null
+        return labelsAt(root, r.centerX(), r.centerY()).firstOrNull { it.length <= 20 && TRASH.containsMatchIn(it) }?.let { "「$it」 자리에는 끌어다 놓지 않아요 (주인이 직접)" } }
+    private fun line(p: List<Pair<Float, Float>>) = Path().apply { moveTo(p[0].first, p[0].second); p.drop(1).forEach { lineTo(it.first, it.second) } }
+    private fun cb(done: (Boolean) -> Unit) = object : AccessibilityService.GestureResultCallback() { override fun onCompleted(d: GestureDescription?) { done(true) }; override fun onCancelled(d: GestureDescription?) { done(false) } }
+    private fun gesture(s: ActivityLogService, p: List<Pair<Float, Float>>, ms: Long, done: (Boolean) -> Unit) {
+        if (!s.dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(line(p), 0, ms)).build(), cb(done), ui)) done(false) }
+    /**
+     * 꾹 잡고 → 들르는 곳마다 옮겨서 머물고 → 마지막에 놓기. 어느 방향이든 됨.
+     * 첫 자리는 잡기 전에 찾아 둠 (꾹 누르면 뜨는 메뉴가 가려서). 가장자리에 머물면 옆 페이지로 넘어가므로, 그다음 자리는 그때 화면에서 새로 찾음.
+     * 휴지통, 「삭제」는 잡은 뒤에야 생기기도 해서 잡기 전과 놓기 바로 전에 확인하고, 그 자리면 처음 자리로 돌아가 내려놓음 (좌표로 끌 때도 같음)
+     */
+    private fun drag(s: ActivityLogService, a: Rect, first: Rect, to: List<JSONObject>, done: (String) -> Unit) {
+        val x0 = a.exactCenterX(); val y0 = a.exactCenterY(); var x = x0; var y = y0
+        var cur = GestureDescription.StrokeDescription(line(listOf(x to y)), 0, 750, true)
+        fun step(st: GestureDescription.StrokeDescription, then: (Boolean) -> Unit) { cur = st; if (!s.dispatchGesture(GestureDescription.Builder().addStroke(st).build(), cb(then), ui)) then(false) }
+        fun home(why: String) { val p = if (x == x0 && y == y0) listOf(x to y) else listOf(x to y, x0 to y0); step(cur.continueStroke(line(p), 0, 260, false)) { done(why) } }
+        fun leg(k: Int) {
+            if (stopped()) { home("멈췄어요"); return }
+            val r = if (k == 0) first else locate(s, to[k]); if (r == null) { home("놓을 곳을 못 찾아서 제자리에 뒀어요"); return }
+            val nx = r.exactCenterX(); val ny = r.exactCenterY(); val last = k == to.size - 1; val stay = to[k].optLong("hold", if (last) 700 else 900).coerceIn(100, 5000)
+            Live.path(s, x, y, nx, ny, "끌기", 620)
+            step(cur.continueStroke(line(listOf(x to y, nx to ny)), 0, 620, true)) { ok -> x = nx; y = ny
+                if (!ok) { done("끌다가 놓쳤어요"); return@step }
+                step(cur.continueStroke(line(listOf(x to y)), 0, stay, true)) { ok2 ->
+                    if (!ok2) { done("끌다가 놓쳤어요"); return@step }
+                    if (!last) { leg(k + 1); return@step }
+                    val bad = trash(s, r); if (bad != null || stopped()) { home(bad ?: "멈췄어요"); return@step }
+                    step(cur.continueStroke(line(listOf(x to y)), 0, 40, false)) { ok3 -> done(if (ok3) "" else "놓지 못했어요") } } }
+        }
+        step(cur) { ok -> if (ok) leg(0) else done("꾹 잡지 못했어요") }
+    }
     /** 마우스가 이미 그 자리에 간 단계 (세대:번호) */
     private var movedKey = ""
     private fun locate(s: ActivityLogService, a: JSONObject): Rect? {

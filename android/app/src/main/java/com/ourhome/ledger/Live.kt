@@ -72,6 +72,7 @@ object Live {
         if (!on(s)) { then(); return }
         show(s); stage?.go(r.exactCenterX(), r.exactCenterY(), label, then) ?: then()
     }
+    fun path(s: ActivityLogService, x1: Float, y1: Float, x2: Float, y2: Float, l: String, ms: Long) { if (on(s)) { show(s); stage?.path(x1, y1, x2, y2, l, ms) } }
     fun swipe(s: ActivityLogService, up: Boolean) { if (on(s)) { show(s); stage?.swipe(up) } }
     fun type(s: ActivityLogService, t: String, secret: Boolean, then: () -> Unit) {
         if (!on(s)) { then(); return }
@@ -176,6 +177,8 @@ object Live {
             anim(260, { t -> val u = 1 - t; x0 = u * u * sx + 2 * u * t * mx + t * t * x; y0 = u * u * sy + 2 * u * t * my + t * t * y; trail.addLast(x0 to y0); while (trail.size > 14) trail.removeFirst() }) {
                 then(); trail.clear(); anim(360, { t -> ripple = t }) { ripple = -1f; invalidate(); fade() } }
         }
+        fun path(x1: Float, y1: Float, x2: Float, y2: Float, l: String, ms: Long) { label = l; board = false; trail.clear()
+            anim(ms, { t -> x0 = x1 + (x2 - x1) * t; y0 = y1 + (y2 - y1) * t; trail.addLast(x0 to y0); while (trail.size > 18) trail.removeFirst() }) { trail.clear(); fade() } }
         fun swipe(up: Boolean) { val h = height * 0.22f; val sy = height * 0.55f; val x = width * 0.72f; label = if (up) "위로 넘기기" else "아래로 넘기기"; board = false
             anim(320, { t -> x0 = x; y0 = if (up) sy - h + 2 * h * t else sy + h - 2 * h * t; trail.addLast(x0 to y0); while (trail.size > 14) trail.removeFirst() }) { trail.clear(); fade() } }
         fun type(t: String, then: () -> Unit) {

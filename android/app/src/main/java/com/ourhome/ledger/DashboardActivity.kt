@@ -49,7 +49,7 @@ class DashboardActivity : Activity() {
         // 안드로이드 15: 화면이 상태바·하단 제스처 줄 밑으로 들어가지 않게 그만큼 띄움
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val bg = if (dark) Color.parseColor("#111111") else Color.parseColor("#f5f4f0")
-        val root = FrameLayout(this)
+        val root = FrameLayout(this); rootView = root
         root.setBackgroundColor(bg)
         web.setBackgroundColor(bg)
         root.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -206,6 +206,8 @@ class DashboardActivity : Activity() {
         web.evaluateJavascript("window.__rpc(" + JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(json) + ")", null)
     }
 
+    private var rootView: FrameLayout? = null
+
     inner class Bridge {
         @JavascriptInterface
         fun rpc(id: String, fn: String, k: String, args: String) {
@@ -300,6 +302,23 @@ class DashboardActivity : Activity() {
             runOnUiThread { getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("모찌", c).apply {
                 description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } }) }
             return c
+        }
+
+        /** 맨 위 상태 줄과 맨 아래 줄 색을 화면에 맞춤 */
+        @JavascriptInterface
+        fun barColor(top: String, bottom: String) = runOnUiThread {
+            try {
+                val t = Color.parseColor(top); val b = Color.parseColor(bottom); val v = rootView ?: return@runOnUiThread
+                v.background = object : android.graphics.drawable.Drawable() {
+                    private val p = android.graphics.Paint()
+                    override fun draw(c: android.graphics.Canvas) { val r = bounds; p.color = b; c.drawRect(r, p); p.color = t; c.drawRect(0f, 0f, r.width().toFloat(), v.paddingTop.toFloat() + 1, p) }
+                    override fun setAlpha(a: Int) {}; override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+                    @Deprecated("") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+                }
+                if (Build.VERSION.SDK_INT >= 30) { val L = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS; val N = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    val light = { x: Int -> Color.luminance(x) > 0.45f }
+                    window.insetsController?.setSystemBarsAppearance((if (light(t)) L else 0) or (if (light(b)) N else 0), L or N) }
+            } catch (_: Exception) {}
         }
 
         /** 카톡으로 보내기: 글 */

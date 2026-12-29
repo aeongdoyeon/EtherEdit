@@ -58,6 +58,10 @@ assert.strictEqual(parseMessage('[Web발신] 인증번호 [123456]을 입력해�
 assert.strictEqual(parseMessage('(광고) 이번 주 특가 9,900원! 무료수신거부 080', { now }), null); pass++;
 assert.strictEqual(parseMessage('[카카오톡] 삼성카드\n[삼성카드]김*연님 12월 결제금액 974,909원 12/14출금완료 \nhttp://q.samsungcard.com/25Oopha', { now }), null); pass++;
 
+// 계좌 확인용 1원은 거래가 아님
+assert.strictEqual(parseMessage('[애큐온저축은행]12월04일00:24\n0021***345**03\n토스1234\n입금1\n잔액41,614,070', { now }), null); pass++;
+assert.strictEqual(parseMessage('[Web발신]\n하나,12/04 10:20\n123******45607\n입금1원\n본인확인', { now }), null); pass++;
+
 // 메일
 const em = parseEmail('[신한카드] 승인 안내', '이용가맹점: 이마트 성수점\n승인금액: 87,650원\n승인일시: 2026.12.01 18:30', '신한카드', { now });
 assert.strictEqual(em.amount, 87650); assert.strictEqual(em.merchant, '이마트 성수점');
@@ -93,6 +97,6 @@ assert.strictEqual(sn.dueDate.getMonth(), 11); assert.strictEqual(sn.dueDate.get
   assert(kb && kb.kind === '카드대금' && kb.amount === 27890 && kb.name === 'KB국민카드' && kb.dueDate.getDate() === 22); pass++; }
 { const kp = parseNotice('[카카오톡] 카카오페이\n청구서가 도착했어요.\n\n- 청구서명 : 2027년 01월 이용대금명세서\n- 결제금액 : 282,664원\n- 결제일 : 2027.01.04', now);
   assert(kp && kp.amount === 282664 && kp.name === '카카오페이' && kp.dueDate.getFullYear() === 2027 && kp.dueDate.getDate() === 4); pass++; }
-const total = cases.length + 16;
+const total = cases.length + 18;
 console.log(`${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);

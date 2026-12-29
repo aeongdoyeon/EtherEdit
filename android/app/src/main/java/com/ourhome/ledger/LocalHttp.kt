@@ -41,7 +41,7 @@ class LocalHttp(private val port: Int, private val token: String, private val ha
 /** 「open 하나은행; tap? 닫기; wait 500」 → 단계 목록 (assistant/ledger.mjs parsePlan과 같은 말) */
 object Plan {
     class Step(val op: String, val arg: String)
-    private val OPS = setOf("open", "tap", "tap?", "find", "type", "scroll", "back", "back?", "home", "wait", "waitfor", "waitfor?", "if", "note", "screen")
+    private val OPS = setOf("open", "tap", "tap?", "find", "type", "hold", "swipe", "drag", "scroll", "back", "back?", "home", "wait", "waitfor", "waitfor?", "if", "note", "screen")
     /** 모르는 동작이 있으면 그 이름을 던짐. 보내기, 가져오기, 공유는 여기서 안 됨 */
     fun parse(t: String): List<Step> = t.split(';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.map {
         val v = it.substringBefore(' '); if (v !in OPS) throw IllegalArgumentException(v); val r = it.substringAfter(' ', "").trim()

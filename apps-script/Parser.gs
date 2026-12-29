@@ -249,6 +249,7 @@ function parseMessage(text, opts) {
   if (known) {
     var dtk = extractDateTime_(t, opts.now);
     var amountK = known.amount;
+    if (amountK === 1 && known.bank && !known.fx) return null;   // 계좌 확인용 1원
     var memo = '';
     if (known.fx) {
       var rate = (opts.fx && opts.fx[known.fx.cur]) || FX_DEFAULT[known.fx.cur] || 1;
@@ -266,7 +267,7 @@ function parseMessage(text, opts) {
   }
 
   var amt = extractAmount_(t);
-  if (!amt) return null;
+  if (!amt || (amt.amount === 1 && /입금|출금|송금|이체/.test(t))) return null;   // 계좌 확인용 1원
 
   var type;
   if (CANCEL_WORDS.test(t)) type = '취소';
