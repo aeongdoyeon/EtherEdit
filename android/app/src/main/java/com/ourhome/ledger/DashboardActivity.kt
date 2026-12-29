@@ -284,6 +284,19 @@ class DashboardActivity : Activity() {
                 try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (_: Exception) {}
         }
 
+        /** 폰 안에서 도는 Claude(Termux) 연결: 켜면 붙여 넣을 한 줄을 복사해 줌 */
+        @JavascriptInterface
+        fun localState(): Boolean = LocalServer.on(this@DashboardActivity)
+
+        @JavascriptInterface
+        fun localSet(on: Boolean): String {
+            if (!on) { LocalServer.disable(this@DashboardActivity); return "" }
+            val c = LocalServer.enable(this@DashboardActivity)
+            runOnUiThread { getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("모찌", c).apply {
+                description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } }) }
+            return c
+        }
+
         /** 카톡으로 보내기: 글 */
         @JavascriptInterface
         fun shareText(t: String) = Share.text(this@DashboardActivity, t)

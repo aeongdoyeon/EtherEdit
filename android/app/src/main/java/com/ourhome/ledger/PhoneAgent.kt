@@ -58,6 +58,7 @@ object PhoneAgent {
             if (actId in done) return "done"
             sp.edit().putStringSet("done", (done + actId).toList().takeLast(200).toSet()).apply()
         }
+        finishLocal("다른 곳에서 새 폰 조작 지시가 와서 멈췄어요")
         val s = ActivityLogService.live() ?: run { report(ctx, "[폰 화면] 폰 조작을 못 했어요: 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 주인에게 켜 달라고 하세요."); return "noperm" }
         if (System.currentTimeMillis() - stoppedAt < 120_000) { report(ctx, "[폰 화면] 주인이 「멈추기」를 눌러서 폰 조작을 멈췄어요. 다시 할지 주인에게 물어보세요."); return "stopped" }
         // 화면이 꺼져 있거나 잠겨 있으면 폰을 못 다룸 → 주인이 잠금을 풀면 바로 이어서 (30분 안)
@@ -70,6 +71,22 @@ object PhoneAgent {
         val g = ++gen
         ui.post { if (g == gen) run(s, a) }
         return "ok"
+    }
+
+    /** 폰 안의 Claude가 시킨 조작이면 결과를 서버 대신 여기로 돌려줌 */
+    @Volatile private var reply: ((String) -> Unit)? = null
+    private fun finishLocal(t: String) { val r = synchronized(this) { reply.also { reply = null } }; r?.invoke(t) }
+
+    /** 폰 안 통로(LocalServer)에서 온 조작. 보내기는 언제나 막힘(allowSend=false) */
+    fun runLocal(s: ActivityLogService, steps: JSONArray, done: (String) -> Unit) {
+        if (stopped()) { done("도연님이 「멈추기」를 누르셨어요. 2분 동안은 폰을 못 다뤄요. 다시 할지 여쭤보세요."); return }
+        val pm = s.getSystemService(android.os.PowerManager::class.java); val km = s.getSystemService(android.app.KeyguardManager::class.java)
+        if (!pm.isInteractive || km.isKeyguardLocked) { done("폰 화면이 꺼져 있거나 잠겨 있어요."); return }
+        ui.post { finishLocal("새 지시가 와서 멈췄어요"); reply = done; gen++; run(s, JSONObject().put("op", "run").put("steps", steps)) }
+    }
+    fun shotLocal(s: ActivityLogService, done: (java.io.File?) -> Unit) {
+        if (android.os.Build.VERSION.SDK_INT < 30) { done(null); return }
+        ui.post { hidePill(); ui.postDelayed({ shot(s, done) }, 250) }
     }
 
     private var unlockRx: android.content.BroadcastReceiver? = null
@@ -310,6 +327,8 @@ object PhoneAgent {
         if (stopped()) return
         val txt = screen(s)
         val head = "[폰 화면] $head0"
+        if (reply != null) { showPill(s, "모찌가 화면을 보고 다음을 정하는 중"); finishLocal(head + txt + if (last.size < 8) "\n(글이 적게 잡혀요. 필요하면 phone shot)" else "")
+            ui.removeCallbacks(autoHide); ui.postDelayed(autoHide, 45_000); return }
         // 글로 잡히는 게 적으면(카톡 목록처럼) 화면 사진도 같이 보냄 → 비서가 사진을 보고 좌표로 누름
         if (android.os.Build.VERSION.SDK_INT >= 30 && (shotFlag || (auto && last.size < 15))) {
             hidePill()
@@ -488,6 +507,7 @@ object PhoneAgent {
     }
 
     private fun report(ctx: Context, text: String) {
+        if (reply != null) { finishLocal(text); return }
         val p = Prefs(ctx); val k = p.viewKey; if (k.isEmpty()) return
         try {
             Sender.post(p.url, JSONObject().put("rpc", "apiAssist").put("h", p.key).put("k", k).put("args", JSONArray().put("ask").put(text.take(6000))))

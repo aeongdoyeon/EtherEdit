@@ -1,0 +1,62 @@
+package com.ourhome.ledger
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * 폰 안의 Claude(Termux)가 폰을 바로 다루는 통로. 구글 서버를 안 거쳐서 빠름.
+ * 주인이 설정에서 켤 때만 열리고(기본 꺼짐), 폰 안에서만 접속됨. 보내기, 결제, 송금, 삭제 같은 버튼은 PhoneAgent가 그대로 막음.
+ */
+object LocalServer {
+    private const val PORT = 8377
+    private var http: LocalHttp? = null
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("local", Context.MODE_PRIVATE)
+    fun on(ctx: Context) = sp(ctx).getBoolean("on", false)
+
+    @Synchronized fun start(ctx: Context) {
+        if (!on(ctx) || http != null) return
+        val app = ctx.applicationContext
+        http = try { LocalHttp(PORT, sp(app).getString("token", "")!!) { p, b -> answer(app, p, b) }.also { it.start() } } catch (_: Exception) { null }
+    }
+    @Synchronized fun stop() { http?.stop(); http = null }
+
+    /** 켜고, Termux에 붙여 넣을 한 줄을 돌려줌. 켤 때마다 열쇠를 새로 만듦 */
+    fun enable(ctx: Context): String {
+        val t = ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        sp(ctx).edit().putString("token", t).putBoolean("on", true).commit(); stop(); start(ctx)
+        return "curl -fsS http://127.0.0.1:$PORT/setup/$t -o m.sh && bash m.sh"
+    }
+    fun disable(ctx: Context) { sp(ctx).edit().putBoolean("on", false).remove("token").commit(); stop() }
+
+    private fun answer(ctx: Context, path: String, body: String): LocalHttp.Reply {
+        if (path == "/setup") return LocalHttp.Reply(ctx.assets.open("mochi-setup.sh").bufferedReader().readText().replace("@TOKEN@", sp(ctx).getString("token", "")!!).replace("@PORT@", "$PORT"))
+        if (path == "/apps") return LocalHttp.Reply(Apps.all(ctx).map { it.label }.sorted().joinToString("\n"))
+        val s = ActivityLogService.live() ?: return LocalHttp.Reply("가계부 앱의 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 켜야 폰을 다룰 수 있어요.", 503)
+        if (path == "/shot") {
+            val l = CountDownLatch(1); var f: java.io.File? = null
+            PhoneAgent.shotLocal(s) { f = it; l.countDown() }; l.await(8, TimeUnit.SECONDS)
+            return f?.let { LocalHttp.Reply(200, "image/jpeg", it.readBytes()) } ?: LocalHttp.Reply("화면 사진을 못 찍었어요 (은행 앱처럼 캡처를 막은 화면일 수 있어요)", 500)
+        }
+        if (path != "/run") return LocalHttp.Reply("없는 주소", 404)
+        val steps = JSONArray()
+        try { Plan.parse(body).forEach { p -> steps.put(step(p)) } } catch (e: IllegalArgumentException) { return LocalHttp.Reply("모르는 동작: ${e.message} (open, tap, tap?, find, type, scroll, back, home, wait, screen)", 400) }
+        val l = CountDownLatch(1); var out = ""; val t0 = System.currentTimeMillis()
+        PhoneAgent.runLocal(s, steps) { out = it; l.countDown() }
+        return if (l.await(60, TimeUnit.SECONDS)) LocalHttp.Reply(out + "\n(${"%.1f".format((System.currentTimeMillis() - t0) / 1000.0)}초)") else LocalHttp.Reply("60초 안에 안 끝났어요. phone screen 으로 지금 화면을 보세요", 504)
+    }
+
+    private fun step(p: Plan.Step): JSONObject { val o = JSONObject().put("op", p.op.removeSuffix("?"))
+        when (p.op) {
+            "open" -> o.put("app", p.arg)
+            "tap", "tap?" -> { if (p.op == "tap?") o.put("opt", true)
+                val n = Regex("^#(\\d+)$").find(p.arg); val xy = Regex("^(\\d+)\\s*,\\s*(\\d+)$").find(p.arg)
+                if (n != null) o.put("n", n.groupValues[1].toInt()) else if (xy != null) o.put("x", xy.groupValues[1].toInt()).put("y", xy.groupValues[2].toInt()) else o.put("text", p.arg) }
+            "find", "type" -> o.put("text", p.arg)
+            "scroll" -> o.put("dir", p.arg.ifEmpty { "down" })
+            "wait" -> o.put("ms", (p.arg.toLongOrNull() ?: 1000).coerceIn(0, 15_000))
+        }
+        return o }
+}

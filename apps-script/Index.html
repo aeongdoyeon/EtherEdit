@@ -2212,7 +2212,7 @@ function permsHtml() {
 function openPerms() { openSheet('<div id="permBox">' + permsHtml() + '</div>'); }
 window.__perms = function () { var b = $('permBox'); if (b) b.innerHTML = permsHtml(); };
 function openSettings() {
-  openSheet('<h3>설정</h3>' + (window.LedgerApp && window.LedgerApp.appUpdate ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.appUpdate()">앱 업데이트 확인</button>' : '') + (S.data.execUrl ? '<button class="btn" style="width:100%;margin-top:10px" id="exportCsv">엑셀로 받기 (CSV)</button>' : '') + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.perms ? permEntry() : window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자, 알림 수집 설정</button>' : '') +
+  openSheet('<h3>설정</h3>' + (window.LedgerApp && window.LedgerApp.appUpdate ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.appUpdate()">앱 업데이트 확인</button>' : '') + (S.data.execUrl ? '<button class="btn" style="width:100%;margin-top:10px" id="exportCsv">엑셀로 받기 (CSV)</button>' : '') + (window.LedgerApp && window.LedgerApp.localSet ? '<button class="btn" style="width:100%;margin-top:10px" id="localTog">' + (LedgerApp.localState() ? '폰 안에서 모찌 돌리기 끄기' : '폰 안에서 모찌 돌리기 켜기') + '</button>' : '') + (!window.LedgerApp && S.data.iosLink ? '<a class="btn" style="display:block;text-align:center;margin-top:10px" href="' + esc(S.data.iosLink) + '" target="_blank">아이폰 앱으로 설치 (Safari에서 열기)</a>' : '') + (window.LedgerApp && window.LedgerApp.perms ? permEntry() : window.LedgerApp && window.LedgerApp.openSettings ? '<button class="btn" style="width:100%;margin-top:10px" onclick="LedgerApp.openSettings()">폰 문자, 알림 수집 설정</button>' : '') +
     (canChat() ? '<button class="btn" style="width:100%;margin-top:10px" id="copyTok">비서(Claude) 연결 토큰 복사</button>' : '') +
     '<div class="field"><label>우리 가족 이름 (쉼표로 구분) — 이 이름으로 보낸, 받은 돈은 「통장끼리 이동」으로 처리</label><input id="sNames" value="' + esc((S.data.ownNames || []).join(', ')) + '" placeholder="예: 김도연, 홍길동"></div>' +
     '<div class="grid2"><div class="field"><label>나 이름</label><input id="sMe" value="' + esc(S.data.me) + '"></div><div class="field"><label>배우자 이름</label><input id="sPartner" value="' + esc(S.data.partner) + '"></div></div>' +
@@ -2243,6 +2243,11 @@ document.addEventListener('click', async function (e) {
     if (gv === null) return;
     try { localStorage.setItem('ledger.gross', String(Number(String(gv).replace(/[^\d]/g, '')) || '')); } catch (x) {}
     render(); return;
+  }
+  if (e.target.closest('#localTog')) {   // 폰 안의 Claude(Termux)가 폰을 바로 다루는 통로
+    if (LedgerApp.localState()) { LedgerApp.localSet(false); closeSheet(); toast('껐어요'); }
+    else { LedgerApp.localSet(true); openSheet('<h3>폰 안에서 모찌 돌리기</h3><p>설치 한 줄을 복사했어요. Termux를 열어 붙여 넣고 엔터를 누르세요. 끝나면 mochi 라고 치면 돼요.</p><div class="note">복사한 줄에는 이 폰을 다루는 열쇠가 들어 있어요. 다른 사람에게 보내지 마세요. 보내기, 결제, 송금, 삭제 버튼은 이 방법으로도 안 눌러요.</div>'); }
+    return;
   }
   if (e.target.closest('#exportCsv')) {
     var eu = S.data.execUrl + '?export=csv&k=' + encodeURIComponent(VIEW_KEY);
