@@ -75,6 +75,9 @@ const CHECK = {   // 알림에 붙는 「확인」 버튼: 폰이 단계를 하�
 };
 const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
         const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
+        if (v === 'waitfor' || v === 'waitfor?') { const m = rest.match(/^(.*\S)\s+(\d{1,2})$/); return { op: 'waitfor', text: m ? m[1] : rest, ...(m ? { ms: Math.min(+m[2], 30) * 1000 } : {}), ...(v === 'waitfor?' ? { opt: true } : {}) }; }   // 글이 보이면 바로 다음 (기본 8초)
+        if (v === 'back?') return { op: 'backif', text: rest };   // 이 글이 보이면 뒤로
+        if (v === 'if') { const c = rest.indexOf(':'); if (c < 0) throw new Error('if 글: 단계'); return { op: 'if', text: rest.slice(0, c).trim(), step: parsePlan(rest.slice(c + 1))[0] }; }
         if (v === 'open') return { op: 'open', app: rest };
         if (v === 'tap?') return { op: 'tap', text: rest, opt: true };   // 있으면 누르고, 없으면 그냥 넘어감 (확인 창 등)
         if (v === 'tap') { const m = rest.match(/^(\d+)\s*,\s*(\d+)$/); if (m) return { op: 'tap', x: +m[1], y: +m[2] }; const k = rest.match(/^#(\d+)$/); return k ? { op: 'tap', n: +k[1] } : { op: 'tap', text: rest }; }
@@ -198,18 +201,17 @@ const C = {
       act.steps = parsePlan(plan);
       if (shot) act.shot = true;
       const sentAt = Date.now();
-      await api('say', '', '', act);
+      await api('say', '', '', act); const sayMs = Date.now() - sentAt;
       try { const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.phoneAt = sentAt; fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); } catch (_) {}   // wait가 몇 분 동안 빠르게 확인하게
       api1('status', ['폰 조작 중']).catch(() => {});   // 기다리지 않음
       if (waitSec) {   // --wait N : 폰이 보낸 결과 화면(「[폰 화면]」)까지 이 명령에서 바로 받음
         const until = sentAt + waitSec * 1000;
         while (Date.now() < until) {
-          await new Promise(r => setTimeout(r, 1200));
           try {
             const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')), seen = Math.max(+cfg.seenAt || 0, sentAt - 1);
-            const m = (await api('inbox')).filter(x => +x.at > seen && /^\[폰 화면\]/.test(x.t || ''));
-            if (m.length) { cfg.seenAt = Math.max(...m.map(x => +x.at)); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); console.log(`폰 결과 (${((Date.now() - sentAt) / 1000).toFixed(1)}초):\n` + m.map(line).join('\n')); process.exit(0); }
-          } catch (_) {}
+            const m = (await api1('inbox', [sentAt, 20], 35000)).filter(x => +x.at > seen && /^\[폰 화면\]/.test(x.t || ''));
+            if (m.length) { cfg.seenAt = Math.max(...m.map(x => +x.at)); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); console.log(`폰 결과 (모두 ${((Date.now() - sentAt) / 1000).toFixed(1)}초, 그중 지시 보내기 ${(sayMs / 1000).toFixed(1)}초):\n` + m.map(line).join('\n')); process.exit(0); }
+          } catch (_) { await new Promise(r => setTimeout(r, 800)); }
         }
         console.log(`${waitSec}초 안에 폰 결과가 안 왔어요 — wait로 받으세요`); process.exit(0);
       }

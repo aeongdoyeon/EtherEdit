@@ -1401,6 +1401,12 @@ function apiAssist(key, kind, arg) {
     }
     case 'fileget': return readAssistFile_(String(arg || ''));
     case 'last': return Number(pp.getProperty('ASSIST_LAST') || 0);
+    case 'poll': {   // { since, hold } : 모찌의 새 말을 한 번에. hold초(최대 20) 동안 잡고 있다가 오면 바로 줌 (폰 조작 왕복 줄이기)
+      var po = arg || {}, since = Number(po.since) || 0, end = Date.now() + Math.min(Number(po.hold) || 0, 20) * 1000, ca = CacheService.getScriptCache();
+      var last = Number(pp.getProperty('ASSIST_LAST') || 0);
+      while (last <= since && Date.now() < end) { Utilities.sleep(400); last = Math.max(last, Number(ca.get('ASSIST_LAST') || 0)); }
+      return { last: last, msgs: since && last > since ? readAssistMsgs_(8) : [] };
+    }
     case 'routines': return routines_();
     case 'routine_on': {   // 주인이 루틴 켜기/끄기: { id, on }
       var rs = routines_(), r = rs.filter(function (x) { return x.id === String((arg || {}).id); })[0];
@@ -1411,9 +1417,9 @@ function apiAssist(key, kind, arg) {
       return st && Date.now() - st.at < 15 * 60000 ? st : null;
     }   // 비서가 마지막으로 말한 시각 (가볍게 확인용)
     case 'ask': {
-      var text = String(arg || '').trim().slice(0, 2000); if (!text) return false;
+      var text = String(arg || '').trim(); text = text.slice(0, /^\[폰 화면\]/.test(text) ? 12000 : 2000); if (!text) return false;
       var now = new Date(); assistSheet_().appendRow([now, text, '', 'u', '']);
-      pp.setProperty('ASSIST_PENDING', String(Date.now())); pp.deleteProperty('ASSIST_STATUS'); return now.getTime();   // 서버 시각 (음성 대화가 이 뒤의 답을 기다림)
+      pp.setProperty('ASSIST_PENDING', String(Date.now())); CacheService.getScriptCache().put('ASSIST_ASKED', String(Date.now()), 600); pp.deleteProperty('ASSIST_STATUS'); return now.getTime();   // 서버 시각 (음성 대화가 이 뒤의 답을 기다림)
     }
     case 'box': return readBox_(String(arg || ''));
     case 'box_add': return addBox_(arg || {}, 'me');
@@ -1625,7 +1631,7 @@ function assistCmd_(b) {
       }
       case 'say': {
         assistSheet_().appendRow([new Date(), noDot_(String(a[0] || '')).slice(0, 4000), String(a[1] || ''), 'a', a[2] ? JSON.stringify(a[2]).slice(0, 30000) : '']);
-        var pp = props_(); pp.setProperty('ASSIST_LAST', String(Date.now())); pp.deleteProperty('ASSIST_PENDING'); pp.deleteProperty('ASSIST_STATUS');
+        var pp = props_(); var lt = String(Date.now()); pp.setProperty('ASSIST_LAST', lt); CacheService.getScriptCache().put('ASSIST_LAST', lt, 600); pp.deleteProperty('ASSIST_PENDING'); pp.deleteProperty('ASSIST_STATUS');
         return { ok: true };
       }
       case 'status': {   // 모찌가 지금 하는 일 알리기 (빈 글이면 지움)
@@ -1634,6 +1640,9 @@ function assistCmd_(b) {
         return { ok: true };
       }
       case 'inbox': {   // 아직 답 안 한 도연님 말 (빠른 확인: 기다리는 말이 없으면 시트를 안 읽음)
+        // inbox <since> <hold초>: 폰 결과가 올 때까지 잡고 있다가 바로 줌 (최대 20초)
+        if (a[1]) { var ce = Date.now() + Math.min(Number(a[1]) || 0, 20) * 1000, cq = CacheService.getScriptCache();
+          while (Number(cq.get('ASSIST_ASKED') || 0) <= (Number(a[0]) || 0) && Date.now() < ce) Utilities.sleep(400); }
         if (!props_().getProperty('ASSIST_PENDING')) return { ok: true, result: [] };
         var all = readAssistMsgs_(30), out = [];
         for (var i = all.length - 1; i >= 0 && all[i].r === 'u'; i--) out.unshift(all[i]);

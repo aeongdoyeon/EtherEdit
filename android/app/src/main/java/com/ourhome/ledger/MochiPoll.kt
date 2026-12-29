@@ -19,29 +19,37 @@ object MochiPoll {
         if (th?.isAlive == true) return
         val app = ctx.applicationContext
         th = Thread {
-            val prefs = Prefs(app); var seen = 0L
+            val prefs = Prefs(app); var seen = 0L; var held = false
             val pm = app.getSystemService(PowerManager::class.java)
             while (!Thread.currentThread().isInterrupted) {
                 if (pm.isInteractive) { Pet.check(app); WakeService.heal(app) }   // 모찌가 사라졌거나 「모찌야」 듣기가 꺼졌으면 다시
+                held = false
                 try {
                     val k = prefs.viewKey
                     if (k.isNotEmpty() && prefs.url.isNotEmpty()) {
-                        val l = Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", k).put("args", JSONArray().put("last"))).optLong("result")
+                        // 새 말이 있으면 한 번에 같이 받음. 빠른 때에는 서버가 새 말이 올 때까지 잡고 있다가 바로 줌 (최대 20초)
+                        val hold = if (seen > 0 && pm.isInteractive && fast()) 20 else 0
+                        held = hold > 0
+                        val r = Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", k)
+                            .put("args", JSONArray().put("poll").put(JSONObject().put("since", seen).put("hold", hold)))).optJSONObject("result")
+                        val l = r?.optLong("last") ?: seen
+                        if (r == null) held = false
                         if (seen == 0L) seen = l   // 처음엔 지금까지 것은 건너뜀 (이미 본 것)
-                        else if (l > seen) { check(app, prefs, k, seen); seen = l; hotUntil = System.currentTimeMillis() + 5 * 60_000 }
+                        else if (l > seen) { check(app, prefs, r?.optJSONArray("msgs"), k, seen); seen = l; hotUntil = System.currentTimeMillis() + 5 * 60_000 }
                     }
                 } catch (_: Exception) {}
                 // 화면 켜짐: 모찌가 방금 말했거나 폰을 다루는 중(5분)이면 2초, 아니면 5초. 꺼짐: 2분 (「last」는 가벼운 확인 한 번)
-                val hot = System.currentTimeMillis() < hotUntil || PhoneAgent.busy()
-                try { Thread.sleep(if (!pm.isInteractive) 120_000 else if (hot) 2_000 else 5_000) } catch (_: InterruptedException) { break }
+                try { Thread.sleep(if (!pm.isInteractive) 120_000 else if (held) 100 else if (fast()) 2_000 else 5_000) } catch (_: InterruptedException) { break }
             }
         }.apply { isDaemon = true; start() }
     }
 
+    private fun fast() = System.currentTimeMillis() < hotUntil || PhoneAgent.busy()
+
     fun stop() { th?.interrupt(); th = null }
 
-    private fun check(app: Context, prefs: Prefs, k: String, since: Long) {
-        val arr = Sender.post(prefs.url, JSONObject().put("rpc", "apiAssist").put("h", prefs.key).put("k", k).put("args", JSONArray().put("msgs").put(8))).optJSONArray("result") ?: return
+    private fun check(app: Context, prefs: Prefs, got: JSONArray?, k: String, since: Long) {
+        val arr = got ?: return
         // 앱 화면이나 채팅창이 열려 있으면 거기서 처리함
         if (DashboardActivity.visible || ChatPopActivity.open) return
         for (i in 0 until arr.length()) {

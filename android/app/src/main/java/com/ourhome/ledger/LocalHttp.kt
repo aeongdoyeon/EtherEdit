@@ -28,11 +28,11 @@ class LocalHttp(private val port: Int, private val token: String, private val ha
             fun h(n: String) = lines.drop(1).firstOrNull { it.startsWith("$n:", true) }?.substringAfter(':')?.trim().orEmpty()
             val len = h("Content-Length").toIntOrNull() ?: 0
             // 설치 글만 주소에 열쇠를 넣어 받음 (붙여 넣기 한 줄로 되게), 나머지는 머리글 열쇠
-            val setup = path.startsWith("/setup/")
-            val r = if (len > 20_000) Reply("too big", 413)
-                else if (!same(if (setup) path.removePrefix("/setup/") else h("X-Token"))) Reply("열쇠가 달라요", 403)
+            val setup = path.startsWith("/setup/") || path.startsWith("/conf/")
+            val r = if (len > (if (path == "/hook") 2_000_000 else 20_000)) Reply("too big", 413)
+                else if (!same(if (setup) path.substringAfterLast('/') else h("X-Token"))) Reply("열쇠가 달라요", 403)
                 else { val buf = ByteArray(len); var n = 0; while (n < len) { val k = inp.read(buf, n, len - n); if (k < 0) break; n += k }
-                    handle(if (setup) "/setup" else path, String(buf, 0, n, Charsets.UTF_8)) }
+                    handle(if (setup) path.substringBeforeLast('/') else path, String(buf, 0, n, Charsets.UTF_8)) }
             c.getOutputStream().apply { write("HTTP/1.1 ${r.code} OK\r\nContent-Type: ${r.type}\r\nContent-Length: ${r.data.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(r.data); flush() }
         } catch (_: Exception) {}
     }
@@ -41,8 +41,10 @@ class LocalHttp(private val port: Int, private val token: String, private val ha
 /** 「open 하나은행; tap? 닫기; wait 500」 → 단계 목록 (assistant/ledger.mjs parsePlan과 같은 말) */
 object Plan {
     class Step(val op: String, val arg: String)
-    private val OPS = setOf("open", "tap", "tap?", "find", "type", "scroll", "back", "home", "wait", "screen")
+    private val OPS = setOf("open", "tap", "tap?", "find", "type", "scroll", "back", "back?", "home", "wait", "waitfor", "waitfor?", "if", "note", "screen")
     /** 모르는 동작이 있으면 그 이름을 던짐. 보내기, 가져오기, 공유는 여기서 안 됨 */
     fun parse(t: String): List<Step> = t.split(';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.map {
-        val v = it.substringBefore(' '); if (v !in OPS) throw IllegalArgumentException(v); Step(v, it.substringAfter(' ', "").trim()) }
+        val v = it.substringBefore(' '); if (v !in OPS) throw IllegalArgumentException(v); val r = it.substringAfter(' ', "").trim()
+        if (v == "if") parse(r.substringAfter(':', "")).ifEmpty { throw IllegalArgumentException("if 글: 단계") }   // 안쪽 단계도 허용된 것만
+        Step(v, r) }
 }

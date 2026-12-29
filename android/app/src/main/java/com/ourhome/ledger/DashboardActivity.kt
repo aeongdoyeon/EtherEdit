@@ -289,6 +289,11 @@ class DashboardActivity : Activity() {
         fun localState(): Boolean = LocalServer.on(this@DashboardActivity)
 
         @JavascriptInterface
+        fun liveState(): Boolean = Live.on(this@DashboardActivity)
+        @JavascriptInterface
+        fun liveSet(on: Boolean) = Live.set(this@DashboardActivity, on)
+
+        @JavascriptInterface
         fun localSet(on: Boolean): String {
             if (!on) { LocalServer.disable(this@DashboardActivity); return "" }
             val c = LocalServer.enable(this@DashboardActivity)

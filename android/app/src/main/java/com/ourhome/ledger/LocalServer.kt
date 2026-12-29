@@ -32,7 +32,8 @@ object LocalServer {
     fun disable(ctx: Context) { sp(ctx).edit().putBoolean("on", false).remove("token").commit(); stop() }
 
     private fun answer(ctx: Context, path: String, body: String): LocalHttp.Reply {
-        if (path == "/setup") return LocalHttp.Reply(ctx.assets.open("mochi-setup.sh").bufferedReader().readText().replace("@TOKEN@", sp(ctx).getString("token", "")!!).replace("@PORT@", "$PORT"))
+        if (path == "/hook") { try { Live.hook(ctx, JSONObject(body)) } catch (_: Exception) {}; return LocalHttp.Reply("") }
+        if (path == "/setup" || path == "/conf") return LocalHttp.Reply(ctx.assets.open(if (path == "/setup") "mochi-setup.sh" else "mochi-conf.sh").bufferedReader().readText().replace("@TOKEN@", sp(ctx).getString("token", "")!!).replace("@PORT@", "$PORT"))
         if (path == "/apps") return LocalHttp.Reply(Apps.all(ctx).map { it.label }.sorted().joinToString("\n"))
         if (path == "/ledger") return try { LocalHttp.Reply(Ledger.answer(data(ctx), body)) } catch (e: Exception) { LocalHttp.Reply("가계부를 못 읽었어요: ${e.message}", 502) }
         val s = ActivityLogService.live() ?: return LocalHttp.Reply("가계부 앱의 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 켜야 폰을 다룰 수 있어요.", 503)
@@ -41,11 +42,11 @@ object LocalServer {
             PhoneAgent.shotLocal(s) { f = it; l.countDown() }; l.await(8, TimeUnit.SECONDS)
             return f?.let { LocalHttp.Reply(200, "image/jpeg", it.readBytes()) } ?: LocalHttp.Reply("화면 사진을 못 찍었어요 (은행 앱처럼 캡처를 막은 화면일 수 있어요)", 500)
         }
-        if (path != "/run") return LocalHttp.Reply("없는 주소", 404)
+        if (path != "/run" && path != "/send") return LocalHttp.Reply("없는 주소", 404)
         val steps = JSONArray()
-        try { Plan.parse(body).forEach { p -> steps.put(step(p)) } } catch (e: IllegalArgumentException) { return LocalHttp.Reply("모르는 동작: ${e.message} (open, tap, tap?, find, type, scroll, back, home, wait, screen)", 400) }
+        try { Plan.parse(body).forEach { p -> steps.put(step(p)) } } catch (e: IllegalArgumentException) { return LocalHttp.Reply("모르는 동작: ${e.message} (open, tap, tap?, find, type, scroll, back, back?, home, wait, waitfor, if, note, screen)", 400) }
         val l = CountDownLatch(1); var out = ""; val t0 = System.currentTimeMillis()
-        PhoneAgent.runLocal(s, steps) { out = it; l.countDown() }
+        PhoneAgent.runLocal(s, steps, path == "/send") { out = it; l.countDown() }
         return if (l.await(60, TimeUnit.SECONDS)) LocalHttp.Reply(out + "\n(${"%.1f".format((System.currentTimeMillis() - t0) / 1000.0)}초)") else LocalHttp.Reply("60초 안에 안 끝났어요. phone screen 으로 지금 화면을 보세요", 504)
     }
 
@@ -66,6 +67,11 @@ object LocalServer {
             "tap", "tap?" -> { if (p.op == "tap?") o.put("opt", true)
                 val n = Regex("^#(\\d+)$").find(p.arg); val xy = Regex("^(\\d+)\\s*,\\s*(\\d+)$").find(p.arg)
                 if (n != null) o.put("n", n.groupValues[1].toInt()) else if (xy != null) o.put("x", xy.groupValues[1].toInt()).put("y", xy.groupValues[2].toInt()) else o.put("text", p.arg) }
+            "waitfor", "waitfor?" -> { if (p.op == "waitfor?") o.put("opt", true)
+                val m = Regex("^(.*\\S)\\s+(\\d{1,2})$").find(p.arg)
+                o.put("text", m?.groupValues?.get(1) ?: p.arg); if (m != null) o.put("ms", m.groupValues[2].toLong().coerceAtMost(30) * 1000) }
+            "back?" -> o.put("op", "backif").put("text", p.arg)
+            "if" -> o.put("text", p.arg.substringBefore(':').trim()).put("step", step(Plan.parse(p.arg.substringAfter(':')).first()))
             "find", "type" -> o.put("text", p.arg)
             "scroll" -> o.put("dir", p.arg.ifEmpty { "down" })
             "wait" -> o.put("ms", (p.arg.toLongOrNull() ?: 1000).coerceIn(0, 15_000))
