@@ -319,6 +319,13 @@ const C = {
     }
     console.log('fixed list | add --name .. --amount .. --day .. --account .. --category .. --match .. | del <이름>');
   },
+  // recurstop [<이름> [YYYYMM]] : 저절로 찾은 반복 지출을 그 달까지만 보이게 (0이면 되돌리기). 그냥 쓰면 목록
+  async recurstop(a) {
+    if (!a.length) { const m = await api('recurstop'); return console.log(Object.entries(m).map(([k, v]) => `${k.replace(/^out:/, '')} | ${v}까지`).join('\n') || '그만둔 반복 항목이 없어요'); }
+    const ym = /^\d+$/.test(a[a.length - 1]) ? +a.pop() : null;
+    if (ym == null) return console.log('마지막 달을 YYYYMM으로 같이 써 주세요 (예: recurstop 넷플릭스 202612). 되돌리기는 0');
+    const r = await api('recurstop', a.join(' '), ym); console.log(r.until ? `${r.key.replace(/^out:/, '')}: ${r.until}까지만 나가는 걸로 했어요` : `${r.key.replace(/^out:/, '')}: 다시 예정에 나와요`);
+  },
   // raw <id> : 그 거래가 어떤 알림 글로 들어왔는지 원문 보기
   async raw(a) { if (!a[0]) return console.log('raw <id>'); console.log(await api('raw', a[0])); },
   // undup <지울 id> <남길 id> : 같은 결제가 두 번 저장된 것만 지움 (금액, 시각, 결제수단, 잔액, 가게가 똑같아야 함). 도연님이 지우라고 한 것만.

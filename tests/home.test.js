@@ -22,5 +22,19 @@ const data = { txs, me: '나', partner: '남편', ownNames: ['홍길동'], exclu
   assert(!r.rec.includes('배달의민족') && r.rec.includes('넷플릭스') && !r.rec.includes('삼성카드'));
   assert.deepStrictEqual(r.late, ['월세']); assert.deepStrictEqual(r.tidy, [2]);
   for (const w of ['전체', '나', '남편']) await p.evaluate(x => { S.who = x; S.recurring = detectRecurring(); ['home', 'card', 'acct', 'plan', 'list'].forEach(t => { S.tab = t; render(); }); }, w);
+  // 해지한 구독은 예정에서 빠지고, 누구 것인지 안 정한 월세는 남편 거래로 나가도 한 줄
+  const d2 = JSON.parse(JSON.stringify(data)); const at = '2026-12-30T01:00:00.000Z';
+  d2.fixedManual = [{ name: '시댁 월세', amount: 500000, day: 1, category: '주거/공과금', match: '월세', who: '', account: '저축통장' }, { name: '남편 보험', amount: 20000, day: 11, category: '보험/금융', match: '보험', who: '남편', account: '' }];
+  d2.txs.push(T('2026-11-30T20:25', '지출', 500000, '시댁 월세', '주거/공과금', '다라저축은행', { who: '남편' }), T('2026-11-30T23:00', '지출', 59000, 'HIGGSFIELDINC.', '구독', '삼성카드'), T('2026-12-03T23:59', '지출', 5900, 'TRIPOAI', '구독', '삼성카드'), T('2026-12-02T10:00', '지출', 9900, 'MESHYLLC', '구독', '삼성카드'), T('2026-12-30T02:30', '수입', 3000000, '회사 급여', '월급', B));
+  d2.subs = [{ key: 'tripo', service: 'Tripo', status: '해지됨', amount: 5900, currency: 'KRW', period: '월', nextDate: null, endDate: null, note: '', eventDate: at }, { key: 'higgsfield', service: 'Higgsfield', status: '해지됨', amount: 0, currency: '', period: '월', nextDate: null, endDate: null, note: '', eventDate: at }];
+  d2.subsOff = { tripo: at, higgsfield: at };
+  const see = async (d, now) => { const q = await b.newPage({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Seoul' }); q.on('pageerror', e => errs.push(e.message)); await q.clock.install({ time: new Date(now) }); await q.addInitScript(x => { window.__PREVIEW__ = x; }, d); await q.goto('file://' + path.join(__dirname, '../apps-script/Index.html')); await q.clock.runFor(2000);
+    const o = await q.evaluate(() => { ['home', 'plan', 'acct', 'list'].forEach(t => { S.tab = t; render(); }); return { ym: S.ym, up: upcomingItems(14).filter(u => !u.paid).map(u => u.name), plan: planFor(S.ym).map(x => x.name), prev: planFor(prevYm(S.ym)).filter(x => x.paid).map(x => x.name), pool: partnerPool(prevYm(S.ym)).fixed, subs: subList().map(s => s.key + (s.ended ? '-' : '+')).sort() }; }); await q.close(); return o; };
+  const g = await see(d2, '2026-12-30T15:00:00+09:00');
+  assert.strictEqual(g.up.filter(x => /월세/.test(x)).length, 1); assert(!g.up.some(x => /HIGGS|TRIPO/i.test(x)) && g.up.some(x => /MESHY/i.test(x)), g.up.join());
+  assert(!g.plan.some(x => /HIGGS|TRIPO/i.test(x)) && g.prev.includes('HIGGSFIELDINC.') && g.prev.includes('시댁 월세'));   // 이미 나간 달에는 그대로
+  assert.strictEqual(g.pool, 20000); assert.deepStrictEqual(g.subs, ['higgsfield-', 'meshyllc+', 'tripo-']);
+  d2.txs.push(T('2027-01-03T12:00', '지출', 5900, 'TRIPOAI', '구독', '삼성카드'));   // 해지한 뒤 또 결제되면 다시 챙김
+  assert.deepStrictEqual((await see(d2, '2027-01-04T15:00:00+09:00')).subs, ['higgsfield-', 'meshyllc+', 'tripo+']);
   assert.deepStrictEqual(errs, []); await b.close(); console.log('home ok');
 })().catch(e => { console.error(e); process.exit(1); });

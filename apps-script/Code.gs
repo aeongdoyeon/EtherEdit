@@ -613,9 +613,13 @@ function upsertSub_(sub, eventDate) {
 function editSub_(q, p) {
   var sh = ss_().getSheetByName(SHEET_SUBS), n = sh.getLastRow();
   var rows = n > 1 ? sh.getRange(2, 1, n - 1, SUB_HEADERS.length).getValues() : [];
-  q = String(q || '').toLowerCase().replace(/\s/g, '');
+  var q0 = q; q = String(q || '').toLowerCase().replace(/\s/g, '');
   var hit = rows.map(function (r, i) { return i; }).filter(function (i) { return rows[i][0] && (String(rows[i][0]).toLowerCase() === q || String(rows[i][1]).toLowerCase().replace(/\s/g, '').indexOf(q) >= 0); });
-  if (!hit.length) throw new Error('그런 구독이 없어요: ' + q);
+  if (!hit.length) {   // 목록에 없던 구독(카드 결제로만 보이던 것)도 상태를 정하면 새 줄로 넣음
+    var nk = (/[a-z0-9]+|[가-힣]+/.exec(q) || [''])[0];
+    if (p.status == null || nk.length < 2) throw new Error('그런 구독이 없어요: ' + q);
+    rows.push([nk, String(q0).trim().slice(0, 60), '활성', '', '', '월', '', '', '', '', '']); hit = [rows.length - 1];
+  }
   if (hit.length > 1) throw new Error('여러 개예요: ' + hit.map(function (i) { return rows[i][1] + '(' + rows[i][0] + ')'; }).join(', ') + ' — 키로 다시');
   var cur = rows[hit[0]], st = { '사용중': '활성', '사용 중': '활성', '활성': '활성', 'active': '활성', '해지예정': '해지예정', 'canceling': '해지예정', '해지': '해지됨', '해지됨': '해지됨', 'canceled': '해지됨' };
   if (p.status != null) { if (!st[p.status]) throw new Error('상태는 사용중, 해지예정, 해지됨'); cur[2] = st[p.status]; if (cur[2] === '활성' && p.endDate == null) cur[7] = ''; }
@@ -638,6 +642,17 @@ function readSubs_() {
     return { key: r[0], service: r[1], status: r[2], amount: Number(r[3]) || 0, currency: r[4] || '', period: r[5] || '월',
       nextDate: d(r[6]), endDate: d(r[7]), note: r[8] || '', eventDate: d(r[9]), estimated: r[10] === 'Y' };
   });
+}
+
+/** 해지한 구독 { 키: 해지한 때 } → 「앞으로 나갈 돈」에서 뺌. 본인이 아닌 화면에는 그 화면에 보이는 거래와 이어지는 것만 */
+function subsOff_(viewer, txs) {
+  var m = {};
+  readSubs_().forEach(function (s) {
+    if (s.status !== '해지됨' && s.status !== '해지예정') return;
+    var k = String(s.key).toLowerCase();
+    if (viewer.role === 'me' || txs.some(function (t) { return String(t.merchant).toLowerCase().indexOf(k) >= 0; })) m[k] = s.eventDate || new Date(0).toISOString();
+  });
+  return m;
 }
 
 /** 매일 아침: 2일 안에 결제되거나 끝나는 구독이 있으면 메일로 알려줌 */
@@ -1175,6 +1190,7 @@ function apiLoad(key) {
     privateAccounts: Object.keys(c.privateAccounts).filter(function (a) { return c.privateAccounts[a] === viewer.name; }),
     aliases: c.aliases,
     subs: viewer.role === 'me' ? readSubs_() : [],
+    subsOff: subsOff_(viewer, txs),
     // 비서 설정 (집·회사·출퇴근·브리핑 시간) — 본인 화면에만
     assist: viewer.role === 'me' ? JSON.parse(props_().getProperty('ASSIST') || 'null') : null,
     assistToken: viewer.role === 'me' ? assistToken_() : '',
@@ -1611,6 +1627,20 @@ function assistCmd_(b) {
         if (!fx.name || !(Number(fx.amount) > 0)) return { ok: false, error: 'name, amount 필요' };
         fl = fl.filter(function (f) { return f.name !== String(fx.name); }).concat([fx]);
         apiSetFixed(k, fl); return { ok: true, result: JSON.parse(props_().getProperty('FIXED_MANUAL')) };
+      }
+      case 'recurstop': {   // recurstop <이름 일부> [마지막 달 YYYYMM, 0이면 되돌리기] : 저절로 찾은 반복 항목을 그만 보이게
+        var rq = String(a[0] || '').toLowerCase().replace(/\s/g, ''), rm = JSON.parse(props_().getProperty('RECUR_STOP') || '{}');
+        if (!rq) return { ok: true, result: rm };
+        var rt = ss_().getSheetByName(SHEET_TX), names = {};
+        if (rt.getLastRow() > 1) rt.getRange(2, 1, rt.getLastRow() - 1, TX_HEADERS.length).getValues().forEach(function (r) {
+          var mn = String(r[COL['가맹점']]); if (mn.toLowerCase().replace(/\s/g, '').indexOf(rq) >= 0) names[(r[COL['구분']] === '수입' ? 'in:' : 'out:') + (mn.replace(/[\s\d\-_.,()·]+$/g, '').replace(/\s+/g, '').slice(0, 12) || mn)] = 1;   // Index.html normKey와 같게
+        });
+        var keys = Object.keys(names);
+        if (!keys.length) return { ok: false, error: '그런 거래가 없어요: ' + a[0] };
+        if (keys.length > 1) return { ok: false, error: '여러 개예요: ' + keys.join(', ') + ' (더 길게 써 주세요)' };
+        var ry = Number(a[1]); if (ry && !(ry > 202000 && ry % 100 >= 1 && ry % 100 <= 12)) return { ok: false, error: '달은 YYYYMM' };
+        apiSetRecurStop(k, keys[0], ry || 0);
+        return { ok: true, result: { key: keys[0], until: ry || 0 } };
       }
       case 'fixed_del': {
         var fl2 = JSON.parse(props_().getProperty('FIXED_MANUAL') || '[]'), n0 = fl2.length;
