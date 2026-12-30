@@ -41,10 +41,12 @@ class LocalHttp(private val port: Int, private val token: String, private val ha
 /** 「open 하나은행; tap? 닫기; wait 500」 → 단계 목록 (assistant/ledger.mjs parsePlan과 같은 말) */
 object Plan {
     class Step(val op: String, val arg: String)
-    private val OPS = setOf("open", "tap", "tap?", "find", "type", "hold", "swipe", "drag", "scroll", "back", "back?", "home", "wait", "waitfor", "waitfor?", "if", "note", "screen")
+    private val OPS = setOf("open", "tap", "tap?", "find", "type", "hold", "swipe", "drag", "scroll", "back", "back?", "home", "wait", "waitfor", "waitfor?", "if", "note", "screen", "ask", "login")
     /** 모르는 동작이 있으면 그 이름을 던짐. 보내기, 가져오기, 공유는 여기서 안 됨 */
     fun parse(t: String): List<Step> = t.split(';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.map {
         val v = it.substringBefore(' '); if (v !in OPS) throw IllegalArgumentException(v); val r = it.substringAfter(' ', "").trim()
         if (v == "if") parse(r.substringAfter(':', "")).ifEmpty { throw IllegalArgumentException("if 글: 단계") }   // 안쪽 단계도 허용된 것만
-        Step(v, r) }
+        Step(v, r) }.also { l -> if (l.dropLast(1).any { it.op == "ask" }) throw IllegalArgumentException("ask 뒤에는 단계를 못 붙여요. 답을 받고 나서 다음을 시키세요") }
+    /** 「질문 | 좋아 | 아니」 → 질문, 단추들 (3개까지) */
+    fun ask(t: String): Pair<String, List<String>> { val l = t.split('|').map { it.trim() }.filter { it.isNotEmpty() }; return (l.firstOrNull() ?: "").take(300) to l.drop(1).take(3).map { it.take(12) } }
 }

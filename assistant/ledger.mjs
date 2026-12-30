@@ -78,6 +78,7 @@ const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map
         if (v === 'waitfor' || v === 'waitfor?') { const m = rest.match(/^(.*\S)\s+(\d{1,2})$/); return { op: 'waitfor', text: m ? m[1] : rest, ...(m ? { ms: Math.min(+m[2], 30) * 1000 } : {}), ...(v === 'waitfor?' ? { opt: true } : {}) }; }   // 글이 보이면 바로 다음 (기본 8초)
         if (v === 'back?') return { op: 'backif', text: rest };   // 이 글이 보이면 뒤로
         if (v === 'if') { const c = rest.indexOf(':'); if (c < 0) throw new Error('if 글: 단계'); return { op: 'if', text: rest.slice(0, c).trim(), step: parsePlan(rest.slice(c + 1))[0] }; }
+        if (v === 'ask' || v === 'login') { const l = rest.split('|').map(z => z.trim()).filter(Boolean); return { op: 'ask', text: l[0] || '', choices: l.slice(1, 4), ...(v === 'login' ? { login: true } : {}) }; }   // 쓰던 앱 위에서 도연님께 묻기, 로그인 부탁
         if (v === 'open') return { op: 'open', app: rest };
         if (v === 'tap?') return { op: 'tap', text: rest, opt: true };   // 있으면 누르고, 없으면 그냥 넘어감 (확인 창 등)
         if (v === 'tap') { const m = rest.match(/^(\d+)\s*,\s*(\d+)$/); if (m) return { op: 'tap', x: +m[1], y: +m[2] }; const k = rest.match(/^#(\d+)$/); return k ? { op: 'tap', n: +k[1] } : { op: 'tap', text: rest }; }

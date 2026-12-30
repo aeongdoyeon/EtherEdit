@@ -82,6 +82,8 @@ object Live {
     /** 화면 사진에 안 찍히게 */
     fun hide(h: Boolean) { val v = if (h) View.INVISIBLE else View.VISIBLE; stage?.visibility = v; panel?.visibility = v; hidden = h }
     private var hidden = false
+    /** 물음 막대가 뜨면 판이 비켜 줌 */
+    fun redraw() = ui.post { draw() }
 
     // ── 폰 안의 Claude가 보내는 것 (Claude Code 훅) ──
     fun hook(ctx: Context, j: JSONObject) { val s = ActivityLogService.live() ?: return; if (!on(ctx)) return; ui.post {
@@ -149,7 +151,7 @@ object Live {
         acts?.apply { text = log.joinToString("\n"); visibility = if (log.isEmpty()) View.GONE else View.VISIBLE }
         team?.apply { removeAllViews(); helpers.values.toList().takeLast(4).forEach { h -> addView(TextView(p.context).apply { textSize = 12f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setTextColor(if (h.done) 0xFF7BD88F.toInt() else 0xFF9ECBFF.toInt()); text = "${h.name}  ${h.doing.ifEmpty { "일하는 중" }}" }) } }
         val pkg = ActivityLogService.live()?.rootInActiveWindow?.packageName?.toString()
-        if (!hidden) p.visibility = if (pkg in CHATS) View.GONE else View.VISIBLE
+        if (!hidden) p.visibility = if (pkg in CHATS || Ask.open) View.GONE else View.VISIBLE
     }
     fun gone() {
         ui.removeCallbacks(tick); val a = stage; val b = panel; stage = null; panel = null; state = ""; said.setLength(0); log.clear(); helpers.clear(); hidden = false

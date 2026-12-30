@@ -161,20 +161,21 @@ object PhoneAgent {
         purpose = a.optString("why")
         local = a.optJSONObject("local")   // 폰이 화면에서 바로 답을 찾음 (비서 왕복 없음) — 예: 버스 도착 몇 분   // 끝나고 화면을 보낼 때 비서가 무엇을 봐야 하는지 (예: 버스 도착 확인)
         shareFiles = a.optJSONArray("shareFiles")?.let { j -> (0 until j.length()).map { j.getString(it) } } ?: emptyList()
-        s.unlockAll(); strayFixed = 0; notes.clear(); startAt = System.currentTimeMillis()
+        Ask.close(); ui.removeCallbacks(autoHide)   // 새 조작이 시작되면 물음은 닫음 (모찌가 스스로 답을 누르지 못하게)
+        s.unlockAll(); strayFixed = 0; notes.clear(); said = ""; startAt = System.currentTimeMillis()
         val g = gen
         exec(s, steps, 0, a.optBoolean("shot"), 0, g)
     }
 
     /** 말로 「그만」 했을 때 등: 조작을 멈추고 비서에게 알림 */
     fun stopAll(s: ActivityLogService, why: String) {
-        gen++; stoppedAt = System.currentTimeMillis(); ui.post { hidePill(); s.relockAll(); s.stopGrab() }
+        gen++; stoppedAt = System.currentTimeMillis(); ui.post { Ask.close(); hidePill(); s.relockAll(); s.stopGrab() }
         Thread { report(s, "[폰 화면] $why") }.start()
     }
 
     private fun label(st: JSONObject): String = st.optString("note").ifEmpty {
         when (st.optString("op")) { "open" -> "앱 여는 중"; "tap" -> "「${st.optString("text")}」 누르는 중".replace("「」 ", ""); "find" -> "「${st.optString("text")}」 찾는 중"
-            "waitfor" -> "「${st.optString("text")}」 기다리는 중"; "note" -> "화면 적어 두는 중"; "hold" -> "「${st.optString("text")}」 꾹 누르는 중".replace("「」 ", ""); "swipe" -> "화면 미는 중"; "drag" -> "끌어 옮기는 중"; "scroll" -> "넘기는 중"; "back" -> "뒤로"; "type" -> "입력하는 중"; "grab" -> "대화 가져오는 중"; else -> "화면 보는 중" } }
+            "waitfor" -> "「${st.optString("text")}」 기다리는 중"; "ask" -> if (st.optBoolean("login")) "로그인 부탁하는 중" else "물어보는 중"; "note" -> "화면 적어 두는 중"; "hold" -> "「${st.optString("text")}」 꾹 누르는 중".replace("「」 ", ""); "swipe" -> "화면 미는 중"; "drag" -> "끌어 옮기는 중"; "scroll" -> "넘기는 중"; "back" -> "뒤로"; "type" -> "입력하는 중"; "grab" -> "대화 가져오는 중"; else -> "화면 보는 중" } }
 
     private fun exec(s: ActivityLogService, steps: JSONArray, i: Int, shotFlag: Boolean, retry: Int, g: Int) {
         if (stopped() || g != gen) return
@@ -186,7 +187,7 @@ object PhoneAgent {
         }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
-        if (retry == 0 && op != "type" && movedKey != "$g:$i") Live.act(s, when (op) { "open" -> "📱"; "tap", "find", "hold" -> "👆"; "drag" -> "✊"; "swipe" -> "👋"; "scroll" -> "📜"; "back", "backif", "home" -> "↩️"; "wait", "waitfor" -> "⏳"; "note", "screen" -> "👀"; else -> "✨" }, label(st).removeSuffix(" 중"))
+        if (retry == 0 && op != "type" && movedKey != "$g:$i") Live.act(s, when (op) { "open" -> "📱"; "tap", "find", "hold" -> "👆"; "drag" -> "✊"; "swipe" -> "👋"; "scroll" -> "📜"; "back", "backif", "home" -> "↩️"; "wait", "waitfor" -> "⏳"; "ask" -> "🙋"; "note", "screen" -> "👀"; else -> "✨" }, label(st).removeSuffix(" 중"))
         // 누르기 전에 마우스가 그 자리로 먼저 움직임
         if (op == "tap" && movedKey != "$g:$i") { val r = locate(s, st); if (r != null) { movedKey = "$g:$i"
             Live.move(s, r, st.optString("text").split('|')[0].take(16).ifEmpty { "여기" }) { exec(s, steps, i, shotFlag, retry, g) }; return } }
@@ -203,6 +204,25 @@ object PhoneAgent {
             when (op) {
                 "grab" -> { hidePill(); val v = VoicePill.active; voice = false; s.grabFor(st.optString("then", "정리해 주세요"), v); return }
                 "wait" -> { next(st.optLong("ms", 1000)); return }
+                // 도연님께 묻고 쓰던 앱 위에서 답을 받음. 로그인 부탁은 끝나면 다음 단계로, 물음은 답을 모찌에게 돌려주고 끝
+                "ask" -> {
+                    val login = st.optBoolean("login"); val c = st.optJSONArray("choices"); val q = st.optString("text").ifEmpty { if (login) "로그인해 주세요" else "다 하셨어요?" }
+                    hidePill()
+                    val ok = Ask.show(s, q, (0 until (c?.length() ?: 0)).map { c!!.getString(it) }.take(3), login) { how, t ->
+                        if (g != gen) return@show
+                        lastStep = System.currentTimeMillis()
+                        when (how) {
+                            "stop" -> stopAll(s, "주인이 「그만하기」를 눌러서 폰 조작을 멈췄어요.")
+                            "timeout" -> fail("20분 동안 답이 없어서 물음을 닫았어요")
+                            "auto" -> { said = "(로그인 화면이 사라져서 이어서 했어요)\n"; next(500) }
+                            else -> { said = "$ANSWER " + (if (login) Auth.clean(t) else t).replace(Regex("\\s+"), " ") + "\n"
+                                Live.act(s, "🙋", if (how == "text") "답했어요" else t.take(30))
+                                if (login && how == "button") next(500) else { showPill(s, "모찌가 답을 읽는 중"); ui.postDelayed({ if (g == gen) sendScreen(s, "", shotFlag && !login, false) }, 500) } }
+                        }
+                    }
+                    if (ok) Live.redraw() else fail("물음 막대를 못 띄웠어요")
+                    return
+                }
                 // 글이 보일 때까지만 기다림 (A|B|C 중 하나면 됨). 시간이 넘으면 멈춤, 「waitfor?」면 그냥 다음
                 "waitfor" -> {
                     val end = System.currentTimeMillis() + st.optLong("ms", 8000)
@@ -327,6 +347,9 @@ object PhoneAgent {
         } catch (e: Exception) { fail("실패: ${e.message}") }
     }
 
+    /** 물음에 도연님이 단 답. 결과 맨 앞에 붙음 (화면에 적힌 같은 글과 헷갈리지 않게 화면 글에서는 지움) */
+    private var said = ""
+    private const val ANSWER = "[도연님 답]"
     /** note 단계로 모아 둔 화면 글 */
     private val notes = ArrayList<String>()
     @Volatile private var startAt = 0L
@@ -406,8 +429,8 @@ object PhoneAgent {
         val sec = { ms: Long -> "%.1f".format(ms / 1000.0) }
         val time = (if (orderAt > 0 && startAt - orderAt in 0..120_000) "지시 받기 ${sec(startAt - orderAt)}초, " else "") + "폰 조작 ${sec(now - startAt)}초"
         val txt = screen(s) + "\n[시간] $time"
-        val head = "[폰 화면] $head0" + if (notes.isEmpty()) "" else notes.joinToString("\n") + "\n[지금 화면] "
-        notes.clear()
+        val head = "[폰 화면] $said$head0" + if (notes.isEmpty()) "" else notes.joinToString("\n") + "\n[지금 화면] "
+        notes.clear(); said = ""
         if (reply != null) { showPill(s, "모찌가 화면을 보고 다음을 정하는 중"); finishLocal(head + txt + if (last.size < 8) "\n(글이 적게 잡혀요. 필요하면 phone shot)" else "")
             ui.removeCallbacks(autoHide); ui.postDelayed(autoHide, 45_000); return }
         // 글로 잡히는 게 적으면(카톡 목록처럼) 화면 사진도 같이 보냄 → 비서가 사진을 보고 좌표로 누름
@@ -555,6 +578,7 @@ object PhoneAgent {
 
     /** 화면 사진 (가로 1080 이하 JPEG) */
     private fun shot(s: ActivityLogService, done: (java.io.File?) -> Unit) {
+        if (s.rootInActiveWindow?.let { authScreen(it) } == true) { done(null); return }   // 비밀번호, 인증번호 화면은 안 찍음
         try {
             s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, s.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(r: AccessibilityService.ScreenshotResult) {
@@ -630,18 +654,31 @@ object PhoneAgent {
         sp.edit().putString("words", (add + cur).distinct().take(94).joinToString("\n")).apply()
     }
 
+    /** 비밀번호나 인증번호를 넣는 화면인지 (칸에 적힌 값은 안 봄) */
+    private fun authScreen(root: AccessibilityNodeInfo): Boolean {
+        var pw = false; var word = false; var box = false
+        fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40 || pw) return
+            if (n.isVisibleToUser) { if (n.isPassword) pw = true; if (n.isEditable) { box = true; if (Auth.secret(n.hintText?.toString().orEmpty())) word = true }
+                else if (!word) (n.text ?: n.contentDescription)?.toString()?.let { if (it.length <= 60 && Auth.secret(it)) word = true } }
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
+        walk(root, 0); return pw || (word && box)
+    }
+
     /** 지금 화면을 번호 붙은 글 목록으로 (비밀번호 칸 제외, 긴 숫자는 가림). ▸ = 누를 수 있음 */
     private fun screen(s: ActivityLogService): String {
         val root = s.rootInActiveWindow ?: return "화면을 못 읽었어요"
         val pkg = root.packageName?.toString().orEmpty()
         val app = try { s.packageManager.getApplicationLabel(s.packageManager.getApplicationInfo(pkg, 0)).toString() } catch (_: Exception) { pkg }
         val items = mutableListOf<Pair<Rect, String>>()
+        val auth = authScreen(root)
         fun clickable(n: AccessibilityNodeInfo): Boolean { var x: AccessibilityNodeInfo? = n; var d = 0; while (x != null && d < 4) { if (x.isClickable) return true; x = x.parent; d++ }; return false }
         fun walk(n: AccessibilityNodeInfo?, d: Int) {
             if (n == null || d > 40 || items.size >= 90) return
             if (n.isVisibleToUser && !n.isPassword) {
-                val t = (n.text ?: n.contentDescription)?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-                if (t.isNotEmpty() && t.length <= 200) { val r = Rect(); n.getBoundsInScreen(r)
+                // 비밀번호, 인증번호를 넣는 화면이면 칸에 적힌 글과 숫자판은 안 읽음
+                val raw = if (auth && n.isEditable && !n.isShowingHintText) n.hintText ?: "(적힌 글은 안 읽음)" else n.text ?: n.contentDescription
+                val t = Auth.hide(raw?.toString()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()).replace(ANSWER, "")
+                if (t.isNotEmpty() && t.length <= 200 && !(auth && t.length <= 8 && t.all { it.isDigit() || it == ' ' })) { val r = Rect(); n.getBoundsInScreen(r)
                     items.add(r to ((if (n.isEditable) "[입력칸] " else "") + AppLog.mask(t) + if (clickable(n)) " ▸" else "")) }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)

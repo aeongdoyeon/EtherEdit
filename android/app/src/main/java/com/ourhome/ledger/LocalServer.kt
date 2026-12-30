@@ -37,17 +37,29 @@ object LocalServer {
         if (path == "/apps") return LocalHttp.Reply(Apps.all(ctx).map { it.label }.sorted().joinToString("\n"))
         if (path == "/ledger") return try { LocalHttp.Reply(Ledger.answer(data(ctx), body)) } catch (e: Exception) { LocalHttp.Reply("가계부를 못 읽었어요: ${e.message}", 502) }
         val s = ActivityLogService.live() ?: return LocalHttp.Reply("가계부 앱의 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 켜야 폰을 다룰 수 있어요.", 503)
+        if (path == "/more") return job?.let { await(it) } ?: LocalHttp.Reply("기다리는 일이 없어요", 404)
         if (path == "/shot") {
+            if (Ask.login) return LocalHttp.Reply("도연님이 로그인하시는 중이라 화면을 안 찍어요. phone more 로 기다리세요", 409)
             val l = CountDownLatch(1); var f: java.io.File? = null
             PhoneAgent.shotLocal(s) { f = it; l.countDown() }; l.await(8, TimeUnit.SECONDS)
-            return f?.let { LocalHttp.Reply(200, "image/jpeg", it.readBytes()) } ?: LocalHttp.Reply("화면 사진을 못 찍었어요 (은행 앱처럼 캡처를 막은 화면일 수 있어요)", 500)
+            return f?.let { LocalHttp.Reply(200, "image/jpeg", it.readBytes()) } ?: LocalHttp.Reply("화면 사진을 못 찍었어요 (은행 앱처럼 캡처를 막았거나 비밀번호, 인증번호를 넣는 화면일 수 있어요)", 500)
         }
         if (path != "/run" && path != "/send") return LocalHttp.Reply("없는 주소", 404)
         val steps = JSONArray()
-        try { Plan.parse(body).forEach { p -> steps.put(step(p)) } } catch (e: IllegalArgumentException) { return LocalHttp.Reply("모르는 동작: ${e.message} (open, tap, tap?, hold, swipe, drag, find, type, scroll, back, back?, home, wait, waitfor, if, note, screen)", 400) }
-        val l = CountDownLatch(1); var out = ""; val t0 = System.currentTimeMillis()
-        PhoneAgent.runLocal(s, steps, path == "/send") { out = it; l.countDown() }
-        return if (l.await(60, TimeUnit.SECONDS)) LocalHttp.Reply(out + "\n(${"%.1f".format((System.currentTimeMillis() - t0) / 1000.0)}초)") else LocalHttp.Reply("60초 안에 안 끝났어요. phone screen 으로 지금 화면을 보세요", 504)
+        try { Plan.parse(body).forEach { p -> steps.put(step(p)) } } catch (e: IllegalArgumentException) { if (e.message.orEmpty().startsWith("ask ")) return LocalHttp.Reply(e.message!!, 400); return LocalHttp.Reply("모르는 동작: ${e.message} (ask, login, open, tap, tap?, hold, swipe, drag, find, type, scroll, back, back?, home, wait, waitfor, if, note, screen)", 400) }
+        val j = Job(); job = j
+        PhoneAgent.runLocal(s, steps, path == "/send") { j.out = it + "\n(${"%.1f".format((System.currentTimeMillis() - j.t0) / 1000.0)}초)"; j.end = System.currentTimeMillis(); j.done.countDown() }
+        return await(j)
+    }
+
+    /** 시킨 일 하나. 40초 안에 안 끝나면(도연님 답 기다리기 등) 202를 주고, phone 명령이 /more 로 이어서 기다림. 결과는 다음 일을 시킬 때까지 10분 동안 남아 있음 */
+    private class Job { val done = CountDownLatch(1); @Volatile var out = ""; val t0 = System.currentTimeMillis(); @Volatile var end = 0L }
+    @Volatile private var job: Job? = null
+    private fun await(j: Job): LocalHttp.Reply {
+        if (j.end > 0 && System.currentTimeMillis() - j.end > 600_000) { if (job === j) job = null; return LocalHttp.Reply("기다리는 일이 없어요", 404) }
+        if (j.done.await(40, TimeUnit.SECONDS)) return LocalHttp.Reply(j.out)
+        if (!Ask.open && System.currentTimeMillis() - maxOf(j.t0, PhoneAgent.lastStep) > 60_000) { if (job === j) job = null; return LocalHttp.Reply("1분 동안 안 끝났어요. phone screen 으로 지금 화면을 보세요", 504) }
+        return LocalHttp.Reply("", 202)
     }
 
     /** 가계부 데이터 (보기만). 1분 안에 다시 물으면 받아 둔 것으로 바로 답함. 가계부 열쇠는 앱 안에만 있고 Termux로 안 나감 */
@@ -78,6 +90,7 @@ object LocalServer {
             "back?" -> o.put("op", "backif").put("text", p.arg)
             "if" -> o.put("text", p.arg.substringBefore(':').trim()).put("step", step(Plan.parse(p.arg.substringAfter(':')).first()))
             "find", "type" -> o.put("text", p.arg)
+            "ask", "login" -> { val (q, c) = Plan.ask(p.arg); o.put("op", "ask").put("text", q).put("choices", JSONArray(c)); if (p.op == "login") o.put("login", true) }
             "scroll" -> o.put("dir", p.arg.ifEmpty { "down" })
             "wait" -> o.put("ms", (p.arg.toLongOrNull() ?: 1000).coerceIn(0, 15_000))
         }
