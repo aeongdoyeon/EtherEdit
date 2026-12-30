@@ -46,7 +46,7 @@ object LocalServer {
         }
         if (path != "/run" && path != "/send") return LocalHttp.Reply("없는 주소", 404)
         val steps = JSONArray()
-        try { Plan.parse(body).forEach { p -> steps.put(step(p)) } } catch (e: IllegalArgumentException) { if (e.message.orEmpty().startsWith("ask ")) return LocalHttp.Reply(e.message!!, 400); return LocalHttp.Reply("모르는 동작: ${e.message} (ask, login, open, tap, tap?, hold, swipe, drag, find, type, scroll, back, back?, home, wait, waitfor, if, note, screen)", 400) }
+        try { Plan.parse(body).forEach { p -> steps.put(step(p)) } } catch (e: IllegalArgumentException) { if (e.message.orEmpty().startsWith("ask ")) return LocalHttp.Reply(e.message!!, 400); return LocalHttp.Reply("모르는 동작: ${e.message} (ask, login, open, tap, tap?, hold, swipe, drag, find, type, scroll, back, back?, backto, home, wait, waitfor, if, note, screen)", 400) }
         val j = Job(); job = j
         PhoneAgent.runLocal(s, steps, path == "/send") { j.out = it + "\n(${"%.1f".format((System.currentTimeMillis() - j.t0) / 1000.0)}초)"; j.end = System.currentTimeMillis(); j.done.countDown() }
         return await(j)
@@ -88,6 +88,7 @@ object LocalServer {
                 val m = Regex("^(.*\\S)\\s+(\\d{1,2})$").find(p.arg)
                 o.put("text", m?.groupValues?.get(1) ?: p.arg); if (m != null) o.put("ms", m.groupValues[2].toLong().coerceAtMost(30) * 1000) }
             "back?" -> o.put("op", "backif").put("text", p.arg)
+            "backto" -> { if (p.arg.isEmpty()) throw IllegalArgumentException("backto 글"); o.put("op", "backif").put("to", p.arg) }
             "if" -> o.put("text", p.arg.substringBefore(':').trim()).put("step", step(Plan.parse(p.arg.substringAfter(':')).first()))
             "find", "type" -> o.put("text", p.arg)
             "ask", "login" -> { val (q, c) = Plan.ask(p.arg); o.put("op", "ask").put("text", q).put("choices", JSONArray(c)); if (p.op == "login") o.put("login", true) }

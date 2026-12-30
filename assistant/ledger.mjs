@@ -64,18 +64,21 @@ const NOT_SPEND = new Set(['내부이동', '카드대금', '저축/투자', '저
 const opt = (a, k) => { const i = a.indexOf('--' + k); return i >= 0 ? a.splice(i, 2)[1] : undefined; };
 const NAV = {   // 알림 「길안내 시작」 기본 단계 (nav set 으로 바꿈)
   // 도연님 출근 경로: 소사역 1호선 → 신도림 2호선 환승 → 역삼역 하차, 도보 (선릉역 + 강남07 버스 경로는 싫어함) → 도착을 역삼역으로, 「지하철」만 보기
-  출근: 'open nmap://route/public?dlat=37.5006&dlng=127.0364&dname=역삼역&appname=com.ourhome.ledger; tap? 경로 재탐색; tap? 괜찮아요; tap? 지하철',
+  출근: 'open nmap://route/public?dlat=37.5006&dlng=127.0364&dname=역삼역&appname=com.ourhome.ledger; tap? 닫기; tap? 경로 재탐색; tap? 괜찮아요; tap? 지하철; tap? 바로 안내시작|안내시작',
   // 퇴근: 회사 → 강남07 버스 → 선릉역 → 지하철로 집 (지하철만 보기 하면 안 됨). 경로 목록에서 강남07이 든 경로를 고름
-  퇴근: 'open com.nhn.android.nmap; tap? 경로 재탐색; tap? 괜찮아요; tap 길찾기; tap 집; tap? 강남07; tap? 바로 안내시작',
+  // 지도가 예전에 보던 가게 화면으로 열리면 「길찾기」가 없음 → 보일 때까지 뒤로 (2026-12-30)
+  퇴근: 'open com.nhn.android.nmap; tap? 닫기; backto 길찾기; open com.nhn.android.nmap; tap? 닫기; tap? 경로 재탐색; tap? 괜찮아요; tap 길찾기; tap 집; waitfor? 강남07|안내시작 6; tap? 강남07; tap? 바로 안내시작|안내시작',
 };
 const CHECK = {   // 알림에 붙는 「확인」 버튼: 폰이 단계를 하고 화면 글을 why와 함께 비서에게 보냄 → 비서가 한 줄로 답
   버스: { label: '🚌 147, 강남07 몇 분?', plan: 'open com.nhn.android.nmap; tap 이동; wait 1500; scroll down',
     why: '버스 도착 확인: 역삼역6번출구 147, 선릉역7번출구 강남07이 몇 분 남았는지 보고, 역삼과 선릉 중 어디서 내리면 되는지 한 줄로 답해 주세요',
     local: { find: ['147', '강남07'], at: ['역삼', '선릉'], title: '🚌' } },   // 폰이 화면에서 바로 읽어 알림 (못 읽으면 비서에게)
 };
-const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).map(x => {
+const PLACE = '거리뷰 상세 보기|네이버 예약|찾아가는길|영업시간|번째 경로';   // 앱 v173까지 쓰는 어림: 이 글이 보이면 뒤로 (v174부터는 to만 봄)
+const parsePlan = plan => plan.split(';').map(x => x.trim()).filter(Boolean).flatMap(x => {
         const [v, ...r] = x.split(/\s+/); const rest = r.join(' ');
         if (v === 'waitfor' || v === 'waitfor?') { const m = rest.match(/^(.*\S)\s+(\d{1,2})$/); return { op: 'waitfor', text: m ? m[1] : rest, ...(m ? { ms: Math.min(+m[2], 30) * 1000 } : {}), ...(v === 'waitfor?' ? { opt: true } : {}) }; }   // 글이 보이면 바로 다음 (기본 8초)
+        if (v === 'backto') return [0, 1, 2, 3, 4, 5].flatMap(k => [{ op: 'backif', text: PLACE, to: rest, ...(k ? { rep: k } : {}) }]);   // 이 글이 보일 때까지 뒤로. 새 앱은 첫 단계에서 다 하고 나머지는 바로 지나감
         if (v === 'back?') return { op: 'backif', text: rest };   // 이 글이 보이면 뒤로
         if (v === 'if') { const c = rest.indexOf(':'); if (c < 0) throw new Error('if 글: 단계'); return { op: 'if', text: rest.slice(0, c).trim(), step: parsePlan(rest.slice(c + 1))[0] }; }
         if (v === 'ask' || v === 'login') { const l = rest.split('|').map(z => z.trim()).filter(Boolean); return { op: 'ask', text: l[0] || '', choices: l.slice(1, 4), ...(v === 'login' ? { login: true } : {}) }; }   // 쓰던 앱 위에서 도연님께 묻기, 로그인 부탁
@@ -229,7 +232,7 @@ const C = {
     if (a.includes('--shot')) act.shot = true;
     await api('say', '', '', act); console.log(`폰에 시켰어요 (${op}) — wait로 바뀐 화면 받기`);
   },
-  // nav [list | set 출근|퇴근 "단계; 단계"] : 알림 「길안내 시작」 버튼이 실행할 단계 (say --nav 출근 으로 붙임)
+  // nav [list | reset [출근|퇴근] | set 출근|퇴근 "단계; 단계"] : 알림 「길안내 시작」 버튼이 실행할 단계 (say --nav 출근 으로 붙임)
   async nav(a) {
     const cfg = JSON.parse(fs.readFileSync(CFG, 'utf8')); cfg.nav ||= {};
     // nav run 출근|퇴근 [back] : 길안내를 다시 시작 (실패 화면이면 back을 붙여 뒤로 가기부터)
@@ -238,6 +241,7 @@ const C = {
       const pre = a.includes('back') ? 'back; wait 600; back; wait 600; ' : '';
       return C.phone(['run', pre + plan]);
     }
+    if (a[0] === 'reset') { for (const k of a[1] ? [a[1]] : Object.keys(cfg.nav)) delete cfg.nav[k]; fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); console.log('기본 단계로 되돌림'); }   // 저장해 둔 단계를 지우고 이 파일의 기본 단계로
     if (a[0] === 'set' && a[1] && a[2]) { cfg.nav[a[1]] = a.slice(2).join(' '); fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2), { mode: 0o600 }); return console.log('저장: ' + a[1]); }
     for (const k of new Set([...Object.keys(NAV), ...Object.keys(cfg.nav)])) console.log(k + ': ' + (cfg.nav[k] || NAV[k]));
   },

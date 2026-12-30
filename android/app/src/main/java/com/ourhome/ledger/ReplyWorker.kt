@@ -38,6 +38,7 @@ class ReplyWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                     if (m.optString("r") != "a" || at <= since || !done.add(at)) continue
                     newest = maxOf(newest, at)
                     val act = m.optJSONObject("act")
+                    if (DashboardActivity.visible || ChatPopActivity.open) { MochiPoll.late(applicationContext, m); continue }   // 열린 화면이 먼저, 그새 닫히면 여기서
                     // 비서가 최근 스크린샷·다운로드를 달라고 하면 (앱이 닫혀 있어도) 올림 → uploadRecent가 새 ReplyWorker를 시작함
                     if (act != null && act.optString("type") == "upload_recent" && !DashboardActivity.visible && !ChatPopActivity.open) {
                         val r = Files.uploadRecent(applicationContext, k, act.optString("kind"), act.optInt("n", 1), at.toString())

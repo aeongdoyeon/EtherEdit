@@ -58,13 +58,15 @@ object PhoneAgent {
             if (actId in done) return "done"
             sp.edit().putStringSet("done", (done + actId).toList().takeLast(200).toSet()).apply()
         }
+        val old = actId.toLongOrNull()?.let { (System.currentTimeMillis() - it) / 60_000 } ?: 0
+        if (old in 31..100_000) { report(ctx, "[폰 화면] 지시가 ${old}분 늦게 도착해서 안 했어요. 아직 필요한지 보고 다시 시켜 주세요."); return "late" }
         finishLocal("다른 곳에서 새 폰 조작 지시가 와서 멈췄어요")
         val s = ActivityLogService.live() ?: run { report(ctx, "[폰 화면] 폰 조작을 못 했어요: 「화면 가져오기 버튼」(접근성)이 꺼져 있어요. 주인에게 켜 달라고 하세요."); return "noperm" }
         if (System.currentTimeMillis() - stoppedAt < 120_000) { report(ctx, "[폰 화면] 주인이 「멈추기」를 눌러서 폰 조작을 멈췄어요. 다시 할지 주인에게 물어보세요."); return "stopped" }
         // 화면이 꺼져 있거나 잠겨 있으면 폰을 못 다룸 → 주인이 잠금을 풀면 바로 이어서 (30분 안)
         val pm = ctx.getSystemService(android.os.PowerManager::class.java); val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
         if (!pm.isInteractive || km.isKeyguardLocked) {
-            waitUnlock(s, a)
+            waitUnlock(s, a); waitNote(ctx, true)
             Thread { report(ctx, "[폰 화면] 폰 화면이 꺼져(잠겨) 있어서 아직 못 했어요. 주인이 잠금을 풀면 폰이 바로 이어서 해요(30분 안). 그동안 알릴 게 있으면 say로 먼저 보내세요(알림은 화면이 꺼져도 가요).") }.start()
             return "locked"
         }
@@ -89,6 +91,14 @@ object PhoneAgent {
         ui.post { hidePill(); Live.hide(true); ui.postDelayed({ shot(s) { f -> Live.hide(false); done(f) } }, 160) }
     }
 
+    /** 잠긴 동안 온 지시: 잠금을 풀면 이어서 한다고 소리 없이 알림. 풀거나 30분이 지나면 사라짐 */
+    private fun waitNote(ctx: Context, on: Boolean) {
+        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        if (!on) { nm.cancel(7003); return }
+        nm.createNotificationChannel(android.app.NotificationChannel("mochi_wait", "모찌가 기다리는 중", android.app.NotificationManager.IMPORTANCE_LOW))
+        try { nm.notify(7003, android.app.Notification.Builder(ctx, "mochi_wait").setSmallIcon(R.drawable.ic_notify).setContentTitle("모찌가 폰을 기다리고 있어요")
+            .setContentText("잠금을 풀면 시키신 일을 바로 이어서 해요").setTimeoutAfter(30 * 60_000L).build()) } catch (_: SecurityException) {}
+    }
     private var unlockRx: android.content.BroadcastReceiver? = null
     private fun waitUnlock(s: ActivityLogService, a: JSONObject) {
         val since = System.currentTimeMillis()
@@ -97,6 +107,7 @@ object PhoneAgent {
             val rx = object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
                     try { s.unregisterReceiver(this) } catch (_: Exception) {}; if (unlockRx === this) unlockRx = null
+                    waitNote(c, false)
                     if (System.currentTimeMillis() - since > 30 * 60_000) return
                     val g = ++gen; ui.postDelayed({ if (g == gen) run(s, a) }, 900)
                 }
@@ -187,7 +198,7 @@ object PhoneAgent {
         }   // 다 했으면 글로만 (사진은 --shot 일 때만 → 빠름)
         val st = steps.getJSONObject(i); val op = st.optString("op")
         showPill(s, "모찌가 폰을 다루는 중, " + (if (steps.length() > 1) "${i + 1}/${steps.length()}, " else "") + label(st))
-        if (retry == 0 && op != "type" && movedKey != "$g:$i") Live.act(s, when (op) { "open" -> "📱"; "tap", "find", "hold" -> "👆"; "drag" -> "✊"; "swipe" -> "👋"; "scroll" -> "📜"; "back", "backif", "home" -> "↩️"; "wait", "waitfor" -> "⏳"; "ask" -> "🙋"; "note", "screen" -> "👀"; else -> "✨" }, label(st).removeSuffix(" 중"))
+        if (retry == 0 && op != "type" && st.optInt("rep") == 0 && movedKey != "$g:$i") Live.act(s, when (op) { "open" -> "📱"; "tap", "find", "hold" -> "👆"; "drag" -> "✊"; "swipe" -> "👋"; "scroll" -> "📜"; "back", "backif", "home" -> "↩️"; "wait", "waitfor" -> "⏳"; "ask" -> "🙋"; "note", "screen" -> "👀"; else -> "✨" }, label(st).removeSuffix(" 중"))
         // 누르기 전에 마우스가 그 자리로 먼저 움직임
         if (op == "tap" && movedKey != "$g:$i") { val r = locate(s, st); if (r != null) { movedKey = "$g:$i"
             Live.move(s, r, st.optString("text").split('|')[0].take(16).ifEmpty { "여기" }) { exec(s, steps, i, shotFlag, retry, g) }; return } }
@@ -233,7 +244,11 @@ object PhoneAgent {
                     look(); return
                 }
                 // 이 글이 보이면 뒤로 (엉뚱한 화면, 가입 권유 등)
-                "backif" -> { if (seen(s, st.optString("text")) != null) { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); next(450) } else next(0); return }
+                "backif" -> {
+                    val to = st.optString("to")
+                    if (to.isNotEmpty()) { backTo(s, to, g) { why -> if (why.isEmpty()) next(150) else fail(why) }; return }
+                    if (seen(s, st.optString("text")) != null) { s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); next(450) } else next(0); return
+                }
                 // 이 글이 보일 때만 단계 하나를 함
                 "if" -> {
                     val sub = st.optJSONObject("step")
@@ -361,6 +376,25 @@ object PhoneAgent {
     /** A|B|C 중 화면에 보이는 첫 번째 */
     private fun seen(s: ActivityLogService, t: String): String? { val root = s.rootInActiveWindow ?: return null
         return t.split('|').map { it.trim() }.firstOrNull { it.isNotEmpty() && pick(root, it) != null } }
+    /** 이 글이 보일 때까지 뒤로 (앱이 예전에 보던 화면으로 열릴 때). 뒤로 가다 앱이 닫히면 한 번 다시 엶 */
+    private fun backTo(s: ActivityLogService, to: String, g: Int, done: (String) -> Unit) {
+        val home = s.rootInActiveWindow?.packageName?.toString(); var n = 0; var reopened = false
+        fun look(until: Long) {
+            if (stopped() || g != gen) return
+            lastStep = System.currentTimeMillis()
+            if (seen(s, to) != null) { done(""); return }
+            if (System.currentTimeMillis() < until) { ui.postDelayed({ look(until) }, 150); return }
+            val cur = s.rootInActiveWindow?.packageName?.toString()
+            if (home != null && cur != null && cur != home) {
+                val go = if (reopened) null else s.packageManager.getLaunchIntentForPackage(home)
+                if (go == null) { done("뒤로 가다가 앱이 닫혔어요"); return }
+                reopened = true; s.startActivity(go.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); look(System.currentTimeMillis() + 4000); return
+            }
+            if (reopened || n >= 7) { done("뒤로 ${n}번 갔는데 「$to」 글이 안 보여요"); return }
+            n++; s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK); look(System.currentTimeMillis() + 900)
+        }
+        look(System.currentTimeMillis() + 1200)
+    }
     /** 화면이 바뀌었는지 볼 때 쓰는 지문 (글과 자리) */
     private fun print(s: ActivityLogService): Int { val root = s.rootInActiveWindow ?: return 0; var h = 7; val r = Rect()
         fun walk(n: AccessibilityNodeInfo?, d: Int) { if (n == null || d > 40) return

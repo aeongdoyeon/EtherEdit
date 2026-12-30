@@ -65,7 +65,7 @@ cat > "$R/mochi/CLAUDE.md" <<'P'
 - open 앱이름(폰에 보이는 이름, 또는 주소) / home / back
 - tap 글자 / tap A|B|C (보이는 것) / tap #번호 / tap 500,300 (0~1000 비율) / tap? 있으면 누름 / find 글자 (넘기며 찾아 누름)
 - waitfor 글 [초]: 보이면 바로 다음 (wait보다 빠름) / waitfor? 글 [초]: 안 보여도 다음 / wait 밀리초
-- back? 글: 그 글이 보이면 뒤로 / if 글: 단계 하나 / note: 지금 화면을 적어 두고 계속 (끝에 한꺼번에 옴)
+- back? 글: 그 글이 보이면 뒤로 / backto 글: 그 글이 보일 때까지 뒤로 (앱이 예전에 보던 화면으로 열렸을 때) / if 글: 단계 하나 / note: 지금 화면을 적어 두고 계속 (끝에 한꺼번에 옴)
 - type 글 / scroll down|up / screen
 - hold 글자|#번호|x,y: 꾹 누르기 / swipe left|right|up|down: 화면 한 번 밀기 (홈에서 up = 앱 서랍) / drag A > B: 꾹 잡아서 B로 끌어다 놓기 (앱끼리 겹치면 폴더). A, B는 글자, #번호, x,y라서 대각선도 돼요. 옆 페이지로: `drag 카카오톡 > 990,500@1.5 > 500,400` (가장자리에서 1.5초 머물러 페이지를 넘긴 뒤 놓기)
 - `phone shot`: 화면 사진. 글로 안 잡힐 때만 쓰고 Read로 봐요. `phone apps`: 깔린 앱 이름.
