@@ -25,7 +25,8 @@ if ! tmux has-session -t mochi 2>/dev/null; then
   echo "모찌 깨우는 중..."
   proot-distro login ubuntu -- bash -c 'curl -fsS -m 5 http://127.0.0.1:@PORT@/conf/@TOKEN@ -o /tmp/mochi-conf.sh && bash /tmp/mochi-conf.sh' || echo "(가계부 앱에서 새 규칙을 못 받아서 쓰던 대로 켜요)"
 fi
-tmux new-session -A -s mochi "proot-distro login ubuntu -- bash -c 'cd /root/mochi && exec /root/.local/bin/claude --remote-control 폰모찌'"
+# ANDROID_ROOT가 있으면 Claude 2.1.347부터 폰(proot)에서 켜자마자 꺼짐 (oven-sh/bun 50912)
+tmux new-session -A -s mochi "proot-distro login ubuntu -- bash -c 'cd /root/mochi && exec env -u ANDROID_ROOT /root/.local/bin/claude --remote-control 폰모찌'"
 termux-wake-unlock 2>/dev/null
 M
 chmod 700 "$PREFIX/bin/mochi"
