@@ -66,7 +66,7 @@ function getConfig_() {
     savingsGoal: Number(p.SAVINGS_GOAL || 0),             // 한 달 저축 목표
     goalAccount: p.GOAL_ACCOUNT || '',                    // 목표를 채우는 저축 계좌 이름(별명)
     // 잔액 보여줄 통장: [{name, match(정규식), kind:'main'|'saving'|'private', owner}]
-    accounts: JSON.parse(p.ACCOUNTS || '[]'),
+    accounts: linkPayco_(JSON.parse(p.ACCOUNTS || '[]')),
     balances: JSON.parse(p.BALANCES || '{}'),
     fixedManual: JSON.parse(p.FIXED_MANUAL || '[]'),
     recurStop: JSON.parse(p.RECUR_STOP || '{}'),        // 그만 나가는 반복 항목 { 'out:ChatGPT': 202612(마지막 달) }
@@ -75,6 +75,12 @@ function getConfig_() {
     cards: JSON.parse(p.CARDS || '{}'),                 // 신용카드 결제일 { "삼성카드(3682)": {payDay: 13} }        // 직접 등록한 고정지출 [{name, amount, day, account, category, match}]             // 직접 맞춘 잔액 { 이름: {amount, at} }
     ssId: p.SPREADSHEET_ID
   };
+}
+
+/** 페이코 포인트 통장: 결제수단이 「PAYCO」, 「페이코카드」인 거래와 이어 줌 → 결제 알림의 「포인트 잔액」으로 저절로 맞음 */
+function linkPayco_(list) {
+  list.forEach(function (a) { if (a.kind === 'point' && /PAYCO|페이코/i.test(a.name + a.match)) a.match = 'PAYCO|페이코'; });
+  return list;
 }
 
 /** 개인 링크 키가 없으면 만들기 */
